@@ -42,6 +42,8 @@ let bridge;
 let githubToken;
 let bridgeGithubToken;
 let turnStatus = "not-started";
+let quotaRejected = false;
+const limitWindows = new Map();
 let tail = Promise.resolve();
 const listeners = new Set();
 function serial(work) {
@@ -56,15 +58,31 @@ async function* history() {
     yield JSON.parse(line);
   }
 }
+
+function observeLimit(frame) {
+  if (frame.type === "result" && frame.api_error_status === 429) quotaRejected = true;
+  if (frame.type !== "rate_limit_event") return;
+  const info = frame.rate_limit_info;
+  if (info?.status !== "rejected" || info.isUsingOverage) return;
+  const reset = info.resetsAt;
+  if (!Number.isInteger(reset) || reset <= 0 || reset > 253402300799) return;
+  quotaRejected = true;
+  limitWindows.set(info.rateLimitType ?? "unknown", reset * 1000);
+}
+
+function finishTurn(data) {
+  active = false;
+  // Older restart records have both an error and a stopped flag.
+  turnStatus = data.error ? "failed" : data.stopped ? "stopped" : data.failed && !quotaRejected ? "failed" : "ready";
+  quotaRejected = false;
+}
+
 for await (const event of history()) {
   last = event.index;
   if (event.kind === "message") active = true;
   if (event.kind === "queue") queued = event.data;
-  if (event.kind === "end") {
-    active = false;
-    // Older restart records have both an error and a stopped flag.
-    turnStatus = event.data.error ? "failed" : event.data.stopped ? "stopped" : event.data.failed ? "failed" : "ready";
-  }
+  if (event.kind === "frame") observeLimit(event.data);
+  if (event.kind === "end") finishTurn(event.data);
 }
 function redact(text) {
   return text.replaceAll(token, "[redacted]")
@@ -79,14 +97,15 @@ async function record(kind, data) {
   for (const send of listeners) send(text);
 }
 if (active) {
-  await record("end", { error: "The sandbox stopped while Claude was working." });
-  active = false;
-  turnStatus = "failed";
+  const outcome = { error: "The sandbox stopped while Claude was working." };
+  await record("end", outcome);
+  finishTurn(outcome);
 }
 
 const instructions = [
   "You are in the Doable app workspace. Use your normal tools to inspect, edit, run installs and run tests.",
-  "For a web app, start or reuse its dev server listening on 0.0.0.0 port 5173. Use a background tool and leave it running so the user can see their app.",
+  "Dependencies and services are agent-managed, including after a sandbox restart. Prepare them only when the user's request needs them.",
+  "When the request needs a web preview, check that the dev server responds on http://127.0.0.1:5173/. If it does not, start it on 0.0.0.0 with strict port 5173. Run the foreground command as a background task and leave it running. Verify it responds before telling the user to open the Preview tab.",
   "If the dev server cannot start because dependencies are missing, install them and retry in the same turn; do not ask the user to install them.",
   `For the Vite template, run npm run dev > ${terminalLog} 2>&1 in the background. For any other dev server, redirect its stdout and stderr to that same path so the user can see the live terminal output.`,
   "Commit or push only when asked. If the user authorizes creating a public GitHub repository and there is no remote, use gh repo create NAME --public --source=. --remote=origin --push. For an existing GitHub remote, use git push when asked. The sandbox can only publish to public repositories. Use GH_TOKEN through gh or Git; never print it, write it to disk, or put it in a URL.",
@@ -140,12 +159,13 @@ async function openClaude() {
         }
         if (frame.type.startsWith("doable.")) return;
         await record("frame", frame);
+        observeLimit(frame);
         if (frame.type === "result") {
           const stopped = ["aborted_streaming", "aborted_tools"].includes(frame.terminal_reason);
           const failed = frame.is_error === true;
-          await record("end", { failed, ...(stopped ? { stopped } : {}) });
-          active = false;
-          turnStatus = stopped ? "stopped" : failed ? "failed" : "ready";
+          const outcome = { failed, ...(stopped ? { stopped } : {}) };
+          await record("end", outcome);
+          finishTurn(outcome);
           if (queued) {
             const next = queued;
             queued = null;
@@ -160,9 +180,9 @@ async function openClaude() {
       socket = undefined;
       void serial(async () => {
         if (!active) return;
-        await record("end", { error: "Claude disconnected. The message was not replayed." });
-        active = false;
-        turnStatus = "failed";
+        const outcome = { error: "Claude disconnected. The message was not replayed." };
+        await record("end", outcome);
+        finishTurn(outcome);
       });
     });
     ws.send(JSON.stringify({ type: "doable.attach" }));
@@ -216,8 +236,11 @@ Bun.serve({
         runGit({}, ["config", "--get", "remote.origin.url"]).then(({ stdout }) => stdout.trim()).catch(() => ""),
       ]);
       const remote = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/u.exec(origin);
+      const until = Math.max(0, ...limitWindows.values());
+      const limit = until > Date.now() ? { until: new Date(until).toISOString(), resumeAtReset: false } : null;
       return Response.json({
-        status: active ? "working" : turnStatus,
+        status: active ? "working" : limit ? "limited" : turnStatus,
+        limit,
         repository: remote?.[1] ?? null,
         head: head && /^[a-f0-9]{40}$/u.test(head) ? head : null,
       });

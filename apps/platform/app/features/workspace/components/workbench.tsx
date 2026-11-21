@@ -31,11 +31,13 @@ function PaneEmpty({
   children,
   failed,
   clean,
+  retry,
 }: {
   title: string;
   children: ReactNode;
   failed?: boolean;
   clean?: boolean;
+  retry?: { refetch: () => void; isFetching: boolean };
 }) {
   return (
     <Empty>
@@ -49,6 +51,16 @@ function PaneEmpty({
       </EmptyMedia>
       <EmptyTitle>{title}</EmptyTitle>
       <EmptyDescription>{children}</EmptyDescription>
+      {retry ? (
+        <Button
+          size="chip"
+          variant="outline"
+          disabled={retry.isFetching}
+          onClick={() =>  retry.refetch()}
+        >
+          Retry
+        </Button>
+      ) : null}
     </Empty>
   );
 }
@@ -77,28 +89,22 @@ function SubBar({ className, children }: { className?: string; children: ReactNo
   );
 }
 
-function PreviewPane({
-  url,
-  pending,
-  failed,
-}: {
-  url?: string | null;
-  pending: boolean;
-  failed: boolean;
-}) {
+function PreviewPane({ query }: { query: ReturnType<typeof usePreview> }) {
   const [device, setDevice] = useState<"desktop" | "phone">("desktop");
   const [reloads, setReloads] = useState(0);
+  const url = query.data?.url;
   if (!url) {
-    if (pending) return <PaneSkeleton />;
-    if (failed)
+    if (query.isPending) return <PaneSkeleton />;
+    if (query.isError)
       return (
-        <PaneEmpty title="Preview unavailable" failed>
-          The sandbox could not be reached.
+        <PaneEmpty title="Preview unavailable" failed retry={query}>
+          Could not connect to your app. Check its logs and confirm the server is listening on
+          0.0.0.0:5173, then retry.
         </PaneEmpty>
       );
     return (
-      <PaneEmpty title="Nothing is running yet">
-        Your app shows here as soon as the agent starts it.
+      <PaneEmpty title="Waiting for your app">
+        Start a server on 0.0.0.0:5173. This panel connects when it is ready.
       </PaneEmpty>
     );
   }
@@ -205,7 +211,7 @@ function FilesPane({ projectId, changes }: { projectId: string; changes: GitStat
   if (files.isPending) return <PaneSkeleton />;
   if (files.isError)
     return (
-      <PaneEmpty title="Files unavailable" failed>
+      <PaneEmpty title="Files unavailable" failed retry={files}>
         The sandbox could not be read.
       </PaneEmpty>
     );
@@ -286,7 +292,7 @@ function ChangesPane({ query }: { query: ReturnType<typeof useChanges> }) {
   );
   if (query.isError)
     return (
-      <PaneEmpty title="Changes unavailable" failed>
+      <PaneEmpty title="Changes unavailable" failed retry={query}>
         The sandbox could not compare its files with the last commit.
       </PaneEmpty>
     );
@@ -393,7 +399,7 @@ function TerminalPane({ projectId, running }: { projectId: string; running: bool
   if (terminal.isPending) return <PaneSkeleton />;
   if (terminal.isError)
     return (
-      <PaneEmpty title="Terminal unavailable" failed>
+      <PaneEmpty title="Terminal unavailable" failed retry={terminal}>
         The sandbox output could not be read.
       </PaneEmpty>
     );
@@ -435,11 +441,13 @@ function useChanges(projectId: string) {
   return useQuery(workbenchQueries.changes(projectId));
 }
 
+function usePreview(projectId: string, enabled: boolean) {
+  return useQuery(workbenchQueries.preview(projectId, enabled));
+}
+
 export function Workbench({ projectId, onBack }: { projectId: string; onBack?: () => void }) {
   const [tab, setTab] = useState("preview");
-  const preview = useQuery(
-    workbenchQueries.preview(projectId, tab === "preview" || tab === "terminal"),
-  );
+  const preview = usePreview(projectId, tab === "preview" || tab === "terminal");
   const changes = useChanges(projectId);
   const changedFiles = changes.data?.files;
   const gitStatus = useMemo(
@@ -475,7 +483,7 @@ export function Workbench({ projectId, onBack }: { projectId: string; onBack?: (
         </TabsList>
       </div>
       <TabsContent forceMount value="preview">
-        <PreviewPane url={preview.data?.url} pending={preview.isPending} failed={preview.isError} />
+        <PreviewPane query={preview} />
       </TabsContent>
       <TabsContent value="files">
         <FilesPane projectId={projectId} changes={gitStatus} />
