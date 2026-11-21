@@ -6,6 +6,7 @@
   },
   "ignorePatterns": ["template/node_modules/**", "template/dist/**"],
   "overrides": [
+    // Socket retries and stdio writes are sequential to preserve ordering and backpressure.
     {
       "files": ["chat.mjs", "bridge/stdio-ws-bridge.ts"],
       "rules": {

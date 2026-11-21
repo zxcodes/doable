@@ -2,6 +2,27 @@
 
 Step 5 adapted the `lovable-aws-spike` HTTP runtime and Vite template. The owner removed both deployments. Current verification is local only; do not deploy, invoke a Bedrock model, or create AWS resources.
 
+## Local agent chat
+
+`Dockerfile.chat` builds `doable-runtime:agent-chat` on top of `doable-runtime:subscription-local`.
+An empty `/mnt/workspace/chat/app` starts with the React/Vite template, its installed dependencies,
+and a seed Git commit. Existing workspaces are not overwritten. The agent starts `npm run dev`
+on port 5173 and redirects its output to `/mnt/workspace/chat/preview.log`; no turn publishes or
+automatically commits the app.
+
+The owner-authorized workbench relay reads the following bearer-protected runtime endpoints:
+
+- `GET /preview` checks whether the sandbox serves HTTP on port 5173. The relay supplies the
+  browser's separate loopback origin; it does not serve preview content or proxy Vite WebSockets.
+- `GET /files?tree` reads a bounded recursive listing. `GET /files?path=…&read` reads one bounded
+  text file. Plain `GET /files?path=…` continues to list immediate children.
+- `GET /changes` compares the working files (including untracked files) with `HEAD` via a temporary
+  Git index. It returns the baseline commit, captured tree, per-file patches and truncation flags.
+- `GET /terminal` returns the latest 64 KiB of captured dev-server output. This is read-only, not a
+  shell or an inventory of arbitrary processes. Commands not redirected to the log are not shown.
+- `GET /events?after=N` sends `event: ready` with `{}` after replay, before live records. That event
+  is not journaled and does not advance the replay cursor.
+
 ## Web API contract
 
 Use `InvokeAgentRuntime` in `us-west-2`, `qualifier: "DEFAULT"`, `contentType: "application/json"`, `accept: "text/event-stream"`. Authorize the project before calling and use the same server-owned `runtimeSessionId` (e.g. a UUID) for all its turns. Send UTF-8 `{"prompt":"…"}` to edit or `{}` to probe without involving Claude. The JSON body limit is 16,000 bytes. There are no GitHub credentials or DynamoDB fields.

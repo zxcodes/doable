@@ -1,9 +1,10 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
+import { promisify, stripVTControlCharacters } from "node:util";
 
-import { inspectProject } from "./workbench.mjs";
+import { captureTree, inspectProject, listProjectTree, readTerminalTail, turnChanges } from "./workbench.mjs";
 
 // Local, allowlisted operator only. The web server is the sole caller. Browser
 // previews use a different port; this service never forwards arbitrary URLs.
@@ -11,11 +12,25 @@ const root = "/mnt/workspace/chat";
 const cwd = `${root}/app`;
 const journal = `${root}/events.jsonl`;
 const socketTokenFile = `${root}/bridge-token`;
+const terminalLog = `${root}/preview.log`;
 const token = (await readFile("/run/secrets/doable-claude-token", "utf8")).trim();
 if (!/^sk-ant-oat01-[\w-]+$/u.test(token)) throw new Error("Claude subscription not connected");
 const authority = process.env.DOABLE_CHAT_AUTHORITY;
 if (!authority || authority.length < 32) throw new Error("Missing local chat authority");
 await mkdir(cwd, { recursive: true });
+const gitEnv = { HOME: process.env.HOME, PATH: process.env.PATH };
+const exec = promisify(execFile);
+const runGit = (options, args) => exec("git", ["--no-replace-objects", ...args], {
+  cwd, env: gitEnv, timeout: 5000, maxBuffer: 512 * 1024, ...options,
+});
+if ((await readdir(cwd)).length === 0) {
+  await cp("/opt/doable/chat-template", cwd, { recursive: true, verbatimSymlinks: true });
+  await runGit({}, ["init", "-q", "-b", "main"]);
+  await runGit({}, ["config", "user.name", "Doable"]);
+  await runGit({}, ["config", "user.email", "doable@localhost"]);
+  await runGit({}, ["add", "--all"]);
+  await runGit({}, ["commit", "-qm", "Start from the Doable template"]);
+}
 const socketToken = crypto.randomUUID();
 await writeFile(socketTokenFile, socketToken, { mode: 0o600 });
 
@@ -58,6 +73,7 @@ if (active) {
 const instructions = [
   "You are in the Doable app workspace. Use your normal tools to inspect, edit, run installs and run tests.",
   "For a web app, start or reuse its dev server listening on 0.0.0.0 port 5173. Use a background tool and leave it running so the user can see their app.",
+  `For the Vite template, run npm run dev > ${terminalLog} 2>&1 in the background. For any other dev server, redirect its stdout and stderr to that same path so the user can see the live terminal output.`,
   "Do not commit or push merely because you finished replying. Use git as an ordinary tool when appropriate.",
 ].join(" ");
 
@@ -161,7 +177,11 @@ Bun.serve({
           };
           void serial(async () => {
             for await (const event of history()) if (event.index > after) send(JSON.stringify(event));
-            if (!cancelled) { listener = send; listeners.add(send); }
+            if (!cancelled) {
+              controller.enqueue(encoder.encode("event: ready\ndata: {}\n\n"));
+              listener = send;
+              listeners.add(send);
+            }
           }).catch((error) => { if (!cancelled) controller.error(error); });
         },
         cancel() { cancelled = true; listeners.delete(listener); },
@@ -170,8 +190,40 @@ Bun.serve({
     }
     if (url.pathname === "/files" && request.method === "GET") {
       const path = url.searchParams.get("path") ?? "";
-      try { return Response.json(await inspectProject(cwd, url.searchParams.has("read") ? "read" : "list", path)); }
+      try {
+        if (url.searchParams.has("tree")) return Response.json(await listProjectTree(cwd));
+        return Response.json(await inspectProject(cwd, url.searchParams.has("read") ? "read" : "list", path));
+      }
       catch { return new Response(null, { status: 404 }); }
+    }
+    if (url.pathname === "/changes" && request.method === "GET") {
+      try {
+        const { stdout } = await runGit({}, ["rev-parse", "--verify", "HEAD"]);
+        const head = stdout.trim();
+        const tree = await captureTree(runGit, cwd, root, gitEnv);
+        return Response.json({ head, tree, ...await turnChanges(runGit, head, tree) });
+      } catch {
+        return new Response(null, { status: 503 });
+      }
+    }
+    if (url.pathname === "/preview" && request.method === "GET") {
+      const response = await fetch("http://127.0.0.1:5173/", {
+        signal: AbortSignal.timeout(1000), redirect: "manual",
+      }).catch(() => null);
+      await response?.body?.cancel();
+      return Response.json({ running: response !== null });
+    }
+    if (url.pathname === "/terminal" && request.method === "GET") {
+      try {
+        const { output, truncated } = await readTerminalTail(terminalLog);
+        const redacted = stripVTControlCharacters(output)
+          .replaceAll(token, "[redacted]")
+          .replaceAll(authority, "[redacted]")
+          .replaceAll(socketToken, "[redacted]");
+        return Response.json({ output: redacted, truncated });
+      } catch {
+        return new Response(null, { status: 503 });
+      }
     }
     if (url.pathname !== "/messages" || request.method !== "POST") return new Response(null, { status: 404 });
     const input = await request.json().catch(() => null);

@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 
-import { captureTree, inspectProject, turnChanges } from "./workbench.mjs";
+import { captureTree, inspectProject, listProjectTree, readTerminalTail, turnChanges } from "./workbench.mjs";
 
 test(
   "workbench bounds reads and reports changes from a dirty pre-turn baseline",
@@ -41,6 +41,14 @@ test(
           assert.rejects(inspectProject(root, "read", path), /Project path unavailable/u),
         ),
       );
+      await mkdir(`${root}/src`);
+      await writeFile(`${root}/src/App.jsx`, "export default App;");
+      await symlink(`${dir}/outside`, `${root}/src/link`);
+      const tree = await listProjectTree(root);
+      assert.deepEqual(tree.entries.filter((entry) => entry.path.startsWith("src")), [
+        { path: "src", kind: "directory" },
+        { path: "src/App.jsx", kind: "file" },
+      ]);
       const before = await captureTree(runGit, root, dir, process.env);
       await rm(`${root}/deleted`);
       await writeFile(`${root}/modified`, "old\ndirty baseline\nnew\n");
@@ -73,3 +81,23 @@ test(
     }
   },
 );
+
+test("terminal inspection returns a bounded tail and never follows a log symlink", async () => {
+  const scratch = resolve(".amp/in");
+  await mkdir(scratch, { recursive: true });
+  const dir = await mkdtemp(`${scratch}/terminal-test-`);
+  const log = `${dir}/preview.log`;
+  try {
+    assert.deepEqual(await readTerminalTail(log), { output: "", truncated: false });
+    const tail = "background output\n";
+    await writeFile(log, "x".repeat(64 * 1024) + tail);
+    assert.deepEqual(await readTerminalTail(log), {
+      output: "x".repeat(64 * 1024 - tail.length) + tail,
+      truncated: true,
+    });
+    await symlink(log, `${dir}/link`);
+    await assert.rejects(readTerminalTail(`${dir}/link`));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

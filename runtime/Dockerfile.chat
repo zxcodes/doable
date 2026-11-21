@@ -2,8 +2,11 @@ FROM oven/bun:1.4.4 AS bun
 FROM doable-runtime:subscription-local
 USER root
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
-COPY chat.mjs ./
+COPY chat.mjs workbench.mjs ./
 COPY bridge/stdio-ws-bridge.ts ./bridge/
+COPY template/package*.json ./chat-template/
+RUN npm ci --prefix chat-template
+COPY template ./chat-template
 USER node
 ENV NODE_ENV=development
 EXPOSE 8080 5173

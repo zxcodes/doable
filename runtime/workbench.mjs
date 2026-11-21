@@ -83,6 +83,54 @@ export async function inspectProject(root, op, path) {
   }
 }
 
+export async function listProjectTree(root) {
+  const entries = [];
+  const pending = [""];
+  let truncated = false;
+  let scanned = 0;
+  async function scan() {
+    if (!pending.length || scanned >= 50 || entries.length >= 1000) return;
+    const batch = pending.splice(0, 4);
+    scanned += batch.length;
+    const directories = await Promise.all(
+      batch.map((path) => inspectProject(root, "list", path).catch((error) => {
+        if (!path) throw error;
+        return { entries: [], truncated: true };
+      })),
+    );
+    for (const directory of directories) {
+      const shown = directory.entries.slice(0, 1000 - entries.length);
+      truncated ||= directory.truncated || shown.length !== directory.entries.length;
+      for (const entry of shown) {
+        entries.push(entry);
+        if (entry.kind === "directory") pending.push(entry.path);
+      }
+    }
+    await scan();
+  }
+  await scan();
+  return { entries, truncated: truncated || pending.length > 0 };
+}
+
+export async function readTerminalTail(path) {
+  const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    .catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+  if (!fd) return { output: "", truncated: false };
+  try {
+    const stat = await fd.stat();
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error("Terminal output unavailable");
+    const size = Math.min(stat.size, 64 * 1024);
+    const buffer = Buffer.alloc(size);
+    const { bytesRead } = await fd.read({ buffer, position: stat.size - size });
+    return { output: buffer.subarray(0, bytesRead).toString("utf8"), truncated: stat.size > size };
+  } finally {
+    await fd.close();
+  }
+}
+
 export async function captureTree(runGit, root, scratch, env) {
   const dir = await mkdtemp(join(scratch, "workbench-"));
   const options = { env: { ...env, GIT_INDEX_FILE: join(dir, "index") }, maxBuffer: 512 * 1024 };

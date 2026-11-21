@@ -1,6 +1,7 @@
 {
   "name": "lovable-spike-template",
   "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173 --strictPort",
     "build": "vite build"
   },
   "dependencies": {
@@ -9,5 +10,8 @@
     "react-dom": "19.3.1",
     "tailwindcss": "4.3.5",
     "vite": "7.3.8"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "5.1.4"
   }
 }
