@@ -1,0 +1,8 @@
+*
+!package*.json
+!server.mjs
+!invoke.mjs
+!template/
+!template/**
+template/node_modules
+template/dist

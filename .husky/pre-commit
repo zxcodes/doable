@@ -4,3 +4,4 @@ fi
 
 bun check
 bun knip
+bash runtime/check.sh

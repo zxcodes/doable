@@ -1,0 +1,13 @@
+{
+  "name": "lovable-spike-template",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "4.3.5",
+    "vite": "7.3.8"
+  }
+}
