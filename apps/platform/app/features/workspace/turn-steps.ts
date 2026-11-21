@@ -1,12 +1,10 @@
 import type { TranscriptItem } from "@doable/protocol/transcript";
 import { z } from "zod";
 
-import type { ProjectStatus } from "./model";
-
 /** One row under a turn's tool line. */
 export type TurnStep = {
   id: string;
-  status: ProjectStatus;
+  status: "not-started" | "working" | "published" | "failed";
   verb: "Added" | "Edited" | "Deleted" | "Renamed" | "Ran" | "Used" | "Read";
   /** A path, command or tool name, set in mono. */
   target: string;
@@ -39,7 +37,7 @@ export function stepLabel(step: TurnStep) {
   return step.status === "working" ? presentVerb[step.verb] : step.verb;
 }
 
-function stepStatus(status: string): ProjectStatus {
+function stepStatus(status: string): TurnStep["status"] {
   if (status === "declined") return "not-started";
   if (status === "failed") return "failed";
   if (status === "running" || status === "proposed") return "working";

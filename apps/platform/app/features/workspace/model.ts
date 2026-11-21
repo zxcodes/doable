@@ -1,7 +1,7 @@
 /** The runtime supports one connection today; its subscription selects the model. */
 export const activeConnection = { harness: "Claude Code", provider: "Claude subscription" };
 
-export type ProjectStatus = "not-started" | "working" | "published" | "failed";
+export type ProjectStatus = "not-started" | "working" | "ready" | "stopped" | "failed";
 
 export type ThreadSummary = {
   id: string;
@@ -15,4 +15,5 @@ export type ProjectView = {
   title: string;
   status: ProjectStatus;
   repository?: string;
+  repositorySha?: string;
 };

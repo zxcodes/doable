@@ -169,6 +169,7 @@ function ThreadBar({
 }
 
 function ThreadTranscript({
+  project,
   turns = [],
   loading,
   delivery,
@@ -182,6 +183,8 @@ function ThreadTranscript({
   return (
     <Transcript
       turns={turns}
+      repository={project?.repository}
+      repositorySha={project?.repositorySha}
       delivery={delivery}
       error={error}
       onRetry={onSend && !queued ? (prompt) => onSend(prompt, () => {}) : undefined}

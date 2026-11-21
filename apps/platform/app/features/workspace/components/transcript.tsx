@@ -1,4 +1,4 @@
-import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, GitBranchIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
@@ -232,7 +232,70 @@ function turnChunks(turn: ChatTurn) {
 
 const formatReset = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-function TurnContent({ turn, retry }: { turn: ChatTurn; retry?: () => void }) {
+// Tool text locates the card. It never supplies the GitHub URL or proves a push.
+const pushCommand =
+  /(?:^|[;&|\n]\s*)(?:git\s+push(?=\s|$)|gh\s+repo\s+create(?=[^;&|\n]*\s--push(?:\s|$)))/u;
+
+function findPush(turns: ChatTurn[], repository?: string, sha?: string) {
+  if (!repository || !sha) return;
+  let push: { turnId: string; commandId: string; repository: string; sha: string } | undefined;
+  for (const turn of turns) {
+    if (!turn.outcome) continue;
+    for (const item of turn.items) {
+      if (
+        item.kind === "command" &&
+        item.status === "completed" &&
+        pushCommand.test(item.command)
+      ) {
+        push = { turnId: turn.id, commandId: item.id, repository, sha };
+      }
+    }
+  }
+  return push;
+}
+
+function RepositoryCard({ repository, sha }: { repository: string; sha: string }) {
+  const url = `https://github.com/${repository}`;
+  return (
+    <div className="flex min-w-0 items-start gap-2.5 rounded-control bg-card px-3 py-2.5 shadow-hairline">
+      <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} className="mt-0.5 size-4 shrink-0" />
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <a
+            className="font-mono text-xs font-semibold wrap-anywhere hover:underline"
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {repository}
+          </a>
+          <span className="text-2xs text-muted-foreground">Public</span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Pushed to GitHub ·{" "}
+          <a
+            className="font-mono hover:underline"
+            href={`${url}/commit/${sha}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {sha.slice(0, 7)}
+          </a>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function TurnContent({
+  turn,
+  retry,
+  push,
+}: {
+  turn: ChatTurn;
+  retry?: () => void;
+  push?: { commandId: string; repository: string; sha: string };
+}) {
   const chunks = turnChunks(turn);
   const outcome = turn.outcome;
   return (
@@ -241,14 +304,19 @@ function TurnContent({ turn, retry }: { turn: ChatTurn; retry?: () => void }) {
         chunk.type === "prose" ? (
           <Prose key={chunk.id} text={chunk.text} />
         ) : (
-          <ToolGroup
-            key={chunk.id}
-            steps={chunk.steps}
-            live={
-              !outcome &&
-              (index === chunks.length - 1 || chunk.steps.some((step) => step.status === "failed"))
-            }
-          />
+          <div key={chunk.id} className="flex min-w-0 flex-col gap-2">
+            <ToolGroup
+              steps={chunk.steps}
+              live={
+                !outcome &&
+                (index === chunks.length - 1 ||
+                  chunk.steps.some((step) => step.status === "failed"))
+              }
+            />
+            {push && chunk.steps.some((step) => step.id === push.commandId) ? (
+              <RepositoryCard repository={push.repository} sha={push.sha} />
+            ) : null}
+          </div>
         ),
       )}
       {!outcome ? <Working since={turn.startedAt} /> : null}
@@ -283,15 +351,20 @@ export type Delivery =
 
 export function Transcript({
   turns,
+  repository,
+  repositorySha,
   delivery,
   onRetry,
   error,
 }: {
   turns: ChatTurn[];
+  repository?: string;
+  repositorySha?: string;
   delivery?: Delivery;
   onRetry?: (prompt: string) => void;
   error?: string;
 }) {
+  const push = findPush(turns, repository, repositorySha);
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <MessageScroller>
@@ -314,6 +387,7 @@ export function Transcript({
                     <TurnContent
                       turn={turn}
                       retry={last && onRetry ? () => onRetry(turn.prompt) : undefined}
+                      push={push?.turnId === turn.id ? push : undefined}
                     />
                   </article>
                 </MessageScrollerItem>

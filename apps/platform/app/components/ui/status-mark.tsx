@@ -1,11 +1,9 @@
-import type { ProjectStatus } from "@/features/workspace/model";
-
 const statusLabel = {
   "not-started": "Not started",
   working: "Working",
   published: "Published",
   failed: "Failed",
-} satisfies Record<ProjectStatus, string>;
+};
 
 /**
  * Doable's checkbox (DESIGN.md "Status mark"): an empty box, a square walking round it, ticked,
@@ -19,7 +17,7 @@ export function StatusMark({
   surface = "panel",
   label = statusLabel[status],
 }: {
-  status: ProjectStatus;
+  status: keyof typeof statusLabel;
   size?: "sm" | "default" | "lg" | "brand";
   /** Stroke colour; `current` follows the text colour. Failed is always the danger colour. */
   tone?: "current" | "faint" | "muted" | "ink" | "signal";

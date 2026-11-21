@@ -5,10 +5,21 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { StatusMark } from "@/components/ui/status-mark";
-import { activeConnection, type ThreadSummary } from "@/features/workspace/model";
+import {
+  activeConnection,
+  type ProjectStatus,
+  type ThreadSummary,
+} from "@/features/workspace/model";
 import { cn } from "@/lib/utils";
 
 const DAY = 24 * 60 * 60 * 1000;
+const threadMark = {
+  "not-started": { status: "not-started", label: "Not started" },
+  working: { status: "working", label: "Working" },
+  ready: { status: "published", label: "Ready" },
+  stopped: { status: "not-started", label: "Stopped" },
+  failed: { status: "failed", label: "Failed" },
+} as const satisfies Record<ProjectStatus, { status: string; label: string }>;
 const weekday = new Intl.DateTimeFormat("en", { weekday: "short" });
 const dayMonth = new Intl.DateTimeFormat("en", { day: "numeric", month: "short" });
 
@@ -129,7 +140,7 @@ export function AppSidebar({
                   className={cn(rowClass, current && currentRowClass)}
                 >
                   <StatusMark
-                    status={thread.status}
+                    {...threadMark[thread.status]}
                     tone={thread.status === "working" || current ? "ink" : "faint"}
                     surface={current ? "plate" : "canvas"}
                   />

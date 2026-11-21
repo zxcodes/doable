@@ -10,6 +10,8 @@ import {
 import { useEffect } from "react";
 import { z } from "zod";
 
+import { projectQueryOptions } from "./queries";
+
 const base = { index: z.int().positive(), at: z.iso.datetime() };
 const record = z.discriminatedUnion("kind", [
   z.object({ ...base, kind: z.literal("message"), data: z.object({ prompt: z.string() }) }),
@@ -110,6 +112,9 @@ function subscribeChat(client: QueryClient, projectId: string) {
       }
       turn = { ...turn, items: [...items.values()], durations: Object.fromEntries(durations) };
       if (event.kind === "end") {
+        if (current.connection === "connected") {
+          void client.invalidateQueries({ queryKey: projectQueryOptions(projectId).queryKey });
+        }
         const { error, failed } = event.data;
         turn.outcome = adapter.interrupted
           ? { status: "stopped" }
@@ -135,6 +140,9 @@ function subscribeChat(client: QueryClient, projectId: string) {
     const stream = new EventSource(`${chatUrl(projectId)}?after=${cursor}`);
     source = stream;
     stream.addEventListener("ready", () => {
+      if (current.connection === "reconnecting") {
+        void client.invalidateQueries({ queryKey: projectQueryOptions(projectId).queryKey });
+      }
       current = { ...current, connection: "connected" };
       publish();
     });
