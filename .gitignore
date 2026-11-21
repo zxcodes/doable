@@ -1,0 +1,9 @@
+node_modules/
+.env*
+!.env.example
+dist/
+*.tsbuildinfo
+.output/
+.tanstack/
+.amp/
+.DS_Store

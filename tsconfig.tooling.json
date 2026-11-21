@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "emitDeclarationOnly": false,
+    "jsx": "react-jsx",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "noEmit": true,
+    "paths": {
+      "@/*": ["./apps/platform/app/*"]
+    },
+    "types": ["bun", "node"]
+  },
+  "include": ["*.config.ts", "scripts/**/*.ts", "tools/**/*.ts"],
+  "exclude": ["tools/oxlint/anti-slop"]
+}

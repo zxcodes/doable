@@ -1,0 +1,14 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/**/*.ts"],
+      "project": ["scripts/**/*.{ts,tsx}"]
+    },
+    "apps/platform": {
+      "entry": ["app/router.tsx", "app/routeTree.gen.ts", "app/routes/**/*.{ts,tsx}"],
+      "project": ["app/**/*.{ts,tsx,css}"]
+    }
+  },
+  "ignoreExportsUsedInFile": true
+}

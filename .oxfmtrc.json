@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "semi": true,
+  "singleQuote": false,
+  "sortImports": {},
+  "trailingComma": "all",
+  "ignorePatterns": [
+    "tools/oxlint/anti-slop/**",
+    "**/app/routeTree.gen.ts",
+    "**/.output/**",
+    "**/dist/**",
+    "runtime/**",
+    ".amp/**"
+  ]
+}

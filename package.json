@@ -1,0 +1,43 @@
+{
+  "name": "doable",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "bun run --cwd apps/platform build",
+    "check": "oxfmt && oxlint --fix --deny-warnings . && bun scripts/check-lint-suppressions.ts",
+    "dev": "bun run --cwd apps/platform dev",
+    "typecheck": "tsrs -b apps/platform && tsrs -p tsconfig.tooling.json",
+    "knip": "KNIP_DISABLE_RAW_TRANSFER=1 knip",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@oxlint/plugins": "1.94.0",
+    "@shadcn/lint": "0.2.5",
+    "@types/bun": "^1.4.4",
+    "@types/node": "^26.6.6",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "husky": "^9.1.7",
+    "knip": "6.45.1",
+    "oxfmt": "^0.78.0",
+    "oxlint": "1.94.0",
+    "oxlint-plugin-react-doctor": "^0.9.23",
+    "tsrs": "0.25.0-ts7.1.0-beta",
+    "typescript": "^7.0.2"
+  },
+  "packageManager": "bun@1.4.4",
+  "intent": {
+    "skills": [
+      "@tanstack/ai",
+      "@tanstack/react-start",
+      "@tanstack/router-core",
+      "@tanstack/router-plugin",
+      "@tanstack/start-client-core",
+      "@tanstack/start-server-core",
+      "@tanstack/virtual-file-routes"
+    ]
+  }
+}
