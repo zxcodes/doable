@@ -1,4 +1,4 @@
-# Doable local chat sandbox
+# Doable chat sandbox
 
 Build the self-contained ARM64 chat image and run the checks from the repository root:
 
@@ -7,7 +7,13 @@ docker build --platform linux/arm64 -f runtime/Dockerfile.chat -t doable-runtime
 bash runtime/check.sh
 ```
 
-See [local setup](../infra/local/README.md) for the launcher and credentials. The image runs Claude Code 2.1.330 through the stdio-to-WebSocket bridge or Codex 0.169.0 through app-server. Each thread has its own container and workspace volume. An empty `/mnt/workspace/chat/app` starts with the React/Vite template, installed dependencies, and a seed Git commit. Existing workspaces are not overwritten. The agent manages the dev server on port 5173 and redirects its output to `/mnt/workspace/chat/preview.log`. Turns do not automatically build, publish, commit, or push.
+See [local setup](../infra/local/README.md) for the Docker launcher and credentials. In production, `infra/demo/deploy.sh` pushes the same image to ECR as `doable-chat`, and the web runs each thread as one ECS Fargate task with its workspace on a per-thread EFS access point.
+
+The image runs Claude Code 2.1.330 through the stdio-to-WebSocket bridge or Codex 0.169.0 through app-server. Each thread has its own sandbox and workspace. An empty `/mnt/workspace/chat/app` starts with the React/Vite template, `node_modules` symlinked to the image's preinstalled starter, and a seed Git commit. Existing workspaces are not overwritten.
+
+Claude starts the dev server on port 5173 through the runtime's `expose_app` MCP tool (`mcp__doable__expose_app`), which writes its output to `/mnt/workspace/chat/preview.log`, saves the command in `/mnt/workspace/chat/exposed-app.json` and journals an `exposed-app` record. On boot the runtime restarts that command, running `npm install` first when the app's `package-lock.json` differs from the image starter's. Codex has no MCP server and manages the dev server with its own tools.
+
+The runtime exits after `DOABLE_IDLE_MS` without use (the web sets it from `DOABLE_THREAD_IDLE_MS`, default one hour); with an empty journal it exits after at most ten minutes. Without `DOABLE_IDLE_MS` it never exits on its own. A prompt queued before the sandbox stopped is sent once recovery ends. Claude frames over 256 KiB are compacted by `frames.mjs` (image bytes dropped, tool output cut to its last 64 KiB) instead of dropped. Turns do not automatically build, publish, commit, or push.
 
 ## Internal HTTP API
 
@@ -18,9 +24,11 @@ Only the trusted web relay should call the sandbox API, on port 8080. All endpoi
 - `GET /events?after=N` replays the durable transcript, sends `event: ready` with `{}` without advancing the cursor, and streams live records.
 - `GET /status` reports turn status, the provider limit if active, and the candidate GitHub origin and local `HEAD`. It does not verify a push or report preview health.
 - `POST /github` accepts the authorized owner's token in memory for GitHub tools inside the sandbox.
-- `GET /preview` checks whether the sandbox serves HTTP on port 5173. Preview content goes directly to the browser through a separate loopback origin.
+- `GET /preview` checks whether the sandbox serves HTTP on port 5173. Preview content reaches the browser through a separate loopback origin locally and through the preview gateway in production.
 - `GET /files?tree` reads a bounded recursive listing. `GET /files?path=…&read` reads one bounded text file. Without `tree` or `read`, the endpoint lists immediate children.
 - `GET /changes` compares tracked and untracked work with `HEAD` via a temporary Git index without staging edits in the real index.
 - `GET /terminal` reads up to 64 KiB of the dev-server log. It does not execute commands or attach to a shell.
+- `POST /mcp` is Claude's MCP endpoint for `expose_app`. It accepts only the per-boot MCP token, never the sandbox bearer.
+- `POST /preview-lease` marks the preview as in use for idle exit. The production gateway calls it every 20 seconds while a preview response is open.
 
 See [the contract](../CONTRACT.md) for the runtime boundary. Use only trusted prompts and source; native tools and generated programs are not isolated from credentials inside the sandbox.

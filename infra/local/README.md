@@ -1,5 +1,7 @@
 # Run Doable on the Mac without AWS resources
 
+This is local development. Production runs on AWS from [`infra/demo`](../demo) (`foundation.yaml`, `service.yaml`, `deploy.sh`); see [the architecture](../../docs/ARCHITECTURE.md).
+
 Use Node 24, Bun, Docker, AWS CLI v2, jq and curl from the repository root. The CLI calls only DynamoDB Local with dummy credentials. GitHub OAuth and Claude subscription auth are real. Chat does not publish, commit, or push as a side effect of a message.
 
 1. Set up a GitHub OAuth app with homepage `http://127.0.0.1:3000` and callback `http://127.0.0.1:3000/api/auth/callback/github`.

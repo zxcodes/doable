@@ -7,33 +7,71 @@ web resolves `ownerId` from the authenticated GitHub account, never from client
 input. Project access requires a session, the local operator allowlist, and a
 project belonging to that owner. GitHub OAuth requests `public_repo`.
 
-DynamoDB Local stores projects keyed by `(ownerId, id)`: `ownerId`, project UUID
+A DynamoDB table (`doable-projects` in production, DynamoDB Local in local
+dev) stores projects keyed by `(ownerId, id)`: `ownerId`, project UUID
 `id`, `title`, `createdAt` and `updatedAt` (ISO timestamps), and `localChat: true`
 for newly created threads. Reads also admit the original local proof project by
 its configured UUID, even without the marker. Other records are left in place
-and are not shown in chat. Thread status, repository links, transcripts and
-preview URLs are not stored in the project record.
+and are not shown in chat. Repository links, transcripts and preview URLs are
+not stored in the project record. `lastStatus` keeps the last runtime status
+the web read (new threads start `not-started`). The sidebar and the thread tab
+both show the running sandbox's status; while it is stopped they show
+`lastStatus`, with a saved `working` shown as `failed` (the runtime records
+that turn as failed when it next starts) and rows without it shown as `ready`.
+The same table holds one encrypted `connection:codex` row per owner for the
+Codex credential; it is never a project.
 
 Thread creation fixes `agent` to `claude` or `codex`. Rows without an agent use
 Claude. The chat relay trusts the persisted value, never an agent supplied in a
-chat action.
+chat action. The UI creates `claude` threads only.
+
+Same-origin `POST /api/projects/warm` (session and allowlist checks as
+for chat) reserves one warm project id per owner for five minutes, starts its
+sandbox and returns `{ warmId }`; repeating it returns the live reservation.
+`createWorkspaceProject` accepts an optional `warmId` and uses it as the new
+project id only when this owner reserved it and it has not expired. Warm
+reservations are in web memory; an unclaimed sandbox exits on its own.
 
 ## Sandbox lifecycle and trust boundary
 
-Each thread has one Docker sandbox with its own workspace volume, runtime
-bearer and preview port. New threads also get their own Docker network. Concurrent
-lookups for one project share startup. The chat image (`runtime/Dockerfile.chat`)
-runs `runtime/chat.mjs`, which owns the Claude Code process and the append-only
-event log and workspace on the volume. Closing a tab or restarting the web
-server does not stop Claude. Stopping the container preserves files and the log;
-an interrupted turn is not replayed, and a live preview may need to be restarted.
-The launcher replaces outdated containers without deleting their volumes.
+Every thread has one sandbox from the chat image (`runtime/Dockerfile.chat`),
+which runs `runtime/chat.mjs`. It owns the Claude Code process, the append-only
+event log and the workspace. Concurrent lookups for one project share startup.
+Closing a tab or restarting the web server does not stop Claude. Stopping the
+sandbox preserves files and the log; an interrupted turn is not replayed, and
+the runtime restarts the saved preview on its next boot.
 
-Runtime and preview ports bind to loopback on the host. Doable uses `127.0.0.1`
-for the web app and `localhost` for preview so preview requests do not receive
-app cookies. Except for `/ping`, runtime endpoints require the server-only
-bearer. Do not expose the runtime or give another user access: full-access
-tools can read the mounted Claude subscription credential and any GitHub token
+Locally (`DOABLE_SANDBOX_DRIVER` unset or `docker`) the sandbox is one Docker
+container with its own workspace volume, runtime bearer and preview port. New
+threads also get their own Docker network. The launcher replaces outdated
+containers without deleting their volumes.
+
+In production (`DOABLE_SANDBOX_DRIVER=fargate`) each thread is one ECS task with
+its own EFS access point. RunTask marks thread tasks `startedBy: doable-thread`;
+at most three run at once, and the web task never counts. The runtime bearer
+is an HMAC of the project id with `DOABLE_SANDBOX_SECRET`, sent in the RunTask
+override. Thread tasks accept ports 8080 and 5173 only from the web security
+group. The runtime exits
+after `DOABLE_IDLE_MS` without use, which the web sets from
+`DOABLE_THREAD_IDLE_MS` (default one hour); a sandbox with an empty journal
+exits after at most ten minutes. Every authorized request except `GET /status`
+counts as use, and an active turn, a queued prompt or an open event stream
+keeps it awake. The web reuses a resolved sandbox endpoint for
+ten seconds and forgets it when a relay to it fails. The preview gateway
+exchanges the ten-minute signed claim link for a `__Host-` cookie scoped to the
+thread's preview host (`__Host-doable-preview`, Secure, HttpOnly, Lax); it lasts
+an hour and is re-signed on any request with less than five minutes left. The
+gateway serves only requests carrying the `x-doable-origin` key CloudFront
+adds, strips upstream `Set-Cookie`, and posts the runtime's `/preview-lease`
+every 20 seconds while a preview response is open. Server functions use TanStack Start's CSRF
+middleware (Sec-Fetch-Site same-origin, else the app's Origin).
+
+Locally, runtime and preview ports bind to loopback on the host. Doable uses
+`127.0.0.1` for the web app and `localhost` for preview so preview requests do
+not receive app cookies. Except for `/ping` and `/mcp` (its own token), runtime
+endpoints require the server-only bearer. Do not expose the runtime or give
+another user access: full-access tools can read the Claude subscription
+credential (mounted locally, a task secret on Fargate) and any GitHub token
 provided to their sandbox. Move credentials outside tool execution before
 adding anyone else.
 
@@ -42,7 +80,24 @@ adding anyone else.
 - Web `GET /api/projects/$projectId/chat?after=N` relays runtime `GET /events`.
   It replays records after index `N` as SSE, signals `ready`, then streams live
   records. Each record is `{ index, at, kind, data }` with kind `message`,
-  `frame`, `queue`, or `end`. Reconnecting never resends a prompt.
+  `frame`, `queue`, `exposed-app` (`{ port: 5173, title }`, rendered as an
+  Open Preview card on its turn), or `end`. Reconnecting never resends a prompt.
+  Claude frames over 256 KiB are journaled without image bytes and with tool
+  output cut to its last 64 KiB; other oversized frames are dropped.
+  A queued prompt is sent whenever the agent becomes idle, including after a
+  turn fails and after the sandbox restarts.
+- Web `HEAD /api/projects/$projectId/chat` is the readiness probe. It starts a
+  stopped sandbox and waits up to 1.5 s: 204 once the runtime answers `/ping`,
+  else 202 with `x-doable-phase: reserving | loading | starting` (omitted when
+  no start is recorded), both `cache-control: no-store`. `reserving` is before
+  the task or container exists (Fargate `PROVISIONING`), `loading` is the image
+  pull and container start (Fargate `PENDING`/`ACTIVATING`), `starting` is a
+  running task whose `/ping` has not answered. The start records its phase from
+  the DescribeTasks polls it already makes, so the probe adds no ECS or Docker
+  calls. Phases only advance within one start. The browser times each phase
+  from the first answer that reported it; a step reads done only after a later
+  phase or 204 arrives, and a 202 without the header keeps the single
+  "Starting workspace" label.
 - Web `POST /api/projects/$projectId/chat` requires the app origin and relays
   JSON to runtime `POST /messages`: `{ action: "send" | "edit", prompt }`,
   `{ action: "remove" }`, or `{ action: "stop" }`. One editable prompt can wait
@@ -68,6 +123,13 @@ adding anyone else.
   `x-doable-file-size`. The web stores uploads under an authenticated owner’s
   directory and returns an attachment reference. Limits are 50 MiB per file
   and 10 MiB per image; references expire after 24 hours.
+- `GET /api/composer/uploads/$uploadId` returns the bytes of the signed-in,
+  allowlisted owner's own upload (another owner's ID is 404, an expired one 410,
+  a cross-site fetch 403). It sends the stored `content-type`, `content-length`,
+  `cache-control: private, no-store`, `x-content-type-options: nosniff` and a
+  sandboxed `content-security-policy`. PNG, JPEG, GIF and WebP images are
+  `content-disposition: inline` so sent messages can preview them; every other
+  file is `attachment` with an RFC 5987 UTF-8 name.
 - Chat send and edit accept optional `attachments` references. The web checks
   ownership, metadata and expiry before staging bytes through private
   `PUT /attachments/$item/$filename`. Files land in the thread volume under
@@ -78,7 +140,8 @@ adding anyone else.
   operator. Same-origin `POST` accepts TanStack AI transcription input and
   `x-doable-audio-duration-ms`, verifies WebM or MP4 audio (10 MiB and 120 seconds
   maximum), and streams the transcription as SSE. Without `OPENROUTER_API_KEY`
-  in `.amp/in/local.env`, POST returns 503. Dictation does not send a chat turn.
+  (`.amp/in/local.env` locally, the `doable/web` secret in production), POST
+  returns 503. Dictation does not send a chat turn.
 - Before each send, when a GitHub token is available, the web sends `{ token }`
   to private `POST /github`. The runtime retains it in memory for Claude's
   GitHub tooling and does not return it to the browser or log it in the transcript.
@@ -97,15 +160,26 @@ Web `GET /api/projects/$projectId/workbench?view=…` applies the same session a
 project checks as chat before resolving the sandbox. The private runtime and
 `runtime/workbench.mjs` provide these reads:
 
-| View                     | Runtime request          | Result                                                                                                     |
-| ------------------------ | ------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `files`                  | `GET /files?tree`        | Bounded project tree                                                                                       |
-| `file` (requires `path`) | `GET /files?read&path=…` | Bounded project-relative text read                                                                         |
-| `changes`                | `GET /changes`           | Current working tree changes relative to HEAD                                                              |
-| `preview`                | `GET /preview`           | Runtime liveness for the agent-managed server on port 5173; the web returns the mapped preview URL or null |
-| `terminal`               | `GET /terminal`          | Bounded, redacted tail of the preview log                                                                  |
+| View                     | Runtime request          | Result                                                                                                                             |
+| ------------------------ | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `files`                  | `GET /files?tree`        | Bounded project tree                                                                                                               |
+| `file` (requires `path`) | `GET /files?read&path=…` | Bounded project-relative text read                                                                                                 |
+| `changes`                | `GET /changes`           | Current working tree changes relative to HEAD                                                                                      |
+| `preview`                | `GET /preview`           | Runtime liveness for the agent-managed server on port 5173; the web returns the preview URL (signed claim link on Fargate) or null |
+| `terminal`               | `GET /terminal`          | Bounded, redacted tail of the preview log                                                                                          |
 
-The agent starts the preview with its command tools when the request needs it.
+Claude starts the preview through the runtime's MCP tool `expose_app`
+(`POST /mcp`, JSON-RPC, `{ port: 5173, name, command }`), which starts or reuses
+the command on port 5173, writes its output to the preview log, saves it as
+`exposed-app.json` and journals an `exposed-app` record during an active turn.
+`/mcp` accepts only a random per-boot MCP token passed to Claude in its MCP
+config; it never accepts the runtime bearer, and the bearer is never in
+Claude's argv or environment. On boot the runtime restarts the saved command,
+or `npm run dev` when the app has a dev script and the journal or preview log
+shows the preview was used, after `npm install` when the lockfile no longer
+matches the image's starter (agent installs land in the previous container's
+image layer through the `node_modules` symlink). Codex has no MCP server and
+starts the preview with its command tools.
 Preview health is independent of thread status. No builds or revisions are
 published automatically.
 
@@ -115,7 +189,7 @@ published automatically.
   every `apps/platform/app/routes/api.*` route, `packages/`, `runtime/` and `infra/`.
   Owns session, project persistence, sandbox lookup and startup, chat, model,
   upload and dictation endpoints, the Claude process, workbench reads, GitHub
-  verification and local releases.
+  verification, the preview gateway, and local and production releases.
 - **Transcript and thread UI:** `apps/platform/app/components/`, `styles.css`,
   `DESIGN.md`, `__root.tsx` and `apps/platform/app/features/workspace/` except
   the workbench. Owns event interpretation, the composer, queue controls,

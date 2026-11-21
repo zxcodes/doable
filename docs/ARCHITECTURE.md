@@ -5,10 +5,32 @@ sandbox runtime and storage. `AGENTS.md` holds the rules, and `DESIGN.md` owns t
 file when a change moves a boundary, a credential or a data owner.
 
 Doable is a trimmed Doable: one owner chats with Claude Code about a React/Vite app, and each
-thread gets its own sandbox, preview and workbench. It runs on the owner's Mac only. Nothing is
-deployed, and the AWS account holds no Doable resource.
+thread gets its own sandbox, preview and workbench. The same web app and runtime run in two
+places, chosen by `DOABLE_SANDBOX_DRIVER`:
+
+- **Production** (`fargate`): AWS `us-west-2` at `https://doable.farmaan.dev`, stacks in
+  `infra/demo`.
+- **Local** (`docker`, the default): the owner's Mac at `http://127.0.0.1:3000`, started by
+  `infra/local/run.sh`.
 
 ## The shape
+
+Production:
+
+```text
+Browser ──HTTPS──▶ CloudFront doable.farmaan.dev ──http + origin key──▶ ALB ──▶ web task (ECS Fargate)
+   │                                                                          gateway.mjs :3000
+   │                                                                            └─▶ TanStack Start (Nitro, loopback :3001)
+   │                                                                                 ├─ ECS RunTask: one task per thread
+   │                                                                                 │    └─ runtime/chat.mjs :8080 ─ Claude Code CLI ──▶ Anthropic
+   │                                                                                 │       workspace: EFS access point per thread
+   │                                                                                 ├─▶ DynamoDB doable-projects
+   │                                                                                 ├─▶ GitHub (OAuth, repository checks)
+   │                                                                                 └─▶ OpenRouter (dictation, only when OPENROUTER_API_KEY is set)
+   └──iframe──▶ CloudFront *.preview.doable.farmaan.dev ──▶ ALB ──▶ gateway.mjs ──▶ thread task :5173
+```
+
+Local:
 
 ```text
 Browser ──HTTP/SSE──▶ Web app (TanStack Start on Nitro, http://127.0.0.1:3000)
@@ -26,60 +48,114 @@ token, and dictation talks to OpenRouter with a server-only key.
 
 ## Components
 
-**Web app** (`apps/platform`). TanStack Start with SSR on Nitro's `node-server` preset, started by
-`infra/local/run.sh`. One `QueryClient` in `app/router.tsx` owns server data. Server functions in
-`features/projects/projects.functions.ts` serve project reads and writes. Raw routes:
+**Web app** (`apps/platform`). TanStack Start with SSR on Nitro's `node-server` preset. One
+`QueryClient` in `app/router.tsx` owns server data. Server functions in
+`features/projects/projects.functions.ts` serve project reads and writes, behind TanStack Start's
+CSRF middleware (`app/start.ts`). `app/client.tsx` reloads the page once on `vite:preloadError`,
+so an open tab picks up a new deploy instead of failing a navigation. Raw routes:
 
 - `routes/api.projects.$projectId.chat.ts`: replay and live SSE of the thread journal, and send,
   edit, remove and stop.
 - `routes/api.projects.$projectId.workbench.ts`: files, file reads, changes, preview and terminal.
+- `routes/api.projects.warm.ts`: speculative start. Opening the new-thread page reserves one warm
+  project id per owner for five minutes and starts its sandbox; `createWorkspaceProject` claims it
+  with `warmId` on the first send (`features/projects/warm.server.ts`).
 - `routes/api.models.ts`: Claude or Codex native model and effort discovery.
 - `routes/api.codex.ts`: owner-only ChatGPT device sign-in and connection status.
-- `routes/api.composer.uploads.ts` and `routes/api.composer.transcription.ts`: attachments and
-  dictation.
+- `routes/api.composer.uploads.ts`, `routes/api.composer.uploads.$uploadId.ts` and
+  `routes/api.composer.transcription.ts`: attachment upload, reading back an owner's own upload
+  (images inline, other files as downloads) and dictation.
 - `routes/api.auth.$.ts`: Better Auth.
+
+**Gateway** (`infra/demo/gateway.mjs`, production only). The web container's entry point on port 3000. It answers the ALB health check, passes app-host requests carrying the app origin key to
+Nitro on loopback port 3001, and serves `<thread>.preview.doable.farmaan.dev` for requests
+carrying the preview origin key. A preview starts from a ten-minute HMAC claim link
+(`?_doable=`), which the gateway exchanges for a `__Host-doable-preview` cookie scoped to that
+thread's host. The cookie lasts one hour and is re-signed on any request with less than five
+minutes left. The gateway finds the thread task through Nitro's loopback-only
+`/_doable/preview-target`, strips upstream `Set-Cookie`, proxies HTTP and WebSocket to port 5173,
+and posts `/preview-lease` to the runtime every 20 seconds while a preview response is open.
 
 **Session and allowlist** (`features/auth/auth.server.ts`). Better Auth with GitHub as the only
 provider and no database: an encrypted cookie session lasting eight hours. GitHub OAuth asks for
 `public_repo`. Only the numeric GitHub ID in `DOABLE_GITHUB_ALLOWLIST` gets in.
 
-**Projects** (`features/projects/store.server.ts`). DynamoDB Local, keyed by `(ownerId, id)`. A
-project record holds the title, timestamps and fixed thread agent. Thread status, transcript, preview and repository come
-from the sandbox.
+**Projects** (`features/projects/store.server.ts`). A DynamoDB table keyed by `(ownerId, id)`:
+`doable-projects` in production, DynamoDB Local in local dev. A project record holds the title,
+timestamps, fixed thread agent and an optional `lastStatus`, written when the web observes a new
+runtime status. A stopped sandbox shows `lastStatus` (a saved `working` shows as `failed`).
+Transcript, preview and repository come from the sandbox. The Codex credential is a
+`connection:codex` row in the same table.
 
-**Sandboxes** (`features/projects/sandbox.server.ts`). One Docker container per thread
-(`doable-local-thread-<projectId>`) from `runtime/Dockerfile.chat`, with its own workspace volume,
-network, runtime bearer and loopback ports for the runtime (8080) and the preview (5173). Restarting
-the web server does not stop a sandbox. After an image rebuild, the launcher replaces outdated
-containers and keeps their volumes.
+**Sandboxes** (`features/projects/sandbox.server.ts` picks the driver).
 
-**Runtime** (`runtime/chat.mjs`, `runtime/codex.mjs`, `runtime/workbench.mjs`). Owns Claude Code and
-Codex app-server processes, the
-append-only journal at `/mnt/workspace/chat/events.jsonl`, the app checkout at
-`/mnt/workspace/chat/app` (seeded from `runtime/template`), and staged attachments. One prompt can
-wait, editable, behind the active turn. Model and effort apply between turns; the runtime resumes
-the saved conversation when it restarts the selected harness. Turns never build, publish, commit or push on their
-own; agents do those only when asked, with their tools.
+- _Fargate_ (`sandbox-fargate.server.ts`). One ECS task per thread from the chat image
+  (1 vCPU, 2 GB, ARM64), task definition family `doable-thread-<projectId>`, with its workspace on
+  an EFS access point created per thread. RunTask marks thread tasks `startedBy: doable-thread`;
+  at most three run at once, and the web task is not counted. Thread tasks accept ports 8080 and
+  5173 only from the web security group. The runtime bearer is an HMAC of the project id with
+  `DOABLE_SANDBOX_SECRET`. The web passes `DOABLE_THREAD_IDLE_MS` (default one hour) as
+  `DOABLE_IDLE_MS`; the runtime exits after that long without use, and a sandbox whose journal is
+  still empty (an unclaimed warm start) exits after at most ten minutes. Reopening the thread
+  starts a new task on the same access point.
+- _Docker_ (`sandbox-docker.server.ts`). One container per thread
+  (`doable-local-thread-<projectId>`) from `runtime/Dockerfile.chat`, with its own workspace
+  volume, network, runtime bearer and loopback ports for the runtime (8080) and the preview (5173).
+  Restarting the web server does not stop a sandbox. After an image rebuild, the launcher replaces
+  outdated containers and keeps their volumes.
 
-Codex app-server uses the sandbox's persistent Codex home for native thread history.
-The runtime translates native notifications into the same transcript frames and
-calls native `turn/interrupt` for Stop. No model call goes through an AWS model service.
+**Runtime** (`runtime/chat.mjs`, `runtime/codex.mjs`, `runtime/workbench.mjs`,
+`runtime/frames.mjs`). Owns Claude Code and Codex app-server processes, the append-only journal at
+`/mnt/workspace/chat/events.jsonl`, the app checkout at `/mnt/workspace/chat/app` and staged
+attachments. A new workspace is seeded from `runtime/template` with `node_modules` as a symlink to
+the image's preinstalled starter. Oversized Claude frames are compacted (image bytes dropped, tool
+output trimmed) rather than dropped. One prompt can wait, editable, behind the active turn; a
+prompt queued before the sandbox stopped is sent once recovery ends. Model and effort apply
+between turns; the runtime resumes the saved conversation when it restarts the selected harness.
+Turns never build, publish, commit or push on their own; agents do those only when asked, with
+their tools.
+
+The runtime serves an MCP endpoint at `/mcp` with one tool, `expose_app`, guarded by its own
+per-boot token, never the runtime bearer. Claude calls `mcp__doable__expose_app` to start the dev
+server on port 5173; the runtime saves the command in `exposed-app.json` and journals an
+`exposed-app` record, shown as an Open Preview card. On boot the runtime restarts the saved app,
+running `npm install` first when the app's lockfile differs from the image starter's. Codex has no
+MCP server and manages its dev server with its own tools.
+
+Codex app-server uses the sandbox's persistent Codex home for native thread history. The runtime
+translates native notifications into the same transcript frames and calls native
+`turn/interrupt` for Stop. The UI creates Claude threads only; the Codex backend is kept but no
+screen starts a Codex thread.
 
 **UI** (`app/components`, `features/workspace/components`). Doable's shell, themes and
-primitives: sidebar with thread rows and account menu, thread tabs, transcript, composer with model
-picker, uploads and dictation, and the workbench dock (Preview, Files, Changes, Terminal). The dock
-starts closed and remembers its state per thread for the session.
+primitives:
+
+- shadcn `Sidebar` (`components/ui/sidebar.tsx`) with day-grouped thread rows, search and the
+  account menu (appearance and Sign out);
+- the thread tab bar (`thread-tabs.tsx`) with the thread menu (Ship changes, behind a confirm
+  dialog), connection glyph and workbench toggle;
+- error, not-found and per-route skeleton screens (`error-boundary.tsx`, `not-found.tsx`,
+  `route-skeletons.tsx`);
+- the transcript: Doable markdown, tool activity groups, `TranscriptCard`, delivery notes on
+  owner messages and image previews of attachments;
+- the `InputGroup` composer with model picker, uploads and dictation;
+- the workbench dock (Preview, Files, Changes, Terminal), which starts closed and remembers its
+  state per thread for the session.
 
 ## Credentials
 
-| Credential                      | Where it lives                                     | Who can read it                                                                |
-| ------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Claude subscription token       | `.amp/in/claude-token`, mounted per sandbox        | The runtime and every tool Claude runs                                         |
-| Codex subscription credential   | Owner-keyed encrypted DynamoDB record; web refresh | Web server; only the access token is passed to the runtime and Codex in memory |
-| GitHub OAuth app secret         | `.amp/in/local.env`                                | The web server                                                                 |
-| Owner's GitHub token            | Better Auth account, sent to `POST /github`        | The web server; held in sandbox memory for Claude                              |
-| Runtime bearer                  | Generated per sandbox                              | The web server and that sandbox                                                |
-| `OPENROUTER_API_KEY` (optional) | `.amp/in/local.env`                                | The web server                                                                 |
+| Credential                      | Where it lives                                                                                                                      | Who can read it                                                                |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Claude subscription token       | Production: Secrets Manager `doable/claude`, injected into web and thread tasks. Local: `.amp/in/claude-token`, mounted per sandbox | The web server (model discovery), the runtime and every tool Claude runs       |
+| Codex subscription credential   | Owner-keyed encrypted `connection:codex` record; web refresh                                                                        | Web server; only the access token is passed to the runtime and Codex in memory |
+| GitHub OAuth app secret         | Production: `doable/web`. Local: `.amp/in/local.env`                                                                                | The web server                                                                 |
+| Better Auth secret              | Production: `doable/web`. Local: generated by the launcher                                                                          | The web server; also keys the Codex credential encryption                      |
+| `DOABLE_SANDBOX_SECRET`         | Production: `doable/web`                                                                                                            | The web server and gateway; derives runtime bearers and preview signatures     |
+| App and preview origin keys     | Production: `doable/web`; CloudFront sends them as `x-doable-origin`                                                                | CloudFront and the gateway                                                     |
+| Owner's GitHub token            | Better Auth account, sent to `POST /github`                                                                                         | The web server; held in sandbox memory for Claude                              |
+| Runtime bearer                  | Production: HMAC per thread, in the RunTask override. Local: generated per sandbox                                                  | The web server, the gateway (production) and that sandbox                      |
+| MCP token                       | Random per runtime boot, in Claude's MCP config                                                                                     | That runtime and its Claude process                                            |
+| `OPENROUTER_API_KEY` (optional) | Production: `doable/web` (empty by default). Local: `.amp/in/local.env`                                                             | The web server                                                                 |
 
 Doable is single-owner. Full-access sandbox tools must not be treated as isolated from
 credentials held by other processes in the same sandbox. Keep the refresh token out of
@@ -87,28 +163,25 @@ the sandbox and move provider access outside tool reach before adding anyone els
 
 ## Data
 
-- **Journal:** records of kind `message`, `frame`, `queue` and `end`, replayed by index. Messages
-  keep the prompt, model, effort and attachment references.
-- **Uploads:** staged under `.amp/in/local/uploads/<owner>` for 24 hours, then copied into the
-  thread volume under `/mnt/workspace/chat/attachments` when sent. Claude gets the paths.
-- **Workspace:** the app checkout with its own Git history, on the thread volume.
+- **Journal:** records of kind `message`, `frame`, `queue`, `exposed-app` and `end`, replayed by
+  index. Messages keep the prompt, model, effort and attachment references.
+- **Uploads:** staged for 24 hours under the owner's directory in `DOABLE_UPLOAD_DIRECTORY` (the
+  EFS `/uploads` access point in production, `.amp/in/local/uploads` locally), then copied into the
+  thread workspace under `/mnt/workspace/chat/attachments` when sent. Claude gets the paths.
+- **Workspace:** the app checkout with its own Git history, on the thread's EFS access point or
+  Docker volume.
 
 ## Not built
 
-- **Hosting.** The web app reaches sandboxes through the local `docker` CLI, so it only runs where
-  Docker runs. `infra/web` (Lambda) and `infra/data` (DynamoDB tables) predate the Docker sandbox and
-  have no sandbox host to talk to. Deploying needs a sandbox host chosen first, within the AWS rules in
-  `AGENTS.md`.
-- **Settings and Connections pages.** The sidebar footer has the account menu (Sign out) and an
-  Appearance menu only.
+- **Settings and Connections pages.** The sidebar footer has the account menu only.
 - **Rewind and revisions.** Edit applies only to the queued prompt.
+- **Preview sharing.** `preview-sharing-dialog.tsx` exists but is not mounted.
 
-## What has run
+## Not yet verified in production
 
-All on the owner's Mac at `http://127.0.0.1:3000`, release `52dfb76`:
-
-- Signed-in turns with Haiku Low, including an attached CSV that Claude read.
-- Thread tabs, per-thread workbench state, Files with highlighting, Changes diffs, code blocks with
-  Wrap and Copy, and the model picker at desktop and phone widths.
-- Not yet run: live dictation (no OpenRouter key), Sign out, light themes and touch in the
-  workbench, and switching models within an existing conversation.
+- The fixes in the current working tree are not deployed and have not been exercised in a
+  browser.
+- Codex threads from the UI (the UI creates Claude threads only).
+- Preview sharing.
+- Dictation: no OpenRouter key is set (the production secret ships it empty), so the mic stays
+  hidden.
