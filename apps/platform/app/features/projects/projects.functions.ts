@@ -62,7 +62,7 @@ export const createWorkspaceProject = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<{ id: string } | { error: string }> => {
     const ownerId = await owner();
     if (data.agent === "codex" && !(await codexConnected(ownerId)))
-      return { error: "Connect ChatGPT before starting a Codex thread." };
+      return { error: "Connect ChatGPT before starting a Codex app." };
     // A warm id becomes the project id only when this owner reserved it on the new-thread page.
     const { id } = await createProject(
       ownerId,

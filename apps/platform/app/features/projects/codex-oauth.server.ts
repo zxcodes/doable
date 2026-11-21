@@ -3,7 +3,6 @@ import { z } from "zod";
 
 const CODEX_CHATGPT_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 const CODEX_CHATGPT_ISSUER = "https://auth.openai.com";
-export const CODEX_CHATGPT_VERIFICATION_URI = `${CODEX_CHATGPT_ISSUER}/codex/device`;
 
 export const CodexSubscriptionCredentialSchema = z.strictObject({
   kind: z.literal("codex-subscription"),

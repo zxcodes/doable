@@ -11,6 +11,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -53,6 +54,7 @@ import type { ComposerSubmission } from "../chat";
 import { useComposerDictation } from "../composer-dictation";
 import { useDraftFiles, type DraftFile, type PreviewImage } from "../composer-draft-files";
 import { formatComposerBytes } from "../composer-uploads";
+import { NewAppChoiceContext, type AgentChoice } from "../new-app-choice";
 import { AttachmentImageDialog } from "./attachment-image-dialog";
 import { ComposerChip } from "./composer-chip";
 import { ModelPicker } from "./model-picker";
@@ -831,6 +833,35 @@ function ComposerFooter({
   );
 }
 
+/**
+ * A new app chooses its agent with the model (the page keeps that choice for the launch); an
+ * existing app's agent is fixed at creation.
+ */
+function useComposerChoice(
+  agent: AgentChoice["agent"] | undefined,
+  currentModel: string | undefined,
+  currentEffort: string | undefined,
+) {
+  const newApp = useContext(NewAppChoiceContext);
+  const [localSelection, setLocalSelection] = useState<AgentChoice>();
+  const selection = agent ? localSelection : newApp?.choice;
+  const setSelection = agent ? setLocalSelection : (newApp?.setChoice ?? setLocalSelection);
+  const selectedAgent = agent ?? selection?.agent ?? "claude";
+  // Codex has no "default" alias: without a model the send omits it and Codex uses its own.
+  const choice = selection
+    ? { model: selection.model, effort: selection.effort }
+    : {
+        model: currentModel ?? (selectedAgent === "codex" ? undefined : "default"),
+        effort: currentEffort,
+      };
+  const offered: readonly AgentChoice["agent"][] = agent
+    ? [agent]
+    : newApp
+      ? ["claude", "codex"]
+      : ["claude"];
+  return { selectedAgent, choice, setSelection, offered };
+}
+
 export function Composer({
   agent,
   initialDraft = "",
@@ -872,8 +903,11 @@ export function Composer({
   const { dropActive, dropProps } = useDropZone(addFiles);
   const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
   const previewOpener = useRef<HTMLButtonElement | null>(null);
-  const [selection, setSelection] = useState<{ model: string; effort?: string }>();
-  const choice = selection ?? { model: currentModel ?? "default", effort: currentEffort };
+  const { selectedAgent, choice, setSelection, offered } = useComposerChoice(
+    agent,
+    currentModel,
+    currentEffort,
+  );
   const queueTray = useRef<{ editNewest: () => void }>(null);
   const presentation = composerPresentation({
     busy,
@@ -954,7 +988,14 @@ export function Composer({
             sendHelpId={sendHelpId}
             dictation={dictation}
             addFiles={addFiles}
-            picker={<ModelPicker agent={agent} {...choice} onChange={setSelection} />}
+            picker={
+              <ModelPicker
+                agent={selectedAgent}
+                agents={offered}
+                {...choice}
+                onChange={setSelection}
+              />
+            }
             onStop={onStop}
             onStartDictation={startDictation}
             onSend={send}

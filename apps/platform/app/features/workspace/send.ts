@@ -44,12 +44,16 @@ export function useSendPrompt() {
       submission,
       from,
       warmId,
-    }: Omit<z.infer<typeof opening>, "projectId"> & { warmId?: string }) => {
+      agent = "claude",
+    }: Omit<z.infer<typeof opening>, "projectId"> & {
+      warmId?: string;
+      agent?: ProjectView["agent"];
+    }) => {
       const title = (submission.prompt || submission.attachments?.[0]?.name || "New app").slice(
         0,
         80,
       );
-      const data = { title, warmId };
+      const data = { title, warmId, agent };
       const result = await createWorkspaceProject({ data });
       if ("error" in result) throw new Error(result.error);
       const projectId = result.id;
@@ -57,7 +61,7 @@ export function useSendPrompt() {
         id: projectId,
         title,
         status: "starting",
-        agent: "claude",
+        agent,
       };
       queryClient.setQueryData<ProjectView | null>(
         projectQueryOptions(projectId).queryKey,

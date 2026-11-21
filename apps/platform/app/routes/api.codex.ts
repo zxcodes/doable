@@ -4,12 +4,13 @@ import { z } from "zod";
 import { readSession } from "../features/auth/auth.server";
 import {
   codexConnected,
+  disconnectCodex,
   pollCodexConnection,
   startCodexConnection,
 } from "../features/projects/codex-connection.server";
 
 const headers = { "cache-control": "private, no-store" };
-const action = z.strictObject({ action: z.enum(["start", "poll"]) });
+const action = z.strictObject({ action: z.enum(["start", "poll", "disconnect"]) });
 
 async function connection(request: Request) {
   const site = request.headers.get("sec-fetch-site");
@@ -29,6 +30,10 @@ async function connection(request: Request) {
       return new Response(null, { status: 415, headers });
     const input = action.safeParse(await request.json().catch(() => null));
     if (!input.success) return new Response(null, { status: 400, headers });
+    if (input.data.action === "disconnect") {
+      await disconnectCodex(session.ownerId);
+      return Response.json({ connected: false }, { headers });
+    }
     const result =
       input.data.action === "start"
         ? await startCodexConnection(session.ownerId)

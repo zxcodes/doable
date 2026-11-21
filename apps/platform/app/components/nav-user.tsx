@@ -3,11 +3,13 @@ import {
   Logout03Icon,
   Moon02Icon,
   PaintBoardIcon,
+  Plug01Icon,
   Sun03Icon,
   UnfoldMoreIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
 import { toast } from "sonner";
 
 import { colorThemes as colorThemeOptions } from "@/components/theme-config";
@@ -26,6 +28,7 @@ import {
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { ConnectionsDialog } from "@/features/connections/connections-dialog";
 
 const getInitials = (name: string) =>
   name
@@ -50,6 +53,7 @@ export function NavUser({
   const { preference, setPreference, colorTheme, setColorTheme } = useTheme();
   const displayName = user.name;
   const avatarFallbackDelay = user.image ? 600 : undefined;
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
   const signOut = useMutation({
     mutationFn: async () => {
       const response = await fetch("/api/auth/sign-out", {
@@ -165,6 +169,13 @@ export function NavUser({
             </div>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
+              <DropdownMenuItem onSelect={() => setConnectionsOpen(true)}>
+                <HugeiconsIcon icon={Plug01Icon} strokeWidth={1.75} />
+                Connections
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
               <DropdownMenuItem onSelect={() => signOut.mutate()} disabled={signOut.isPending}>
                 {signOut.isPending ? (
                   <Spinner />
@@ -176,6 +187,7 @@ export function NavUser({
             </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
+        <ConnectionsDialog open={connectionsOpen} onOpenChange={setConnectionsOpen} />
       </SidebarMenuItem>
     </SidebarMenu>
   );

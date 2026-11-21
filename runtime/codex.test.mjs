@@ -55,3 +55,50 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test("Codex refreshes a rejected token with the newest one the web supplied, never the same one", { timeout: 5000 }, async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "doable-codex-test-"));
+  const path = process.env.PATH;
+  // Wire shapes from app-server's ChatgptAuthTokensRefresh{Params,Response} schema.
+  const fixture = `#!${process.execPath}
+const { createInterface } = require('node:readline');
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params, result, error } = JSON.parse(line);
+  if (typeof id === 'string' && id.startsWith('refresh-')) {
+    const done = (status) => send({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status } } });
+    if (id === 'refresh-1') {
+      if (result?.accessToken !== 'fresh-token' || result.chatgptAccountId !== 'account') process.exit(5);
+      send({ id: 'refresh-2', method: 'account/chatgptAuthTokens/refresh', params: { reason: 'unauthorized', previousAccountId: 'account' } });
+    } else done(error && !result ? 'completed' : 'failed');
+    return;
+  }
+  if (!id) return;
+  if (method === 'account/login/start' && params.accessToken !== 'first-token') process.exit(6);
+  send({ id, result: method === 'thread/start' ? { thread: { id: 'thread-1' } } : {} });
+  if (method === 'turn/start') {
+    send({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'inProgress' } } });
+    send({ id: 'refresh-1', method: 'account/chatgptAuthTokens/refresh', params: { reason: 'unauthorized', previousAccountId: 'account' } });
+  }
+});`;
+  await writeFile(join(cwd, "codex"), fixture, { mode: 0o700 });
+  process.env.PATH = `${cwd}:${path}`;
+  let turn;
+  try {
+    let auth = { accessToken: "first-token", chatgptAccountId: "account" };
+    const { promise, resolve } = Promise.withResolvers();
+    turn = await openCodex({
+      cwd, home: join(cwd, "home"), instructions: "Test refresh", session: null,
+      auth: () => auth, onFrame: () => {}, onEnd: resolve,
+    });
+    // A later send handed the runtime a newer token while this turn runs.
+    auth = { accessToken: "fresh-token", chatgptAccountId: "account" };
+    turn.start("Keep working", {});
+    // The second refresh has nothing newer and is refused rather than repeating the token.
+    assert.deepEqual(await promise, { failed: false });
+  } finally {
+    turn?.close();
+    process.env.PATH = path;
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

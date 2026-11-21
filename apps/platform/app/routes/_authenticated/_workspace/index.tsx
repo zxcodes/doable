@@ -1,9 +1,10 @@
 import { useMutation } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 
 import { WorkspaceView } from "@/features/workspace/components/workspace-view";
+import { NewAppChoiceContext, type AgentChoice } from "@/features/workspace/new-app-choice";
 import { useSendPrompt } from "@/features/workspace/send";
 
 export const Route = createFileRoute("/_authenticated/_workspace/")({
@@ -44,25 +45,32 @@ function useWarmProject() {
 function NewThread() {
   const send = useSendPrompt();
   const warmId = useWarmProject();
+  // The composer's agent and model choice; the agent is fixed when the app is created.
+  const [choice, setChoice] = useState<AgentChoice>();
   const input = send.variables;
   return (
-    <WorkspaceView
-      project={null}
-      loading={false}
-      delivery={
-        send.error && input
-          ? {
-              ...input.submission,
-              state: "unconfirmed",
-              error: send.error.message,
-              retry: () => send.mutate(input),
-            }
-          : undefined
-      }
-      onLaunch={
-        send.isPending ? undefined : (submission, from) => send.mutate({ submission, from, warmId })
-      }
-    />
+    <NewAppChoiceContext value={{ choice, setChoice }}>
+      <WorkspaceView
+        project={null}
+        loading={false}
+        delivery={
+          send.error && input
+            ? {
+                ...input.submission,
+                state: "unconfirmed",
+                error: send.error.message,
+                retry: () => send.mutate(input),
+              }
+            : undefined
+        }
+        onLaunch={
+          send.isPending
+            ? undefined
+            : (submission, from) =>
+                send.mutate({ submission, from, warmId, agent: choice?.agent ?? "claude" })
+        }
+      />
+    </NewAppChoiceContext>
   );
 }
 

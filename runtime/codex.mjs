@@ -84,15 +84,29 @@ export async function openCodex({ cwd, home, instructions, auth, githubToken, se
   }
   const sendInterrupt = () => void request("turn/interrupt", { threadId, turnId }).catch(disconnected);
   const stream = (event) => onFrame({ type: "stream_event", event });
+  // Only the web refreshes the credential. When app-server's token is rejected mid-turn, it
+  // gets the newest access token the web has handed this sandbox since, never a refresh token.
+  // `auth` may be a getter so later sends can supply that newer token.
+  const currentAuth = () => (typeof auth === "function" ? auth() : auth);
+  let issuedToken = currentAuth()?.accessToken;
+  function answerRefresh(requestId) {
+    const latest = currentAuth();
+    if (!latest?.accessToken || latest.accessToken === issuedToken) {
+      send({ id: requestId, error: { code: -32603, message: "ChatGPT credential refresh failed" } });
+      return;
+    }
+    issuedToken = latest.accessToken;
+    send({ id: requestId, result: { accessToken: latest.accessToken, chatgptAccountId: latest.chatgptAccountId } });
+  }
   lines.on("line", (line) => {
     if (line.length > 4 * 1024 * 1024) return;
     let frame;
     try { frame = JSON.parse(line); } catch { return; }
     if (!frame || typeof frame !== "object") return;
     if (frame.id !== undefined) {
-      if (frame.method) {
-        // Full-access turns use approvalPolicy never. Refresh is owned by the web
-        // process and applied before the next turn, never with a sandbox refresh token.
+      if (frame.method === "account/chatgptAuthTokens/refresh") answerRefresh(frame.id);
+      else if (frame.method) {
+        // Full-access turns use approvalPolicy never, so no other server request is expected.
         send({ id: frame.id, error: { code: -32601, message: "Request not supported" } });
       } else pending.get(frame.id)?.(frame);
       return;
@@ -136,7 +150,7 @@ export async function openCodex({ cwd, home, instructions, auth, githubToken, se
   try {
     await request("initialize", { clientInfo: { name: "doable", version: "1" }, capabilities: { experimentalApi: true } });
     send({ method: "initialized" });
-    await request("account/login/start", { type: "chatgptAuthTokens", ...auth });
+    await request("account/login/start", { type: "chatgptAuthTokens", ...currentAuth() });
     const config = { cwd, approvalPolicy: "never", sandbox: "danger-full-access", developerInstructions: instructions };
     const opened = session
       ? await request("thread/resume", { ...config, threadId: session, excludeTurns: true })

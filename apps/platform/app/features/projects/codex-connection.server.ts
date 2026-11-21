@@ -1,8 +1,8 @@
 import "@tanstack/react-start/server-only";
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 
+import { CODEX_CHATGPT_VERIFICATION_URI } from "../connections/codex-connection";
 import {
-  CODEX_CHATGPT_VERIFICATION_URI,
   CodexSubscriptionCredentialSchema,
   credentialNeedsRefresh,
   pollCodexDeviceAuthorization,
@@ -14,6 +14,11 @@ import { readCodexSecret, writeCodexSecret } from "./store.server";
 type Credential = ReturnType<typeof CodexSubscriptionCredentialSchema.parse>;
 type Pending = Awaited<ReturnType<typeof startCodexDeviceAuthorization>>;
 const challenges = new Map<string, { pending: Pending; nextPoll: number }>();
+/**
+ * A Codex turn keeps the access token it started with: app-server cannot refresh it in the
+ * sandbox. Hand out only tokens that outlive any realistic turn (and a prompt queued behind it).
+ */
+const TURN_TOKEN_MARGIN_MS = 60 * 60 * 1000;
 const operations = new Map<string, Promise<unknown>>();
 
 // The demo runs one web process. Serialize token rotation and device exchange per owner.
@@ -97,11 +102,22 @@ export function pollCodexConnection(owner: string) {
   });
 }
 
+/**
+ * Doable's Remove connection. The record is overwritten with an empty value, which reads
+ * as not connected; turns already running keep their in-memory token until it expires.
+ */
+export function disconnectCodex(owner: string) {
+  return serial(owner, async () => {
+    challenges.delete(owner);
+    await writeCodexSecret(owner, "");
+  });
+}
+
 export function readCodexAccess(owner: string) {
   return serial(owner, async () => {
     let credential = await load(owner);
     if (!credential) return null;
-    if (credentialNeedsRefresh(credential)) {
+    if (credentialNeedsRefresh(credential, Date.now(), TURN_TOKEN_MARGIN_MS)) {
       credential = await refreshCodexSubscriptionCredential({
         credential,
         signal: AbortSignal.timeout(20_000),

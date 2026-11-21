@@ -1,7 +1,7 @@
 import { ModelCatalogSchema, type ModelCatalog } from "@doable/protocol/models";
-import { ArrowDown01Icon } from "@hugeicons/core-free-icons";
+import { ArrowDown01Icon, Settings02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useId, useState, type ComponentProps } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -14,8 +14,11 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { PickerEscHint, PickerKeyHints, ResponsivePicker } from "@/components/ui/responsive-picker";
+import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { codexConnectionQueryOptions } from "@/features/connections/codex-connection";
+import { ConnectionsDialog } from "@/features/connections/connections-dialog";
 
 import { HarnessMark } from "./harness-mark";
 
@@ -27,7 +30,7 @@ function effortDisplayName(value: string) {
 
 type Agent = "claude" | "codex";
 
-const agentNames = { claude: "Claude", codex: "Codex" } satisfies Record<Agent, string>;
+const agentNames = { claude: "Claude Code", codex: "Codex" } satisfies Record<Agent, string>;
 
 async function readModels(agent: Agent) {
   const response = await fetch(`/api/models?agent=${agent}`);
@@ -122,107 +125,240 @@ function ModelPickerEffort({
   );
 }
 
+type PickerModel = ModelCatalog["models"][number];
+
+function ModelOption({
+  agent,
+  entry,
+  checked,
+  onSelect,
+}: {
+  agent: Agent;
+  entry: PickerModel;
+  checked: boolean;
+  onSelect: () => void;
+}) {
+  const description =
+    entry.description && entry.description !== entry.name ? entry.description : null;
+  return (
+    <CommandItem
+      value={`model:${agent}:${entry.id}`}
+      // The agent's names match too: "codex" finds every Codex model.
+      keywords={[entry.name, entry.id, description ?? "", agentNames[agent]]}
+      data-checked={checked || undefined}
+      onSelect={onSelect}
+    >
+      <span aria-hidden="true" className="flex shrink-0">
+        <HarnessMark harness={agent} className="size-4" />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate">{entry.name}</span>
+        {description ? (
+          <span className="line-clamp-2 text-xs font-normal text-muted-foreground">
+            {description}
+          </span>
+        ) : null}
+      </span>
+    </CommandItem>
+  );
+}
+
+function AgentModels({
+  agent,
+  catalog,
+  connected,
+  connectionError,
+  selected,
+  onSelect,
+  onConnect,
+  onRetryConnection,
+}: {
+  agent: Agent;
+  catalog: UseQueryResult<ModelCatalog>;
+  /** Codex's ChatGPT connection; undefined while it loads, always true for Claude. */
+  connected: boolean | undefined;
+  connectionError: boolean;
+  onRetryConnection: () => void;
+  selected: string | undefined;
+  onSelect: (model: PickerModel) => void;
+  onConnect: () => void;
+}) {
+  if (connected === false)
+    return (
+      <CommandGroup heading={agentNames[agent]}>
+        <CommandItem
+          value={`connect:${agent}`}
+          keywords={["connect", "chatgpt", agentNames[agent]]}
+          trailing={null}
+          onSelect={onConnect}
+        >
+          <span aria-hidden="true" className="flex shrink-0">
+            <HarnessMark harness={agent} className="size-4" />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate">Connect ChatGPT</span>
+            <span className="truncate text-xs font-normal text-muted-foreground">
+              Use Codex with your ChatGPT Plus/Pro plan
+            </span>
+          </span>
+        </CommandItem>
+      </CommandGroup>
+    );
+  const failure = connectionError
+    ? { message: "Could not load connections.", retry: onRetryConnection }
+    : catalog.isError && !catalog.data
+      ? {
+          message: `Could not load ${agentNames[agent]} models.`,
+          retry: () => void catalog.refetch(),
+        }
+      : null;
+  if (failure)
+    return (
+      <CommandGroup heading={agentNames[agent]}>
+        <div className="flex flex-col items-start gap-2 p-3 text-ui">
+          <p role="alert">{failure.message}</p>
+          <Button type="button" variant="outline" size="xs" onClick={failure.retry}>
+            Try again
+          </Button>
+        </div>
+      </CommandGroup>
+    );
+  if (connected === undefined || catalog.isPending)
+    return (
+      <CommandGroup heading={agentNames[agent]}>
+        <div role="status" aria-label="Loading models" className="flex flex-col gap-3 p-4">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+        </div>
+      </CommandGroup>
+    );
+  const models = catalog.data?.models ?? [];
+  const current = models.find((entry) => entry.id === selected);
+  // The current model leads its group, as in Doable.
+  const listed = current ? [current, ...models.filter((entry) => entry !== current)] : models;
+  return (
+    <CommandGroup heading={agentNames[agent]}>
+      {listed.map((entry) => (
+        <ModelOption
+          key={entry.id}
+          agent={agent}
+          entry={entry}
+          checked={entry.id === selected}
+          onSelect={() => onSelect(entry)}
+        />
+      ))}
+    </CommandGroup>
+  );
+}
+
+/**
+ * Doable's model picker: each agent's models in its own group with its mark. A new app
+ * offers both agents, and picking a model picks its agent; an app's agent is fixed once it
+ * exists, so its picker lists that agent only. Codex without a ChatGPT connection offers
+ * Connect ChatGPT instead of models.
+ */
 export function ModelPicker({
-  agent = "claude",
+  agent,
+  agents,
   model,
   effort,
   onChange,
 }: {
-  agent?: Agent;
-  model: string;
+  agent: Agent;
+  agents: readonly Agent[];
+  model?: string;
   effort?: string;
-  onChange: (choice: { model: string; effort?: string }) => void;
+  onChange: (choice: { agent: Agent; model: string; effort?: string }) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
   const effortLabelId = useId();
-  const catalog = useQuery({
-    queryKey: ["models", agent],
-    queryFn: () => readModels(agent),
-    staleTime: 300_000,
-    enabled: open,
+  const codex = useQuery({
+    ...codexConnectionQueryOptions(),
+    enabled: open && agents.includes("codex"),
   });
-  const models = catalog.data?.models ?? [];
-  const selected = models.find((entry) => entry.id === model);
-  const listedModels = selected
-    ? [selected, ...models.filter((entry) => entry !== selected)]
-    : models;
-  const name = selected?.name ?? (model === "default" ? "Default" : effortDisplayName(model));
+  const connected = (entry: Agent) => (entry === "codex" ? codex.data?.connected : true);
+  const catalogs = useQueries({
+    queries: agents.map((entry) => ({
+      queryKey: ["models", entry],
+      queryFn: () => readModels(entry),
+      staleTime: 300_000,
+      enabled: open && connected(entry) === true,
+    })),
+  });
+  const catalog = catalogs[agents.indexOf(agent)];
+  const selected = catalog?.data?.models.find((entry) => entry.id === model);
+  const name =
+    selected?.name ?? (!model || model === "default" ? "Default" : effortDisplayName(model));
   const effortLabel = effort ? effortDisplayName(effort) : null;
+  const openConnections = () => {
+    setOpen(false);
+    setConnectionsOpen(true);
+  };
   return (
-    <ResponsivePicker
-      open={open}
-      onOpenChange={setOpen}
-      title="Model"
-      side="top"
-      align="end"
-      className="w-[min(22rem,calc(100vw-2rem))]"
-      trigger={<ModelPickerTrigger agent={agent} name={name} effortLabel={effortLabel} />}
-    >
-      <Command variant="palette" aria-label="Models" className="min-h-0 flex-1">
-        <CommandInput
-          placeholder="Search models"
-          aria-label="Search models"
-          hint={<PickerEscHint />}
-        />
-        <CommandList className="max-h-none min-h-0 flex-1 overscroll-contain">
-          {catalog.isPending ? (
-            <div role="status" aria-label="Loading models" className="flex flex-col gap-3 p-4">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-          ) : catalog.isError && !catalog.data ? (
-            <div className="flex flex-col items-start gap-2 p-3 text-ui">
-              <p role="alert">Could not load {agentNames[agent]} models.</p>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => void catalog.refetch()}
+    <>
+      <ResponsivePicker
+        open={open}
+        onOpenChange={setOpen}
+        title="Model"
+        side="top"
+        align="end"
+        className="w-[min(22rem,calc(100vw-2rem))]"
+        trigger={<ModelPickerTrigger agent={agent} name={name} effortLabel={effortLabel} />}
+      >
+        <Command variant="palette" aria-label="Models" className="min-h-0 flex-1">
+          <CommandInput
+            placeholder="Search models"
+            aria-label="Search models"
+            hint={<PickerEscHint />}
+          />
+          <CommandList className="max-h-none min-h-0 flex-1 overscroll-contain">
+            <CommandEmpty>No matching models</CommandEmpty>
+            {agents.map((entry, index) => {
+              const entryCatalog = catalogs[index];
+              return entryCatalog ? (
+                <AgentModels
+                  key={entry}
+                  agent={entry}
+                  catalog={entryCatalog}
+                  connected={connected(entry)}
+                  connectionError={entry === "codex" && codex.isError && !codex.data}
+                  onRetryConnection={() => void codex.refetch()}
+                  selected={entry === agent ? model : undefined}
+                  onConnect={openConnections}
+                  onSelect={(option) => {
+                    if (entry !== agent || option.id !== model)
+                      onChange({ agent: entry, model: option.id });
+                    setOpen(false);
+                  }}
+                />
+              ) : null;
+            })}
+            <Separator />
+            <CommandGroup>
+              <CommandItem
+                value="manage-connections"
+                keywords={["settings", "connect", "connections", "chatgpt"]}
+                trailing={null}
+                onSelect={openConnections}
               >
-                Try again
-              </Button>
-            </div>
-          ) : (
-            <>
-              <CommandEmpty>No matching models</CommandEmpty>
-              <CommandGroup>
-                {listedModels.map((entry) => (
-                  <CommandItem
-                    key={entry.id}
-                    value={entry.id}
-                    keywords={[entry.name, entry.id, entry.description, agentNames[agent]]}
-                    data-checked={entry.id === model || undefined}
-                    onSelect={() => {
-                      if (entry.id !== model) onChange({ model: entry.id });
-                    }}
-                  >
-                    <span aria-hidden="true" className="flex shrink-0">
-                      <HarnessMark harness={agent} className="size-4" />
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate">{entry.name}</span>
-                      {entry.description && entry.description !== entry.name ? (
-                        <span className="line-clamp-2 text-xs font-normal text-muted-foreground">
-                          {entry.description}
-                        </span>
-                      ) : null}
-                    </span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            </>
-          )}
-        </CommandList>
-      </Command>
-      {selected?.reasoning ? (
-        <ModelPickerEffort
-          offeredReasoning={selected.reasoning}
-          effortLabelId={effortLabelId}
-          reasoning={effort}
-          onReasoningChange={(value) => onChange({ model, effort: value })}
-        />
-      ) : null}
-      <PickerKeyHints />
-    </ResponsivePicker>
+                <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.75} />
+                <span className="min-w-0 flex-1 truncate">Manage connections</span>
+              </CommandItem>
+            </CommandGroup>
+          </CommandList>
+        </Command>
+        {selected?.reasoning && model ? (
+          <ModelPickerEffort
+            offeredReasoning={selected.reasoning}
+            effortLabelId={effortLabelId}
+            reasoning={effort}
+            onReasoningChange={(value) => onChange({ agent, model, effort: value })}
+          />
+        ) : null}
+        <PickerKeyHints />
+      </ResponsivePicker>
+      <ConnectionsDialog open={connectionsOpen} onOpenChange={setConnectionsOpen} />
+    </>
   );
 }
