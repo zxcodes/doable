@@ -4,21 +4,17 @@
     "jsx": "react-jsx",
     "outDir": "dist",
     "rootDir": ".",
-    "types": [
-      "vite/client",
-      "bun",
-      "node"
-    ],
+    "types": ["vite/client", "bun", "node"],
     "paths": {
-      "@/*": [
-        "./app/*"
-      ]
+      "@/*": ["./app/*"]
     }
   },
   "include": [
     "app/**/*.ts",
     "app/**/*.tsx",
-    "vite.config.ts"
+    "vite.config.ts",
+    "fixtures/**/*.ts",
+    "fixtures/**/*.tsx"
   ],
   "references": [
     {

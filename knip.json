@@ -6,8 +6,13 @@
       "project": ["scripts/**/*.{ts,tsx}"]
     },
     "apps/platform": {
-      "entry": ["app/router.tsx", "app/routeTree.gen.ts", "app/routes/**/*.{ts,tsx}"],
-      "project": ["app/**/*.{ts,tsx,css}"]
+      "entry": [
+        "app/router.tsx",
+        "app/routeTree.gen.ts",
+        "app/routes/**/*.{ts,tsx}",
+        "app/**/*.test.ts"
+      ],
+      "project": ["app/**/*.{ts,tsx,css}", "fixtures/**/*.{ts,tsx,css}"]
     }
   },
   "ignoreExportsUsedInFile": true

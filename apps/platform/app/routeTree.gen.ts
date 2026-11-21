@@ -9,20 +9,34 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
+import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as OperatorRouteImport } from './routes/operator'
+import { Route as SignInRouteImport } from './routes/sign-in'
+import { Route as AuthenticatedWorkspaceRouteImport } from './routes/_authenticated/_workspace'
 import { Route as ApiStreamCheckRouteImport } from './routes/api.stream-check'
 import { Route as ApiTurnRouteImport } from './routes/api.turn'
+import { Route as AuthenticatedWorkspaceIndexRouteImport } from './routes/_authenticated/_workspace/index'
+import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
+import { Route as AuthenticatedWorkspacePProjectIdRouteImport } from './routes/_authenticated/_workspace/p.$projectId'
+import { Route as ApiProjectsProjectIdTurnsRouteImport } from './routes/api.projects.$projectId.turns'
 
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const AuthenticatedRoute = AuthenticatedRouteImport.update({
+  id: '/_authenticated',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OperatorRoute = OperatorRouteImport.update({
   id: '/operator',
   path: '/operator',
   getParentRoute: () => rootRouteImport,
+} as any)
+const SignInRoute = SignInRouteImport.update({
+  id: '/sign-in',
+  path: '/sign-in',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthenticatedWorkspaceRoute = AuthenticatedWorkspaceRouteImport.update({
+  id: '/_workspace',
+  getParentRoute: () => AuthenticatedRoute,
 } as any)
 const ApiStreamCheckRoute = ApiStreamCheckRouteImport.update({
   id: '/api/stream-check',
@@ -34,48 +48,115 @@ const ApiTurnRoute = ApiTurnRouteImport.update({
   path: '/api/turn',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthenticatedWorkspaceIndexRoute =
+  AuthenticatedWorkspaceIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedWorkspaceRoute,
+  } as any)
+const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
+  id: '/api/auth/$',
+  path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthenticatedWorkspacePProjectIdRoute =
+  AuthenticatedWorkspacePProjectIdRouteImport.update({
+    id: '/p/$projectId',
+    path: '/p/$projectId',
+    getParentRoute: () => AuthenticatedWorkspaceRoute,
+  } as any)
+const ApiProjectsProjectIdTurnsRoute =
+  ApiProjectsProjectIdTurnsRouteImport.update({
+    id: '/api/projects/$projectId/turns',
+    path: '/api/projects/$projectId/turns',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute
+  '/': typeof AuthenticatedWorkspaceIndexRoute
   '/operator': typeof OperatorRoute
+  '/sign-in': typeof SignInRoute
   '/api/stream-check': typeof ApiStreamCheckRoute
   '/api/turn': typeof ApiTurnRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
+  '/api/projects/$projectId/turns': typeof ApiProjectsProjectIdTurnsRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
+  '/': typeof AuthenticatedWorkspaceIndexRoute
   '/operator': typeof OperatorRoute
+  '/sign-in': typeof SignInRoute
   '/api/stream-check': typeof ApiStreamCheckRoute
   '/api/turn': typeof ApiTurnRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
+  '/api/projects/$projectId/turns': typeof ApiProjectsProjectIdTurnsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/': typeof IndexRoute
+  '/_authenticated': typeof AuthenticatedRouteWithChildren
   '/operator': typeof OperatorRoute
+  '/sign-in': typeof SignInRoute
+  '/_authenticated/_workspace': typeof AuthenticatedWorkspaceRouteWithChildren
   '/api/stream-check': typeof ApiStreamCheckRoute
   '/api/turn': typeof ApiTurnRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
+  '/_authenticated/_workspace/': typeof AuthenticatedWorkspaceIndexRoute
+  '/_authenticated/_workspace/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
+  '/api/projects/$projectId/turns': typeof ApiProjectsProjectIdTurnsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/operator' | '/api/stream-check' | '/api/turn'
+  fullPaths:
+    | '/'
+    | '/operator'
+    | '/sign-in'
+    | '/api/stream-check'
+    | '/api/turn'
+    | '/api/auth/$'
+    | '/p/$projectId'
+    | '/api/projects/$projectId/turns'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/operator' | '/api/stream-check' | '/api/turn'
-  id: '__root__' | '/' | '/operator' | '/api/stream-check' | '/api/turn'
+  to:
+    | '/'
+    | '/operator'
+    | '/sign-in'
+    | '/api/stream-check'
+    | '/api/turn'
+    | '/api/auth/$'
+    | '/p/$projectId'
+    | '/api/projects/$projectId/turns'
+  id:
+    | '__root__'
+    | '/_authenticated'
+    | '/operator'
+    | '/sign-in'
+    | '/_authenticated/_workspace'
+    | '/api/stream-check'
+    | '/api/turn'
+    | '/api/auth/$'
+    | '/_authenticated/_workspace/'
+    | '/_authenticated/_workspace/p/$projectId'
+    | '/api/projects/$projectId/turns'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  IndexRoute: typeof IndexRoute
+  AuthenticatedRoute: typeof AuthenticatedRouteWithChildren
   OperatorRoute: typeof OperatorRoute
+  SignInRoute: typeof SignInRoute
   ApiStreamCheckRoute: typeof ApiStreamCheckRoute
   ApiTurnRoute: typeof ApiTurnRoute
+  ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiProjectsProjectIdTurnsRoute: typeof ApiProjectsProjectIdTurnsRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
-      path: '/'
+    '/_authenticated': {
+      id: '/_authenticated'
+      path: ''
       fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+      preLoaderRoute: typeof AuthenticatedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/operator': {
@@ -84,6 +165,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/operator'
       preLoaderRoute: typeof OperatorRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/sign-in': {
+      id: '/sign-in'
+      path: '/sign-in'
+      fullPath: '/sign-in'
+      preLoaderRoute: typeof SignInRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_authenticated/_workspace': {
+      id: '/_authenticated/_workspace'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof AuthenticatedWorkspaceRouteImport
+      parentRoute: typeof AuthenticatedRoute
     }
     '/api/stream-check': {
       id: '/api/stream-check'
@@ -99,14 +194,74 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTurnRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authenticated/_workspace/': {
+      id: '/_authenticated/_workspace/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof AuthenticatedWorkspaceIndexRouteImport
+      parentRoute: typeof AuthenticatedWorkspaceRoute
+    }
+    '/api/auth/$': {
+      id: '/api/auth/$'
+      path: '/api/auth/$'
+      fullPath: '/api/auth/$'
+      preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_authenticated/_workspace/p/$projectId': {
+      id: '/_authenticated/_workspace/p/$projectId'
+      path: '/p/$projectId'
+      fullPath: '/p/$projectId'
+      preLoaderRoute: typeof AuthenticatedWorkspacePProjectIdRouteImport
+      parentRoute: typeof AuthenticatedWorkspaceRoute
+    }
+    '/api/projects/$projectId/turns': {
+      id: '/api/projects/$projectId/turns'
+      path: '/api/projects/$projectId/turns'
+      fullPath: '/api/projects/$projectId/turns'
+      preLoaderRoute: typeof ApiProjectsProjectIdTurnsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
+interface AuthenticatedWorkspaceRouteChildren {
+  AuthenticatedWorkspaceIndexRoute: typeof AuthenticatedWorkspaceIndexRoute
+  AuthenticatedWorkspacePProjectIdRoute: typeof AuthenticatedWorkspacePProjectIdRoute
+}
+
+const AuthenticatedWorkspaceRouteChildren: AuthenticatedWorkspaceRouteChildren =
+  {
+    AuthenticatedWorkspaceIndexRoute: AuthenticatedWorkspaceIndexRoute,
+    AuthenticatedWorkspacePProjectIdRoute:
+      AuthenticatedWorkspacePProjectIdRoute,
+  }
+
+const AuthenticatedWorkspaceRouteWithChildren =
+  AuthenticatedWorkspaceRoute._addFileChildren(
+    AuthenticatedWorkspaceRouteChildren,
+  )
+
+interface AuthenticatedRouteChildren {
+  AuthenticatedWorkspaceRoute: typeof AuthenticatedWorkspaceRouteWithChildren
+}
+
+const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
+  AuthenticatedWorkspaceRoute: AuthenticatedWorkspaceRouteWithChildren,
+}
+
+const AuthenticatedRouteWithChildren = AuthenticatedRoute._addFileChildren(
+  AuthenticatedRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,
+  AuthenticatedRoute: AuthenticatedRouteWithChildren,
   OperatorRoute: OperatorRoute,
+  SignInRoute: SignInRoute,
   ApiStreamCheckRoute: ApiStreamCheckRoute,
   ApiTurnRoute: ApiTurnRoute,
+  ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiProjectsProjectIdTurnsRoute: ApiProjectsProjectIdTurnsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

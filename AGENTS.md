@@ -3,7 +3,7 @@
 ## Project boundaries
 
 - Read `CONTRACT.md` before changing the web, runtime, or storage boundary.
-- Doable is read-only. Copy borrowed files with `cp` or `mv` inside Doable, then edit the copy. Record the source in `DOABLE.md`.
+- Doable (`../doable`) is read-only. Read it there directly when you need a pattern or a file; copy borrowed files with `cp`, then edit the copy.
 - Use `aws-hackathon` in `us-west-2` for Doable. Prefix resources with `doable`, and leave the workshop's resources (the `code-editor` stack and its CloudFront distribution) unchanged.
 - The organisers terminate hackathon accounts for heavy use, and one more flagged account can shut down every team's. Never invoke a Bedrock model, and never launch EC2 instances or GPU compute of any kind. Agents reach models through credentials the owner supplies from outside AWS (an OpenAI key for Codex, a Claude subscription), never through AWS. Create, change, or delete an AWS resource only after the owner approves that change in the thread.
 

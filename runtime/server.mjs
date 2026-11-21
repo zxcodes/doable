@@ -31,7 +31,11 @@ const invocation = z.strictObject({
 const inspection = z.strictObject({ op: z.enum(["list", "read"]), path: z.string().max(1024) });
 const bootId = randomUUID();
 const region = process.env.AWS_REGION || "us-west-2";
-const s3 = new S3Client({ region });
+const localPreview = process.env.DOABLE_LOCAL_PREVIEW_ORIGIN;
+if (localPreview && !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(localPreview)) {
+  throw new Error("Expected a loopback local preview origin");
+}
+const s3 = new S3Client({ region, forcePathStyle: !!localPreview });
 const sts = new STSClient({ region });
 const projectIdHeader = "x-amzn-bedrock-agentcore-runtime-session-id";
 const trustedOperatorEdits = process.env.DOABLE_TRUSTED_OPERATOR_EDITS === "yes";
@@ -347,7 +351,7 @@ const server = createServer(async (req, res) => {
       gitTreeSha,
       exportKey,
       revisionId,
-      url: `https://${process.env.PREVIEW_DOMAIN}/${prefix}index.html`,
+      url: `${localPreview ?? `https://${process.env.PREVIEW_DOMAIN}`}/${prefix}index.html`,
     });
   } catch (error) {
     console.error(redact(error.message));

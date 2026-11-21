@@ -1,1 +1,290 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/instrument-sans";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* Look A (DESIGN.md). The theme follows the system; `.light` or `.dark` on <html> forces one. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-code);
+  --font-heading: var(--font-sans);
+
+  /* Type scale (DESIGN.md "Type"). */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.125rem;
+  --text-ui: 0.8125rem;
+  --text-ui--line-height: 1.25rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.3125rem;
+  --text-bubble: 0.9rem;
+  --text-bubble--line-height: 1.5;
+  --text-prose: 0.9375rem;
+  --text-prose--line-height: 1.62;
+  --text-wordmark: 1.0625rem;
+  --text-wordmark--line-height: 1;
+  --text-wordmark--letter-spacing: -0.02em;
+  --text-gate: 1.375rem;
+  --text-gate--line-height: 1.15;
+  --text-gate--letter-spacing: -0.02em;
+  /* Mono inside running text and chips sits at 86% of its line, as in the mock. */
+  --text-code: 0.86em;
+  --text-display: 1.75rem;
+  --text-display--line-height: 1.1;
+  --text-display--letter-spacing: -0.03em;
+
+  --color-background: var(--canvas);
+  --color-foreground: var(--ink);
+  --color-panel: var(--panel);
+  --color-card: var(--panel);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--panel);
+  --color-popover-foreground: var(--ink);
+  --color-surface-sunken: var(--sunken);
+  --color-muted: var(--sunken);
+  --color-muted-foreground: var(--muted);
+  --color-faint: var(--faint);
+  --color-border: var(--line);
+  --color-input: var(--line);
+  --color-ring: var(--ink);
+  --color-primary: var(--ink);
+  --color-primary-foreground: var(--panel);
+  --color-secondary: var(--panel);
+  --color-secondary-foreground: var(--ink);
+  --color-accent: var(--sunken);
+  --color-accent-foreground: var(--ink);
+  --color-brand: var(--signal);
+  --color-brand-foreground: var(--on-signal);
+  --color-brand-text: var(--signal-text);
+  --color-success: var(--ok);
+  --color-destructive: var(--danger);
+  --color-destructive-soft: var(--danger-soft);
+  --color-diff-add: var(--add);
+  --color-diff-del: var(--del);
+  --color-sidebar: var(--canvas);
+  --color-sidebar-foreground: var(--ink);
+  --color-sidebar-plate: var(--side-plate);
+  --color-sidebar-hover: var(--side-hover);
+
+  /* Geometry (DESIGN.md "Geometry"). */
+  --radius-mark: 4px;
+  --radius-control: 8px;
+  --radius-code: 6px;
+  --radius-preview: 10px;
+  --radius-composer: 14px;
+  --radius-bubble: 14px;
+  --radius-panel: 14px;
+  --radius-device: 24px;
+  --spacing-bar: 3rem;
+  --spacing-sidebar: 16rem;
+  --spacing-tree: 11.875rem;
+  --spacing-column: 42.5rem;
+  /* The preview's device frames (DESIGN.md "Preview"). */
+  --spacing-device-desktop: 51.25rem;
+  --spacing-device-phone: 21.25rem;
+  --shadow-panel: var(--panel-shadow);
+  /* An inset hairline (fields, outline buttons) and the focused field's ink edge. */
+  --shadow-hairline: inset 0 0 0 1px var(--line);
+  --shadow-focus: inset 0 0 0 1.5px var(--ink);
+  --leading-code: 1.7;
+  --shadow-overlay: var(--overlay-shadow);
+  --shadow-preview: var(--preview-shadow);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+:root {
+  /* Each token is light-dark(light, dark), resolved by color-scheme. */
+  color-scheme: light dark;
+  --font-ui: "Instrument Sans Variable", system-ui, sans-serif;
+  --font-code: "JetBrains Mono Variable", ui-monospace, monospace;
+  --canvas: light-dark(#e6e8eb, #131518);
+  --panel: light-dark(#ffffff, #1d2024);
+  --sunken: light-dark(#f0f2f4, #16181b);
+  --ink: light-dark(#15181d, #eceef1);
+  --muted: light-dark(#59616c, #a3aab4);
+  --faint: light-dark(#8b939e, #737b86);
+  --line: light-dark(#dcdfe4, #31353b);
+  --signal: light-dark(#f0501e, #ff6b3d);
+  --on-signal: light-dark(#ffffff, #1c0c06);
+  --signal-text: light-dark(#c43d10, #ff8a63);
+  --ok: light-dark(#1b7f4b, #5cc98d);
+  --danger: light-dark(#b3261e, #ff8f85);
+  --danger-soft: light-dark(#fbeae8, #3a1c1a);
+  --add: light-dark(#e2f4e9, #18301f);
+  --del: light-dark(#fbe6e3, #3a1d1b);
+  --side-plate: light-dark(#ffffff, #24282d);
+  --side-hover: light-dark(rgb(21 24 29 / 6%), rgb(255 255 255 / 6%));
+  --panel-shadow:
+    0 0 0 1px light-dark(rgb(21 24 29 / 7%), rgb(255 255 255 / 6%)),
+    0 1px 2px light-dark(rgb(21 24 29 / 6%), transparent);
+  --overlay-shadow:
+    0 0 0 1px light-dark(rgb(21 24 29 / 8%), rgb(255 255 255 / 9%)),
+    0 12px 32px -12px light-dark(rgb(21 24 29 / 30%), rgb(0 0 0 / 60%));
+  --preview-shadow: 0 0 0 1px rgb(0 0 0 / 8%), 0 12px 32px -12px rgb(0 0 0 / 25%);
+  --backdrop: light-dark(rgb(21 24 29 / 30%), rgb(0 0 0 / 50%));
+}
+
+:root.light {
+  color-scheme: light;
+}
+
+:root.dark {
+  color-scheme: dark;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring;
+  }
+
+  body {
+    @apply bg-background font-sans text-sm text-foreground antialiased;
+  }
+
+  code,
+  kbd,
+  samp,
+  pre {
+    @apply font-mono;
+  }
+
+  /* Inline code in prose and step rows sits at 86% of the surrounding text, as in the mock. */
+  :where(p, li, span) > code {
+    font-size: 0.86em;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring-color, var(--ink));
+    outline-offset: 2px;
+  }
+}
+
+/* Status mark (DESIGN.md "Status mark"): empty box, a square walking round it, ticked, crossed. */
+[data-slot="status-mark"] {
+  --m: 14px;
+  --c: currentColor;
+  --tick: var(--panel);
+  --st: calc(var(--m) * 0.29);
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: var(--m);
+  height: var(--m);
+  border: 1.5px solid var(--c);
+  border-radius: var(--radius-mark);
+}
+[data-slot="status-mark"][data-size="sm"] {
+  --m: 12px;
+}
+[data-slot="status-mark"][data-size="brand"] {
+  --m: 18px;
+  border-width: 2px;
+}
+[data-slot="status-mark"][data-size="lg"] {
+  --m: 20px;
+  border-width: 2px;
+}
+[data-slot="status-mark"][data-status="not-started"] {
+  opacity: 0.55;
+}
+[data-slot="status-mark"][data-status="published"] {
+  background: var(--c);
+}
+[data-slot="status-mark"][data-status="published"]::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--m) * 0.245);
+  top: calc(var(--m) * 0.04);
+  width: calc(var(--m) * 0.24);
+  height: calc(var(--m) * 0.47);
+  border: solid var(--tick);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(42deg);
+}
+[data-slot="status-mark"][data-status="working"]::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--m) * 0.1);
+  top: calc(var(--m) * 0.1);
+  width: var(--st);
+  height: var(--st);
+  border-radius: 1px;
+  background: var(--c);
+  animation: status-mark-walk 1.4s steps(1) infinite;
+}
+[data-slot="status-mark"][data-tone="faint"] {
+  --c: var(--faint);
+}
+[data-slot="status-mark"][data-tone="muted"] {
+  --c: var(--muted);
+}
+[data-slot="status-mark"][data-tone="ink"] {
+  --c: var(--ink);
+}
+[data-slot="status-mark"][data-tone="signal"] {
+  --c: var(--signal);
+  --tick: var(--on-signal);
+}
+/* Failed is always the danger colour, whatever the tone. */
+[data-slot="status-mark"][data-status="failed"] {
+  --c: var(--danger);
+  background:
+    linear-gradient(45deg, transparent 43%, var(--c) 43% 57%, transparent 57%) center /
+      calc(var(--m) * 0.57) calc(var(--m) * 0.57) no-repeat,
+    linear-gradient(-45deg, transparent 43%, var(--c) 43% 57%, transparent 57%) center /
+      calc(var(--m) * 0.57) calc(var(--m) * 0.57) no-repeat;
+}
+/* The tick is cut out of whatever surface the mark sits on. */
+[data-slot="status-mark"][data-surface="canvas"] {
+  --tick: var(--canvas);
+}
+[data-slot="status-mark"][data-surface="plate"] {
+  --tick: var(--side-plate);
+}
+[data-slot="status-mark"][data-surface="soft"] {
+  --tick: var(--danger-soft);
+}
+@keyframes status-mark-walk {
+  0% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(var(--st), 0);
+  }
+  50% {
+    transform: translate(var(--st), var(--st));
+  }
+  75% {
+    transform: translate(0, var(--st));
+  }
+}
+
+/* Running-work label: the text's light sweeps across it. */
+[data-slot="shimmer"] {
+  background: linear-gradient(90deg, var(--muted) 35%, var(--ink) 50%, var(--muted) 65%) 0 0 / 250%
+    100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer-sweep 1.8s linear infinite;
+}
+@keyframes shimmer-sweep {
+  to {
+    background-position: -250% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="status-mark"][data-status="working"]::after,
+  [data-slot="shimmer"] {
+    animation: none;
+  }
+  [data-slot="shimmer"] {
+    background: none;
+    color: var(--muted);
+  }
+}

@@ -121,10 +121,11 @@ export default defineConfig({
                   '"{{className}}" on <{{component}}>: controls own appearance, internal spacing, height and icon size. Choose a size/variant, not a className override. Follow DESIGN.md.',
               },
               {
-                pattern: "^(Alert|AlertTitle|AlertDescription|AlertAction)$",
+                // Look A's thread primitives own their surface, type and state colors.
+                pattern: "^(StatusMark|Outcome.*|Bubble|Message.*|Trace.*|Shimmer)$",
                 allow: ["layout"],
                 message:
-                  "Notices own their typography and unboxed appearance. Only place them; follow DESIGN.md.",
+                  "Thread primitives own their appearance. Only place them; follow DESIGN.md.",
               },
               {
                 pattern: "^(Collapsible.*|Resizable.*|ScrollArea.*|SidebarProvider)$",

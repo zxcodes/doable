@@ -1,0 +1,72 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Doable tenant-scoped projects and durable turn transcripts.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+Parameters:
+  TablePrefix:
+    Type: String
+    Default: doable
+    AllowedPattern: "doable(?:-[a-z0-9]+)*"
+Resources:
+  Projects:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Keeps project metadata, the live turn lock, and the last successful preview together.
+        must:
+          - Partition by authenticated owner; do not key reads by project ID alone.
+    Properties:
+      TableName: !Sub "${TablePrefix}-projects"
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: ownerId
+          AttributeType: S
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: ownerId
+          KeyType: HASH
+        - AttributeName: id
+          KeyType: RANGE
+  Turns:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: One item per frame keeps transcript growth off the turn record.
+        must:
+          - The project and turn tables must be in the same account and region for atomic writes.
+    Properties:
+      TableName: !Sub "${TablePrefix}-turns"
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+Outputs:
+  ProjectsTable:
+    Description: Table name for DOABLE_PROJECTS_TABLE.
+    Value: !Ref Projects
+  TurnsTable:
+    Description: Table name for DOABLE_TURNS_TABLE.
+    Value: !Ref Turns
+  ProjectsTableArn:
+    Description: Project table ARN for the trusted web relay's policy.
+    Value: !GetAtt Projects.Arn
+  TurnsTableArn:
+    Description: Turn table ARN for the trusted web relay's policy.
+    Value: !GetAtt Turns.Arn
