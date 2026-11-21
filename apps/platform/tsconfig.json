@@ -9,13 +9,7 @@
       "@/*": ["./app/*"]
     }
   },
-  "include": [
-    "app/**/*.ts",
-    "app/**/*.tsx",
-    "vite.config.ts",
-    "fixtures/**/*.ts",
-    "fixtures/**/*.tsx"
-  ],
+  "include": ["app/**/*.ts", "app/**/*.tsx", "vite.config.ts"],
   "references": [
     {
       "path": "../../packages/agent-drivers"

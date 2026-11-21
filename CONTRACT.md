@@ -7,7 +7,8 @@ owns one persistent Claude Code process and one workspace per container. The
 browser never owns the native process. A trusted web server must authenticate
 the owner, authorize access to the project, and keep the runtime bearer value
 server-only. The runtime and preview ports are separate and bound to loopback
-on the Mac. Do not expose the runtime or give another user access: full-access
+on the Mac. GitHub auth uses `127.0.0.1`; the preview uses `localhost` so it
+does not receive app cookies. Do not expose the runtime or give another user access: full-access
 tool execution can read the Claude subscription token and would also be able to
 read any GitHub token provided to the sandbox. Move credentials outside tool
 execution before adding anyone else.
@@ -27,10 +28,15 @@ execution before adding anyone else.
   command tools. There is no automatic install, build, revision, commit, upload,
   or GitHub push. DynamoDB continues to own the signed-in project registry.
 
-The existing web application still uses the previous interface below until the
-agent-chat relay and browser are wired. It is not the new product contract.
+The local web relay at `/api/projects/$projectId/chat` serves these same actions
+and events. It checks the GitHub session, the single operator allowlist, and
+ownership of the configured local chat ID; writes also require the app origin.
+The first New thread creates that DynamoDB project. Subsequent attempts reopen
+the same workspace instead of exposing one sandbox under two project IDs. The
+runtime volume owns the append-only transcript; DynamoDB owns project metadata.
+Old local project and turn records are left in place but not shown in chat.
 
-## Previous interface (existing web and cloud path)
+## Previous interface (disabled in local chat)
 
 ### AgentCore → web
 

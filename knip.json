@@ -12,7 +12,7 @@
         "app/routes/**/*.{ts,tsx}",
         "app/**/*.test.ts"
       ],
-      "project": ["app/**/*.{ts,tsx,css}", "fixtures/**/*.{ts,tsx,css}"]
+      "project": ["app/**/*.{ts,tsx,css}"]
     }
   },
   "ignoreExportsUsedInFile": true

@@ -5,8 +5,7 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite dev",
-    "preview": "vite preview",
-    "fixtures": "vite --config fixtures/vite.config.ts"
+    "preview": "vite preview"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-agentcore": "^3.1100.0",

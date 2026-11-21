@@ -18,7 +18,9 @@ import { Route as ApiTurnRouteImport } from './routes/api.turn'
 import { Route as AuthenticatedWorkspaceIndexRouteImport } from './routes/_authenticated/_workspace/index'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
 import { Route as AuthenticatedWorkspacePProjectIdRouteImport } from './routes/_authenticated/_workspace/p.$projectId'
+import { Route as ApiProjectsProjectIdChatRouteImport } from './routes/api.projects.$projectId.chat'
 import { Route as ApiProjectsProjectIdTurnsRouteImport } from './routes/api.projects.$projectId.turns'
+import { Route as ApiProjectsProjectIdWorkbenchRouteImport } from './routes/api.projects.$projectId.workbench'
 
 const AuthenticatedRoute = AuthenticatedRouteImport.update({
   id: '/_authenticated',
@@ -65,10 +67,22 @@ const AuthenticatedWorkspacePProjectIdRoute =
     path: '/p/$projectId',
     getParentRoute: () => AuthenticatedWorkspaceRoute,
   } as any)
+const ApiProjectsProjectIdChatRoute =
+  ApiProjectsProjectIdChatRouteImport.update({
+    id: '/api/projects/$projectId/chat',
+    path: '/api/projects/$projectId/chat',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiProjectsProjectIdTurnsRoute =
   ApiProjectsProjectIdTurnsRouteImport.update({
     id: '/api/projects/$projectId/turns',
     path: '/api/projects/$projectId/turns',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiProjectsProjectIdWorkbenchRoute =
+  ApiProjectsProjectIdWorkbenchRouteImport.update({
+    id: '/api/projects/$projectId/workbench',
+    path: '/api/projects/$projectId/workbench',
     getParentRoute: () => rootRouteImport,
   } as any)
 
@@ -80,7 +94,9 @@ export interface FileRoutesByFullPath {
   '/api/turn': typeof ApiTurnRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
+  '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
   '/api/projects/$projectId/turns': typeof ApiProjectsProjectIdTurnsRoute
+  '/api/projects/$projectId/workbench': typeof ApiProjectsProjectIdWorkbenchRoute
 }
 export interface FileRoutesByTo {
   '/': typeof AuthenticatedWorkspaceIndexRoute
@@ -90,7 +106,9 @@ export interface FileRoutesByTo {
   '/api/turn': typeof ApiTurnRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
+  '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
   '/api/projects/$projectId/turns': typeof ApiProjectsProjectIdTurnsRoute
+  '/api/projects/$projectId/workbench': typeof ApiProjectsProjectIdWorkbenchRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -103,7 +121,9 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/_authenticated/_workspace/': typeof AuthenticatedWorkspaceIndexRoute
   '/_authenticated/_workspace/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
+  '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
   '/api/projects/$projectId/turns': typeof ApiProjectsProjectIdTurnsRoute
+  '/api/projects/$projectId/workbench': typeof ApiProjectsProjectIdWorkbenchRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -115,7 +135,9 @@ export interface FileRouteTypes {
     | '/api/turn'
     | '/api/auth/$'
     | '/p/$projectId'
+    | '/api/projects/$projectId/chat'
     | '/api/projects/$projectId/turns'
+    | '/api/projects/$projectId/workbench'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -125,7 +147,9 @@ export interface FileRouteTypes {
     | '/api/turn'
     | '/api/auth/$'
     | '/p/$projectId'
+    | '/api/projects/$projectId/chat'
     | '/api/projects/$projectId/turns'
+    | '/api/projects/$projectId/workbench'
   id:
     | '__root__'
     | '/_authenticated'
@@ -137,7 +161,9 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/_authenticated/_workspace/'
     | '/_authenticated/_workspace/p/$projectId'
+    | '/api/projects/$projectId/chat'
     | '/api/projects/$projectId/turns'
+    | '/api/projects/$projectId/workbench'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -147,7 +173,9 @@ export interface RootRouteChildren {
   ApiStreamCheckRoute: typeof ApiStreamCheckRoute
   ApiTurnRoute: typeof ApiTurnRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiProjectsProjectIdChatRoute: typeof ApiProjectsProjectIdChatRoute
   ApiProjectsProjectIdTurnsRoute: typeof ApiProjectsProjectIdTurnsRoute
+  ApiProjectsProjectIdWorkbenchRoute: typeof ApiProjectsProjectIdWorkbenchRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -215,11 +243,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedWorkspacePProjectIdRouteImport
       parentRoute: typeof AuthenticatedWorkspaceRoute
     }
+    '/api/projects/$projectId/chat': {
+      id: '/api/projects/$projectId/chat'
+      path: '/api/projects/$projectId/chat'
+      fullPath: '/api/projects/$projectId/chat'
+      preLoaderRoute: typeof ApiProjectsProjectIdChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/projects/$projectId/turns': {
       id: '/api/projects/$projectId/turns'
       path: '/api/projects/$projectId/turns'
       fullPath: '/api/projects/$projectId/turns'
       preLoaderRoute: typeof ApiProjectsProjectIdTurnsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/projects/$projectId/workbench': {
+      id: '/api/projects/$projectId/workbench'
+      path: '/api/projects/$projectId/workbench'
+      fullPath: '/api/projects/$projectId/workbench'
+      preLoaderRoute: typeof ApiProjectsProjectIdWorkbenchRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -261,7 +303,9 @@ const rootRouteChildren: RootRouteChildren = {
   ApiStreamCheckRoute: ApiStreamCheckRoute,
   ApiTurnRoute: ApiTurnRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiProjectsProjectIdChatRoute: ApiProjectsProjectIdChatRoute,
   ApiProjectsProjectIdTurnsRoute: ApiProjectsProjectIdTurnsRoute,
+  ApiProjectsProjectIdWorkbenchRoute: ApiProjectsProjectIdWorkbenchRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

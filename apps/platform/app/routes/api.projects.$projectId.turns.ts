@@ -15,6 +15,7 @@ export const Route = createFileRoute("/api/projects/$projectId/turns")({
   server: {
     handlers: {
       POST: async ({ request, params }) => {
+        if (process.env.DOABLE_CHAT_URL) return new Response(null, { status: 410 });
         const base = configuredOriginSchema.safeParse(process.env.BETTER_AUTH_URL);
         if (!base.success) return new Response("Builds are unavailable", { status: 503 });
         const origin = new URL(base.data).origin;

@@ -8,8 +8,6 @@ export const Route = createFileRoute("/_authenticated/_workspace/")({
   pendingComponent: NewThreadPending,
 });
 
-const noop = () => {};
-
 function NewThread() {
   const send = useSendPrompt();
   const sending = useSendPending();
@@ -17,30 +15,13 @@ function NewThread() {
   return (
     <WorkspaceView
       project={null}
-      turns={[]}
-      phase="empty"
       loading={false}
       delivery={delivery}
-      onSend={sending ? undefined : (prompt) => send.mutate({ prompt })}
-      workbench={{
-        tab: "preview",
-        onTab: noop,
-        revisions: [],
-        onRevision: noop,
-        onOpenFile: noop,
-      }}
+      onSend={sending ? undefined : (prompt, onSuccess) => send.mutate({ prompt }, { onSuccess })}
     />
   );
 }
 
 function NewThreadPending() {
-  return (
-    <WorkspaceView
-      project={null}
-      turns={[]}
-      phase="empty"
-      loading
-      workbench={{ tab: "preview", onTab: noop, revisions: [], onRevision: noop, onOpenFile: noop }}
-    />
-  );
+  return <WorkspaceView project={null} loading />;
 }
