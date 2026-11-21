@@ -77,7 +77,7 @@ patches.
 | `track` / `thumb`                                                          | Segmented groups: recessed track and the selected thumb                  |
 | `border`                                                                   | 1px hairline dividers inside a surface                                   |
 | `foreground` / `muted-` / `faint-foreground`                               | Primary text / metadata, descriptions / placeholders, timestamps, labels |
-| `brand` / `brand-foreground`                                               | Primary button, focus ring, selection, active underline, brand mark ring |
+| `brand` / `brand-foreground`                                               | Primary button, focus ring, selection, active underline                  |
 | `ring`                                                                     | Focus (brand at 60% light, 70% dark)                                     |
 | `success` `warning` `danger` `info` `pending` `progress` `working` `ready` | Status only                                                              |
 
@@ -283,11 +283,11 @@ Reduced motion stops the turn and the pulse; the dashed ring and the dot still r
 
 ### Brand mark
 
-`BrandMark` (`components/brand-mark.tsx`): a ring that closes into a check. The ring is
-`brand` with a gap at the upper right, the check is `foreground`, on a 20-unit grid (r 7.6,
-2.2 stroke, dash 40/8 rotated −60°). 18px beside the wordmark in the sidebar header, the
-signed-out shell (not-found, errors) and sign-in; art size on the sign-in branding panel.
-`public/favicon.svg` draws the same geometry in Plain dark (`#f2f2f2` on a `#111111` tile).
+`BrandMark` (`components/brand-mark.tsx`): a squircle tile in `foreground` with a lowercase d
+cut out of it (an SVG luminance mask on a 32-unit grid: bowl r 5.1 with a 3.4 stroke, stem 3.4
+wide). One colour, so it follows every palette and works inverted. 18px beside the wordmark in the
+sidebar header, the signed-out shell (not-found, errors) and sign-in; art size on the sign-in
+branding panel. `public/favicon.svg` draws the same geometry and follows the system colour scheme.
 Always paired with visible or accessible "Doable" text.
 
 ### Page and section header

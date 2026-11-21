@@ -179,6 +179,13 @@ export default defineConfig({
       files: ["apps/platform/app/components/ui/item.tsx"],
       rules: { "react-doctor/prefer-tag-over-role": "off" },
     },
+    {
+      // The brand mark cuts its d out with an SVG luminance mask, which needs literal white
+      // (keep) and black (cut). They are mask geometry, never rendered colours; the visible
+      // tile uses the foreground token.
+      files: ["apps/platform/app/components/brand-mark.tsx"],
+      rules: { "shadcn/no-raw-colors": "off" },
+    },
   ],
   ignorePatterns: [
     ".amp/**",
