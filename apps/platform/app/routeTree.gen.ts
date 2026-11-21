@@ -12,7 +12,6 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as AuthenticatedWorkspaceRouteImport } from './routes/_authenticated/_workspace'
-import { Route as ApiStreamCheckRouteImport } from './routes/api.stream-check'
 import { Route as AuthenticatedWorkspaceIndexRouteImport } from './routes/_authenticated/_workspace/index'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
 import { Route as AuthenticatedWorkspacePProjectIdRouteImport } from './routes/_authenticated/_workspace/p.$projectId'
@@ -31,11 +30,6 @@ const SignInRoute = SignInRouteImport.update({
 const AuthenticatedWorkspaceRoute = AuthenticatedWorkspaceRouteImport.update({
   id: '/_workspace',
   getParentRoute: () => AuthenticatedRoute,
-} as any)
-const ApiStreamCheckRoute = ApiStreamCheckRouteImport.update({
-  id: '/api/stream-check',
-  path: '/api/stream-check',
-  getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedWorkspaceIndexRoute =
   AuthenticatedWorkspaceIndexRouteImport.update({
@@ -70,7 +64,6 @@ const ApiProjectsProjectIdWorkbenchRoute =
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedWorkspaceIndexRoute
   '/sign-in': typeof SignInRoute
-  '/api/stream-check': typeof ApiStreamCheckRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
   '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
@@ -79,7 +72,6 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof AuthenticatedWorkspaceIndexRoute
   '/sign-in': typeof SignInRoute
-  '/api/stream-check': typeof ApiStreamCheckRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
   '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
@@ -90,7 +82,6 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/_authenticated/_workspace': typeof AuthenticatedWorkspaceRouteWithChildren
-  '/api/stream-check': typeof ApiStreamCheckRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/_authenticated/_workspace/': typeof AuthenticatedWorkspaceIndexRoute
   '/_authenticated/_workspace/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
@@ -102,7 +93,6 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/sign-in'
-    | '/api/stream-check'
     | '/api/auth/$'
     | '/p/$projectId'
     | '/api/projects/$projectId/chat'
@@ -111,7 +101,6 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/sign-in'
-    | '/api/stream-check'
     | '/api/auth/$'
     | '/p/$projectId'
     | '/api/projects/$projectId/chat'
@@ -121,7 +110,6 @@ export interface FileRouteTypes {
     | '/_authenticated'
     | '/sign-in'
     | '/_authenticated/_workspace'
-    | '/api/stream-check'
     | '/api/auth/$'
     | '/_authenticated/_workspace/'
     | '/_authenticated/_workspace/p/$projectId'
@@ -132,7 +120,6 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AuthenticatedRoute: typeof AuthenticatedRouteWithChildren
   SignInRoute: typeof SignInRoute
-  ApiStreamCheckRoute: typeof ApiStreamCheckRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiProjectsProjectIdChatRoute: typeof ApiProjectsProjectIdChatRoute
   ApiProjectsProjectIdWorkbenchRoute: typeof ApiProjectsProjectIdWorkbenchRoute
@@ -160,13 +147,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof AuthenticatedWorkspaceRouteImport
       parentRoute: typeof AuthenticatedRoute
-    }
-    '/api/stream-check': {
-      id: '/api/stream-check'
-      path: '/api/stream-check'
-      fullPath: '/api/stream-check'
-      preLoaderRoute: typeof ApiStreamCheckRouteImport
-      parentRoute: typeof rootRouteImport
     }
     '/_authenticated/_workspace/': {
       id: '/_authenticated/_workspace/'
@@ -238,7 +218,6 @@ const AuthenticatedRouteWithChildren = AuthenticatedRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRoute: AuthenticatedRouteWithChildren,
   SignInRoute: SignInRoute,
-  ApiStreamCheckRoute: ApiStreamCheckRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiProjectsProjectIdChatRoute: ApiProjectsProjectIdChatRoute,
   ApiProjectsProjectIdWorkbenchRoute: ApiProjectsProjectIdWorkbenchRoute,

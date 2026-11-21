@@ -12,21 +12,14 @@ const projectsTable = process.env.DOABLE_PROJECTS_TABLE ?? "doable-projects";
 const ownerIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const idSchema = z.uuid();
 const timestamp = z.iso.datetime({ precision: 3 });
-const projectSchema = z
-  .object({
-    ownerId: ownerIdSchema,
-    id: idSchema,
-    title: z.string().trim().min(1).max(200),
-    createdAt: timestamp,
-    updatedAt: timestamp,
-    localChat: z.literal(true).optional(),
-    repository: z
-      .string()
-      .max(256)
-      .regex(/^[\w.-]+\/[\w.-]+$/)
-      .optional(),
-  })
-  .transform((project) => ({ ...project, status: "not-started" as const }));
+const projectSchema = z.object({
+  ownerId: ownerIdSchema,
+  id: idSchema,
+  title: z.string().trim().min(1).max(200),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+  localChat: z.literal(true).optional(),
+});
 
 type Project = z.infer<typeof projectSchema>;
 
