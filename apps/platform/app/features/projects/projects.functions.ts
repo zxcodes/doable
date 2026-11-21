@@ -77,6 +77,5 @@ export const readWorkspaceProject = createServerFn()
             await readGitHubToken(getRequest().headers),
           )
         : null;
-    if (!verified) return { id, title, status };
-    return { id, title, status, ...verified };
+    return { id, title, status, limit: sandbox?.limit ?? null, ...verified };
   });

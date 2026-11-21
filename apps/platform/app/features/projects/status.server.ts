@@ -3,7 +3,8 @@ import { z } from "zod";
 import { resolveProjectSandbox } from "./sandbox.server";
 
 const sandboxStatus = z.object({
-  status: z.enum(["not-started", "working", "ready", "stopped", "failed"]),
+  status: z.enum(["not-started", "working", "ready", "stopped", "failed", "limited"]),
+  limit: z.object({ until: z.iso.datetime(), resumeAtReset: z.literal(false) }).nullish(),
   repository: z
     .string()
     .regex(/^[\w.-]+\/[\w.-]+$/u)

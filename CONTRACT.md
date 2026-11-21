@@ -24,9 +24,11 @@ execution before adding anyone else.
   Reconnection is read-only and does not resend prompts. A process failure ends
   an active request with an error rather than automatically replaying it.
 - `GET /files` reads a bounded workspace listing or file (`path`, `read`).
-- The private `GET /status` reports the journal-derived turn state and the
-  workspace's candidate GitHub origin and HEAD. The web checks GitHub's public
-  repository owner and default branch before showing a pushed repository.
+- The private `GET /status` reports the journal-derived turn state, any active
+  provider limit (`limit: { until, resumeAtReset: false }`), and the workspace's
+  candidate GitHub origin and HEAD. The limit expires at `until` without
+  resubmitting a turn. The web checks GitHub's public repository owner and
+  default branch before showing a pushed repository.
 - Before sending a message, the web can pass the allowlisted owner's GitHub
   `public_repo` token through the private `POST /github` endpoint. The runtime
   keeps it in memory and gives it to Claude's GitHub tooling, not to the browser

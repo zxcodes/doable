@@ -24,7 +24,10 @@ function ProjectPage() {
 }
 
 function ProjectChat({ projectId }: { projectId: string }) {
-  const { data: project } = useSuspenseQuery(projectQueryOptions(projectId));
+  const { data: project } = useSuspenseQuery({
+    ...projectQueryOptions(projectId),
+    refetchInterval: (query) => (query.state.data?.status === "limited" ? 3000 : false),
+  });
   const { turns, queued, connection, action } = useProjectChat(projectId);
   if (!project) throw notFound();
   const canAct = connection === "connected" && !action.isPending;

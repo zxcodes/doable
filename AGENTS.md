@@ -4,6 +4,8 @@
 
 - Read `CONTRACT.md` before changing the web, runtime, or storage boundary.
 - Doable (`../doable`) is read-only. Read it there directly when you need a pattern or a file; copy borrowed files with `cp`, then edit the copy.
+- Doable is a trimmed Doable. When a question comes up about behaviour, states, status words, copy or interaction, read how Doable handles it (its `DESIGN.md`, its `AGENTS.md` and `apps/platform/app/features/tasks/`) and do the same without asking the owner. Leave out Doable features Doable does not have; do not invent a different behaviour for the ones it has. Ask the owner only when Doable has no answer, or its answer needs something Doable lacks.
+- Signed-in browser checks follow Doable's rule: never drive, navigate or close the owner's tabs. Copy the session from the signed-in Brave (`agent-browser --cdp 9222 state save <scratch>/state.json`, mode 600, deleted when done) and work in your own `agent-browser --session <name> --state <scratch>/state.json`.
 - Use `aws-hackathon` in `us-west-2` for Doable. Prefix resources with `doable`, and leave the workshop's resources (the `code-editor` stack and its CloudFront distribution) unchanged.
 - The organisers terminate hackathon accounts for heavy use, and one more flagged account can shut down every team's. Never invoke a Bedrock model, and never launch EC2 instances or GPU compute of any kind. Agents reach models through credentials the owner supplies from outside AWS (an OpenAI key for Codex, a Claude subscription), never through AWS. Create, change, or delete an AWS resource only after the owner approves that change in the thread.
 
