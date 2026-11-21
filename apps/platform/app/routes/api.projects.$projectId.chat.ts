@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
-import { readSession } from "../features/auth/auth.server";
+import { readGitHubToken, readSession } from "../features/auth/auth.server";
 import { resolveProjectSandbox } from "../features/projects/sandbox.server";
 import { getProject } from "../features/projects/store.server";
 
@@ -54,6 +54,21 @@ async function relay(request: Request, projectId: string) {
     const body = JSON.stringify(input.data);
     if (Buffer.byteLength(body) > 16_384)
       return new Response("Message is too long", { status: 400 });
+    if (input.data.action === "send") {
+      const token = await readGitHubToken(request.headers);
+      if (token) {
+        const provisioned = await fetch(new URL("/github", runtime), {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ token }),
+          redirect: "error",
+          signal: AbortSignal.timeout(5000),
+        });
+        await provisioned.body?.cancel();
+        if (provisioned.status !== 204)
+          return new Response("Could not connect GitHub to the sandbox", { status: 502 });
+      }
+    }
     const response = await fetch(new URL("/messages", runtime), {
       method: "POST",
       headers,

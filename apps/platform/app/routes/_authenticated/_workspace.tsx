@@ -14,7 +14,7 @@ export const Route = createFileRoute("/_authenticated/_workspace")({
 
 function WorkspaceLayout() {
   const { session } = Route.useRouteContext();
-  const projects = useQuery(projectsQueryOptions());
+  const projects = useQuery({ ...projectsQueryOptions(), refetchInterval: 3000 });
   const { projectId } = useParams({ strict: false });
   return (
     <WorkspaceShell

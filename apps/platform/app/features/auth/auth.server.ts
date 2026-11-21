@@ -88,3 +88,11 @@ export async function readSession(headers: Headers) {
   const list = githubIdList.safeParse(value ? value.split(",").map((id) => id.trim()) : []);
   return { ownerId, user: session.user, enabled: list.success && list.data.includes(ownerId) };
 }
+
+/** Server-only, after checking the allowlisted session and project ownership. */
+export async function readGitHubToken(headers: Headers) {
+  const account = await (auth ??= createAuth()).api
+    .getAccessToken({ body: { useAccountCookie: true }, headers })
+    .catch(() => null);
+  return account?.scopes.includes("public_repo") ? account.accessToken : undefined;
+}

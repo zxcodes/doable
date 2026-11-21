@@ -2,9 +2,11 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 
-import { readSession } from "../auth/auth.server";
+import { readGitHubToken, readSession } from "../auth/auth.server";
+import { verifyGitHubRepository } from "../github/repository.server";
 import type { ProjectView, ThreadSummary } from "../workspace/model";
 import { resolveProjectSandbox } from "./sandbox.server";
+import { readSandboxStatus } from "./status.server";
 import { createProject, getProject, listProjects } from "./store.server";
 
 async function sessionForRequest() {
@@ -29,7 +31,14 @@ export const readWorkspaceSession = createServerFn().handler(async () => {
 export const readWorkspaceProjects = createServerFn().handler(
   async (): Promise<ThreadSummary[]> => {
     const projects = await listProjects(await owner());
-    return projects.map(({ id, title, status, updatedAt }) => ({ id, title, status, updatedAt }));
+    return Promise.all(
+      projects.map(async ({ id, title, updatedAt }) => ({
+        id,
+        title,
+        updatedAt,
+        status: (await readSandboxStatus(id))?.status ?? "not-started",
+      })),
+    );
   },
 );
 
@@ -56,6 +65,18 @@ export const readWorkspaceProject = createServerFn()
     const project = await getProject(ownerId, data.projectId);
     if (!project || (!project.localChat && project.id !== process.env.DOABLE_LOCAL_SESSION_ID))
       return null;
-    const { id, title, repository, status } = project;
-    return { id, title, status, repository };
+    const { id, title } = project;
+    const sandbox = await readSandboxStatus(id);
+    const status = sandbox?.status ?? "not-started";
+    const verified =
+      sandbox?.repository && sandbox.head
+        ? await verifyGitHubRepository(
+            ownerId,
+            sandbox.repository,
+            sandbox.head,
+            await readGitHubToken(getRequest().headers),
+          )
+        : null;
+    if (!verified) return { id, title, status };
+    return { id, title, status, ...verified };
   });
