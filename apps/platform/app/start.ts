@@ -8,6 +8,12 @@ const canonicalOrigin = createMiddleware().server(({ next, request }) => {
   const url = new URL(request.url);
   if (url.pathname.startsWith("/api/")) return next();
   const target = URL.parse(process.env.BETTER_AUTH_URL ?? "");
+  // Fargate's loopback-only Nitro listener sits behind the gateway, which sets this header.
+  if (
+    process.env.DOABLE_SANDBOX_DRIVER === "fargate" &&
+    request.headers.get("x-forwarded-proto") === "https"
+  )
+    url.protocol = "https:";
   if (!target || target.origin === url.origin) return next();
 
   // Copy path and query, never the authority, even for a path starting with //.

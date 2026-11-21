@@ -22,19 +22,18 @@ for repo in doable-chat doable-web; do
 done
 web_secret=$("${aws_demo[@]}" secretsmanager describe-secret --secret-id doable/web --query ARN --output text)
 claude_secret=$("${aws_demo[@]}" secretsmanager describe-secret --secret-id doable/claude --query ARN --output text)
-export DOCKER_HOST=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
-unset DOCKER_CONTEXT
 mkdir -p .amp/in
 docker_config=$(mktemp -d "$PWD/.amp/in/doable-docker.XXXXXX")
 trap 'rm -rf "$docker_config"' EXIT
-export DOCKER_CONFIG=$docker_config
-"${aws_demo[@]}" ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+docker_host=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
+registry_docker=(env -u DOCKER_CONTEXT docker --config "$docker_config" --host "$docker_host")
+"${aws_demo[@]}" ecr get-login-password | "${registry_docker[@]}" login --username AWS --password-stdin "$registry"
 thread_tag=$registry/doable-chat:$release
 web_tag=$registry/doable-web:$release
 docker build --platform linux/arm64 -f runtime/Dockerfile.chat -t "$thread_tag" runtime
 docker build --platform linux/arm64 --build-arg "CHAT_IMAGE=$thread_tag" -f infra/demo/web.Dockerfile -t "$web_tag" .
-docker push "$thread_tag"
-docker push "$web_tag"
+"${registry_docker[@]}" push "$thread_tag"
+"${registry_docker[@]}" push "$web_tag"
 thread_image=$registry/doable-chat@$("${aws_demo[@]}" ecr describe-images --repository-name doable-chat --image-ids "imageTag=$release" --query 'imageDetails[0].imageDigest' --output text)
 web_image=$registry/doable-web@$("${aws_demo[@]}" ecr describe-images --repository-name doable-web --image-ids "imageTag=$release" --query 'imageDetails[0].imageDigest' --output text)
 
