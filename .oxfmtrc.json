@@ -11,6 +11,7 @@
     "**/.output/**",
     "**/dist/**",
     "runtime/**",
-    ".amp/**"
+    ".amp/**",
+    "apps/platform/public/deck/**"
   ]
 }
