@@ -217,7 +217,7 @@ function PreviewControls({
     <>
       <span
         title={host}
-        className="hidden h-7 min-w-0 items-center gap-1.5 rounded-md bg-surface-sunken px-2.5 font-mono text-xs text-muted-foreground shadow-inset @2xl:inline-flex"
+        className="hidden h-7 max-w-64 min-w-0 items-center gap-1.5 rounded-md bg-surface-sunken px-2.5 font-mono text-xs text-muted-foreground shadow-inset @2xl:inline-flex"
       >
         <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current text-success" />
         <span className="sr-only">Live at </span>
@@ -691,7 +691,7 @@ export function Workbench({
           variant="workspace"
           sizing="content"
           aria-label="Stage views"
-          className="min-w-0 justify-start overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="shrink-0 justify-start"
         >
           {stageTabs.map((value) => {
             const { label, icon } = tabViews[value];
