@@ -1,0 +1,120 @@
+# Doable
+
+Describe an app. A real coding agent builds it in its own Linux sandbox while you watch.
+
+**Live:** <https://doable.farmaan.dev> (single owner for now)
+
+Doable is a Lovable-style app builder with one big difference: the agent is Claude Code on
+**your own Claude subscription** or Codex on **your own ChatGPT subscription**, so you pay for the machine the agent runs on, not for tokens. A sandbox is a 1 vCPU / 2 GB ARM Fargate
+task, about $0.04 an hour while it's awake.
+
+It is a trimmed copy of [Doable](https://doable.sh), the owner's own product: same design
+system and components, its own identity and a smaller feature set.
+
+## What it does
+
+- **Chat to build.** Describe the app; the agent plans, asks questions when it needs to, edits
+  files, runs commands and starts the dev server. Every step, diff and terminal line is visible.
+- **Studio layout.** Chat on the left; the stage (Preview, Code, Changes, Terminal) opens when the
+  app is up, or whenever you ask. Phones switch between Chat and Preview.
+- **Real sandboxes.** One sandbox per app with its workspace on disk. New apps start in about 36 s
+  with a live checklist of the real start phases; idle apps sleep and come back with their dev
+  server running.
+- **Bring attachments.** Images and files go to the agent; images get thumbnails and a viewer.
+- **Claude or Codex.** Pick the agent for a new app (connect ChatGPT once from the account menu),
+  then the model and effort per message.
+- **Ship.** The agent creates a public GitHub repository and pushes, on request. The repo is
+  yours from the first commit.
+
+**Next:** Claude vs Codex side by side, one-click "Fix it" for preview errors, and "Continue on
+your machine" (clone + `claude` with the conversation's context).
+
+## How it fits together
+
+```text
+Browser ─▶ CloudFront ─▶ ALB ─▶ web (ECS Fargate: gateway + TanStack Start)
+                                   ├─ RunTask ─▶ one Fargate task per app (runtime + Claude Code)
+                                   │               └─ EFS access point per app (the workspace)
+                                   ├─ DynamoDB (app records)   └─ Secrets Manager, ECR, CloudWatch
+Preview iframe ─▶ <app>.preview.doable.farmaan.dev ─▶ gateway (signed, sliding cookie) ─▶ app :5173
+```
+
+Model calls go straight from the sandbox to Anthropic or OpenAI on your subscription, never
+through AWS. Locally the same app runs one Docker container per app instead of Fargate.
+
+Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Wire contract between web, runtime and
+storage: [`CONTRACT.md`](CONTRACT.md).
+
+## Stack (and opinions)
+
+| Choice                                  | Instead of                           | Why                                                                                    |
+| --------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------- |
+| Vite 8 (Rolldown)                       | webpack                              | Fast builds, one bundler for dev and prod                                              |
+| React 19 + React Compiler               | hand-written `useMemo`/`useCallback` | The compiler memoises; humans stop guessing                                            |
+| TanStack Start, Router, Query           | ad-hoc fetch + state                 | One `QueryClient` owns server data; loaders only warm the cache; type-safe routes; SSR |
+| TypeScript 7 (native) + tsrs            | `tsc` in a separate step             | Type-aware linting inside oxlint, strict, no casts to keep inferred types              |
+| Oxlint + Oxfmt                          | ESLint + Prettier                    | Fast, with custom rules for the design system; warnings fail; suppressions are banned  |
+| Zod 4                                   | trusting input                       | Validation at every trust boundary                                                     |
+| shadcn + Radix + Tailwind 4 + Hugeicons | bespoke components                   | Primitives own appearance, consumers own placement (enforced by `@shadcn/lint`)        |
+| Better Auth                             | rolling auth                         | GitHub OAuth, cookie session, no database                                              |
+| Bun                                     | npm + node scripts                   | Package manager, test runner and the sandbox runtime (`Bun.serve`)                     |
+| knip + husky                            | hope                                 | Dead code fails CI; pre-commit runs every check                                        |
+
+## Repository
+
+```text
+apps/platform/       TanStack Start web app (routes, features, UI primitives)
+packages/protocol/   Shared transcript and contract types
+packages/agent-drivers/  Claude Code frame adapter
+runtime/             Sandbox runtime (chat.mjs, Codex adapter, workbench reads, image)
+infra/demo/          AWS stacks and deploy script (production)
+infra/local/         Local launcher (Docker sandboxes, DynamoDB Local)
+docs/                Architecture
+```
+
+House rules for humans and agents live in [`AGENTS.md`](AGENTS.md); the visual contract is
+[`DESIGN.md`](DESIGN.md). Every UI change starts as a mock in `.amp/mocks/`.
+
+## Run it locally
+
+You need Node 24, Bun, Docker, the AWS CLI, jq and curl, a GitHub OAuth app and a Claude
+subscription token. Full steps: [`infra/local/README.md`](infra/local/README.md).
+
+```bash
+bun install
+docker pull amazon/dynamodb-local:2.6.1
+docker build --platform linux/arm64 -f runtime/Dockerfile.chat -t doable-runtime:agent-chat runtime
+bash infra/local/run.sh   # http://127.0.0.1:3000
+```
+
+## Check
+
+```bash
+bun run check       # oxfmt, oxlint (type-aware), no lint suppressions
+bun run typecheck
+bun run knip
+bash runtime/check.sh
+```
+
+The pre-commit hook runs all of them.
+
+## Deploy
+
+Production is AWS `us-west-2` (stacks `doable-demo` and `doable-demo-service`).
+`infra/demo/deploy.sh` deploys from a clean checkout: it builds and pushes both images to ECR,
+updates the stacks and leaves DNS alone if it's already right. It never prints secrets; set them
+once with `infra/demo/secrets.sh`.
+
+## Honest limits
+
+- Single owner. The agent's tools can read the credentials inside its sandbox, so opening Doable to
+  other people needs credential isolation first.
+- No hosted publish, database integration or visual editing yet; Ship goes to a public GitHub repo.
+- At most five sandboxes run at once; when full, the longest-idle one is put to sleep (never one
+  that's mid-turn).
+
+## Credits
+
+Built on [Doable](https://doable.sh)'s design system and components. Agents:
+[Claude Code](https://www.anthropic.com/claude-code) and [Codex](https://github.com/openai/codex).
+Code views by Pierre (`@pierre/diffs`, `@pierre/trees`).

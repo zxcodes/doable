@@ -23,7 +23,10 @@ Codex credential; it is never a project.
 
 Thread creation fixes `agent` to `claude` or `codex`. Rows without an agent use
 Claude. The chat relay trusts the persisted value, never an agent supplied in a
-chat action. The UI creates `claude` threads only.
+chat action. On the new-app page the model picker lists both agents' models and
+the app is created with the agent of the chosen model (Claude by default);
+creating a `codex` thread requires a ChatGPT connection. An existing thread's
+picker lists only its own agent.
 
 Same-origin `POST /api/projects/warm` (session and allowlist checks as
 for chat) reserves one warm project id per owner for five minutes, starts its
@@ -48,14 +51,23 @@ containers without deleting their volumes.
 
 In production (`DOABLE_SANDBOX_DRIVER=fargate`) each thread is one ECS task with
 its own EFS access point. RunTask marks thread tasks `startedBy: doable-thread`;
-at most three run at once, and the web task never counts. The runtime bearer
+at most five run at once, and the web task never counts. A start that finds the
+cap full makes room inside the web's admission chain (one start at a time): it
+reads private `GET /status` from every running thread task, asks the best idle
+one to exit with private `POST /retire`, and waits up to 45 s until ECS no
+longer reports it running before RunTask. It never retires a sandbox with an
+active turn, a queued prompt or use in the last 30 seconds; it prefers an empty
+journal (an unclaimed warm start), then a sandbox no page is streaming, then
+the one idle the longest. When none qualifies the start fails as busy (see the
+readiness probe). A speculative warm start never retires anything: at the cap it
+is skipped silently. The runtime bearer
 is an HMAC of the project id with `DOABLE_SANDBOX_SECRET`, sent in the RunTask
 override. Thread tasks accept ports 8080 and 5173 only from the web security
 group. The runtime exits
 after `DOABLE_IDLE_MS` without use, which the web sets from
 `DOABLE_THREAD_IDLE_MS` (default one hour); a sandbox with an empty journal
-exits after at most ten minutes. Every authorized request except `GET /status`
-counts as use, and an active turn, a queued prompt or an open event stream
+exits after at most ten minutes. Every authorized request except `GET /status` and
+`POST /retire` counts as use, and an active turn, a queued prompt or an open event stream
 keeps it awake. The web reuses a resolved sandbox endpoint for
 ten seconds and forgets it when a relay to it fails. The preview gateway
 exchanges the ten-minute signed claim link for a `__Host-` cookie scoped to the
@@ -97,7 +109,18 @@ adding anyone else.
   calls. Phases only advance within one start. The browser times each phase
   from the first answer that reported it; a step reads done only after a later
   phase or 204 arrives, and a 202 without the header keeps the single
-  "Starting workspace" label.
+  "Starting workspace" label. When every sandbox slot holds another app's turn
+  (Fargate), the probe, the event stream and chat actions answer 503 with
+  `x-doable-sandbox: busy` and, except for HEAD, `{ error: "Every sandbox is
+  busy with another app. Try again when one finishes." }`. A start that fails
+  this way after the probe answered 202 is reported by the next probe, once;
+  the probe after that starts again. The browser stops waiting at the first busy
+  answer and shows the message on the message's delivery note, with Retry
+  (which re-delivers to the same project).
+- A thread page that stays hidden for 60 seconds closes its event stream, so a
+  background tab never keeps a sandbox awake; showing the page again checks
+  readiness (starting the sandbox if it stopped) and resumes from the last
+  index. The pause is not shown as a lost connection.
 - Web `POST /api/projects/$projectId/chat` requires the app origin and relays
   JSON to runtime `POST /messages`: `{ action: "send" | "edit", prompt }`,
   `{ action: "remove" }`, or `{ action: "stop" }`. One editable prompt can wait
@@ -112,12 +135,18 @@ adding anyone else.
   records retain the selection; queue records keep their prompt as `data` and
   store the queued selection separately as `choice`.
 - `GET /api/codex` returns `{ connected }` for the allowlisted owner. Same-origin
-  JSON `POST` accepts `{ action: "start" | "poll" }` for ChatGPT device sign-in.
-  The browser receives the user code and verification link, never a token or
-  provider device ID. Only the web server stores and refreshes the encrypted
-  owner-scoped credential. For Codex turns, the private relay supplies a
-  short-lived access token to native app-server external auth in memory only.
-  The journal contains translated display frames, never account RPC frames.
+  JSON `POST` accepts `{ action: "start" | "poll" }` for ChatGPT device sign-in
+  and `{ action: "disconnect" }`, which clears the stored credential (Codex sends
+  then answer 409 until the owner connects again; a running turn keeps its
+  in-memory token). The browser receives the user code and verification link,
+  never a token or provider device ID. Only the web server stores and refreshes
+  the encrypted owner-scoped credential. For Codex turns, the private relay
+  supplies an access token to native app-server external auth in memory only,
+  refreshing it first when it has under 60 minutes left. When app-server asks to
+  refresh a rejected token (`account/chatgptAuthTokens/refresh`), the runtime
+  answers with a newer access token the web has supplied since, or an error;
+  the sandbox never holds a refresh token. The journal contains translated
+  display frames, never account RPC frames.
 - `POST /api/composer/uploads` accepts same-origin raw file bytes before a
   project exists. Send `content-type`, URI-encoded `x-doable-file-name` and
   `x-doable-file-size`. The web stores uploads under an authenticated owner’s
@@ -147,7 +176,13 @@ adding anyone else.
   GitHub tooling and does not return it to the browser or log it in the transcript.
   Creating a public repository, committing, and pushing are agent tool calls,
   not automatic web or runtime side effects.
-- Private `GET /status` returns `{ status, limit, repository, head }`. Status is
+- Private `GET /status` returns `{ status, limit, repository, head, active,
+  queued, empty, idleMs, viewers }`. The last five are for retirement: `active`
+  (a turn is running), `queued` (a prompt waits), `empty` (the journal has no
+  records), `idleMs` (since the last counted use) and `viewers` (open event
+  streams). Private `POST /retire` answers 409 `{ blocker: "turn" | "queue" |
+  "request" }` while a turn runs, a prompt is queued or an upload is in flight;
+  otherwise 202, after which the runtime answers every request 503 and exits. Status is
   `not-started`, `working`, `ready`, `stopped`, `failed`, or `limited`. `limit`
   is null or `{ until, resumeAtReset: false }` and expires without resubmitting
   a turn. `repository` and `head` are nullable Git candidates. The web shows a

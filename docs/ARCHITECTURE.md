@@ -92,7 +92,15 @@ Transcript, preview and repository come from the sandbox. The Codex credential i
 - _Fargate_ (`sandbox-fargate.server.ts`). One ECS task per thread from the chat image
   (1 vCPU, 2 GB, ARM64), task definition family `doable-thread-<projectId>`, with its workspace on
   an EFS access point created per thread. RunTask marks thread tasks `startedBy: doable-thread`;
-  at most three run at once, and the web task is not counted. Thread tasks accept ports 8080 and
+  at most five run at once (`threadLimit`; about $0.04 an hour each), and the web task is not
+  counted. At the cap, a start retires an idle sandbox instead of failing: inside the admission
+  chain it reads each running task's `/status`, posts `/retire` to the best candidate (never one
+  with a turn, a queued prompt or use in the last 30 s; unclaimed warm sandboxes first, then
+  unwatched ones, then the longest idle) and waits up to 45 s for ECS to stop it. The runtime
+  exits only if it is still idle, so no new IAM is needed. If every sandbox is busy, the chat
+  relay answers 503 `x-doable-sandbox: busy` and the browser shows that on the message at once.
+  Warm starts never retire. A thread page hidden for 60 s closes its event stream so a
+  background tab does not keep a sandbox awake. Thread tasks accept ports 8080 and
   5173 only from the web security group. The runtime bearer is an HMAC of the project id with
   `DOABLE_SANDBOX_SECRET`. The web passes `DOABLE_THREAD_IDLE_MS` (default one hour) as
   `DOABLE_IDLE_MS`; the runtime exits after that long without use, and a sandbox whose journal is
@@ -105,7 +113,7 @@ Transcript, preview and repository come from the sandbox. The Codex credential i
   outdated containers and keeps their volumes.
 
 **Runtime** (`runtime/chat.mjs`, `runtime/codex.mjs`, `runtime/workbench.mjs`,
-`runtime/frames.mjs`). Owns Claude Code and Codex app-server processes, the append-only journal at
+`runtime/frames.mjs`, `runtime/retire.mjs`). Owns Claude Code and Codex app-server processes, the append-only journal at
 `/mnt/workspace/chat/events.jsonl`, the app checkout at `/mnt/workspace/chat/app` and staged
 attachments. A new workspace is seeded from `runtime/template` with `node_modules` as a symlink to
 the image's preinstalled starter. Oversized Claude frames are compacted (image bytes dropped, tool
@@ -124,14 +132,14 @@ MCP server and manages its dev server with its own tools.
 
 Codex app-server uses the sandbox's persistent Codex home for native thread history. The runtime
 translates native notifications into the same transcript frames and calls native
-`turn/interrupt` for Stop. The UI creates Claude threads only; the Codex backend is kept but no
-screen starts a Codex thread.
+`turn/interrupt` for Stop. The new-app picker starts a Codex app when the owner picks a Codex model;
+ChatGPT is connected from the account menu's Connections dialog or the picker's Connect ChatGPT.
 
 **UI** (`app/components`, `features/workspace/components`). Doable's shell, themes and
 primitives:
 
 - shadcn `Sidebar` (`components/ui/sidebar.tsx`) with day-grouped thread rows, search and the
-  account menu (appearance and Sign out);
+  account menu (appearance, Connections and Sign out);
 - the thread tab bar (`thread-tabs.tsx`) with the thread menu (Ship changes, behind a confirm
   dialog), connection glyph and workbench toggle;
 - error, not-found and per-route skeleton screens (`error-boundary.tsx`, `not-found.tsx`,
@@ -173,7 +181,8 @@ the sandbox and move provider access outside tool reach before adding anyone els
 
 ## Not built
 
-- **Settings and Connections pages.** The sidebar footer has the account menu only.
+- **Settings and Connections pages.** The sidebar footer has the account menu only; Connections
+  is a dialog with the ChatGPT (Codex) connection.
 - **Rewind and revisions.** Edit applies only to the queued prompt.
 - **Preview sharing.** `preview-sharing-dialog.tsx` exists but is not mounted.
 
@@ -181,7 +190,8 @@ the sandbox and move provider access outside tool reach before adding anyone els
 
 - The fixes in the current working tree are not deployed and have not been exercised in a
   browser.
-- Codex threads from the UI (the UI creates Claude threads only).
+- Codex apps from the UI: ChatGPT device sign-in, a Codex turn and mid-turn token refresh have
+  not been exercised end to end.
 - Preview sharing.
 - Dictation: no OpenRouter key is set (the production secret ships it empty), so the mic stays
   hidden.

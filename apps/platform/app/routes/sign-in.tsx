@@ -77,7 +77,7 @@ function SignIn() {
             <p className="text-sm leading-relaxed text-muted-foreground">
               {session
                 ? "Doable is a private demo. Ask the owner to add your GitHub account, then reload this page."
-                : "Sign in or create an account with GitHub. Doable can create public repositories on your GitHub account when you ask it to."}
+                : "Sign in with GitHub. Doable can create public repositories on your GitHub account when you ask it to."}
             </p>
           </header>
           <div className="flex flex-col gap-4">
