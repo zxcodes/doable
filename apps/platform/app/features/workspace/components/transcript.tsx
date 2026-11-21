@@ -74,11 +74,12 @@ import { TranscriptCard } from "./transcript-card";
 
 const column = "mx-auto w-full max-w-column";
 /**
- * The transcript's side gutter, inside each scroller item: items use `content-visibility: auto`,
- * which clips paint at their edges, so a card's hairline needs room within the item. It lives on
- * a wrapper, since the item primitive owns its own classes.
+ * The transcript's gutter, inside each scroller item: items use `content-visibility: auto`, which
+ * clips paint at their edges, so a card's hairline and drop shadow need room within the item on
+ * every side (1px above for the lit top edge, 4px below for the shadow). It lives on a wrapper,
+ * since the item primitive owns its own classes.
  */
-const gutter = "px-3.5 md:px-5.5";
+const gutter = "px-3.5 pt-px pb-1 md:px-5.5";
 
 /** A thread with nothing in it yet reads as the new-thread greeting. */
 export function TranscriptStart() {
