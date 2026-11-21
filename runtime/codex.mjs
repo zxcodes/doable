@@ -1,0 +1,163 @@
+import { spawn } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { createInterface } from "node:readline";
+
+const assistant = (id, content) => ({ type: "assistant", message: { id, content } });
+
+// Translate Codex's displayable items to the existing transcript frame vocabulary.
+// Never forward raw JSON-RPC replies, account notifications, or error details.
+function codexFrames(item, completed) {
+  if (typeof item?.id !== "string") return [];
+  if (item.type === "agentMessage" && completed && typeof item.text === "string")
+    return [assistant(item.id, [{ type: "text", text: item.text.slice(0, 100_000) }])];
+  const command = item.type === "commandExecution" && typeof item.command === "string";
+  const changes = item.type === "fileChange" && Array.isArray(item.changes);
+  if (!command && !changes) return [];
+  const tools = command
+    ? [{ id: item.id, name: "Bash", input: { command: item.command.slice(0, 16_000) } }]
+    : item.changes.slice(0, 100).flatMap((change, index) => typeof change.path === "string"
+      ? [{ id: `${item.id}:${index}`, name: "Edit", input: { file_path: change.path }, diff: change.diff }]
+      : []);
+  return tools.flatMap(({ id, name, input, diff }) => {
+    const start = assistant(id, [{ type: "tool_use", id, name, input }]);
+    if (!completed) return [start];
+    const output = command ? item.aggregatedOutput : diff;
+    const result = {
+      type: "user",
+      message: { content: [{
+        type: "tool_result", tool_use_id: id,
+        content: `${command && Number.isInteger(item.exitCode) && item.exitCode !== 0 ? `Exit code ${item.exitCode}\n` : ""}${typeof output === "string" ? output.slice(-100_000) : ""}`,
+        is_error: item.status !== "completed",
+      }] },
+    };
+    return [start, result];
+  });
+}
+
+export async function openCodex({ cwd, home, instructions, auth, githubToken, session, onFrame, onEnd }) {
+  // External ChatGPT auth is kept in the process only; no auth.json or credential env var.
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  const child = spawn("codex", ["-c", 'cli_auth_credentials_store="file"', "app-server"], {
+    cwd,
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, CODEX_HOME: home, ...(githubToken ? { GH_TOKEN: githubToken } : {}) },
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  const lines = createInterface({ input: child.stdout });
+  const pending = new Map();
+  const sentTools = new Set();
+  let id = 0;
+  let turnId;
+  let threadId;
+  let streamingId;
+  let stopped = false;
+  let started = false;
+  let closed = false;
+  function close(outcome) {
+    if (closed) return;
+    closed = true;
+    lines.close();
+    child.kill();
+    for (const finish of pending.values()) finish();
+    if (started) onEnd(outcome);
+  }
+  const disconnected = () => close({ error: "Codex disconnected. The message was not replayed." });
+  child.on("error", disconnected);
+  child.once("close", disconnected);
+  child.stdin.on("error", disconnected);
+  const send = (frame) => child.stdin.write(`${JSON.stringify(frame)}\n`);
+  const request = (method, params) => new Promise((resolve, reject) => {
+    if (closed) { reject(new Error("Codex is disconnected")); return; }
+    const requestId = ++id;
+    const timer = setTimeout(disconnected, 20_000);
+    pending.set(requestId, (reply) => {
+      clearTimeout(timer);
+      pending.delete(requestId);
+      if (reply?.result !== undefined) resolve(reply.result);
+      else reject(new Error(`Codex ${method} failed`));
+    });
+    send({ id: requestId, method, params });
+  });
+  function interrupt() {
+    if (stopped) return;
+    stopped = true;
+    if (turnId) sendInterrupt();
+  }
+  const sendInterrupt = () => void request("turn/interrupt", { threadId, turnId }).catch(disconnected);
+  const stream = (event) => onFrame({ type: "stream_event", event });
+  lines.on("line", (line) => {
+    if (line.length > 4 * 1024 * 1024) return;
+    let frame;
+    try { frame = JSON.parse(line); } catch { return; }
+    if (!frame || typeof frame !== "object") return;
+    if (frame.id !== undefined) {
+      if (frame.method) {
+        // Full-access turns use approvalPolicy never. Refresh is owned by the web
+        // process and applied before the next turn, never with a sandbox refresh token.
+        send({ id: frame.id, error: { code: -32601, message: "Request not supported" } });
+      } else pending.get(frame.id)?.(frame);
+      return;
+    }
+    if (!started || frame.params?.threadId !== threadId) return;
+    if (frame.method === "turn/started") {
+      turnId = frame.params.turn?.id;
+      if (stopped && turnId) sendInterrupt();
+    }
+    if (frame.method === "item/agentMessage/delta") {
+      const { itemId, delta } = frame.params;
+      if (typeof itemId !== "string" || typeof delta !== "string") return;
+      if (streamingId !== itemId) {
+        streamingId = itemId;
+        stream({ type: "message_start", message: { id: itemId } });
+        stream({ type: "content_block_start", index: 0, content_block: { type: "text" } });
+      }
+      stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: delta } });
+    }
+    if (frame.method === "item/started" || frame.method === "item/completed") {
+      for (const display of codexFrames(frame.params.item, frame.method === "item/completed")) {
+        const block = display.message.content[0];
+        if (block.type === "tool_use") {
+          if (sentTools.has(block.id)) continue;
+          sentTools.add(block.id);
+        }
+        onFrame(display);
+      }
+    }
+    if (frame.method === "turn/completed") {
+      const status = frame.params.turn?.status;
+      const failed = status !== "completed";
+      const interrupted = status === "interrupted";
+      onFrame({
+        type: "result", subtype: failed ? "error" : "success", is_error: failed,
+        ...(interrupted ? { terminal_reason: "aborted_streaming" } : failed ? { errors: ["Codex ended the turn with an error."] } : {}),
+      });
+      close(interrupted ? { stopped: true } : { failed });
+    }
+  });
+  try {
+    await request("initialize", { clientInfo: { name: "doable", version: "1" }, capabilities: { experimentalApi: true } });
+    send({ method: "initialized" });
+    await request("account/login/start", { type: "chatgptAuthTokens", ...auth });
+    const config = { cwd, approvalPolicy: "never", sandbox: "danger-full-access", developerInstructions: instructions };
+    const opened = session
+      ? await request("thread/resume", { ...config, threadId: session, excludeTurns: true })
+      : await request("thread/start", config);
+    threadId = opened.thread?.id;
+    if (typeof threadId !== "string") throw new Error("Codex did not open a thread");
+    return {
+      threadId,
+      interrupt,
+      close,
+      start(text, choice) {
+        started = true;
+        void request("turn/start", {
+          threadId, input: [{ type: "text", text, text_elements: [] }],
+          approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" },
+          ...(choice.model ? { model: choice.model, effort: choice.effort ?? null } : {}),
+        }).catch(disconnected);
+      },
+    };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}

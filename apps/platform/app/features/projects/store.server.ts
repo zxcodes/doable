@@ -12,6 +12,7 @@ const projectsTable = process.env.DOABLE_PROJECTS_TABLE ?? "doable-projects";
 const ownerIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const idSchema = z.uuid();
 const timestamp = z.iso.datetime({ precision: 3 });
+export const ThreadAgentSchema = z.enum(["claude", "codex"]);
 const projectSchema = z.object({
   ownerId: ownerIdSchema,
   id: idSchema,
@@ -19,6 +20,7 @@ const projectSchema = z.object({
   createdAt: timestamp,
   updatedAt: timestamp,
   localChat: z.literal(true).optional(),
+  agent: ThreadAgentSchema.default("claude"),
 });
 
 type Project = z.infer<typeof projectSchema>;
@@ -55,16 +57,46 @@ export async function getProject(ownerId: string, projectId: string): Promise<Pr
   return Item ? projectSchema.parse(Item) : null;
 }
 
-export async function createProject(ownerId: string, input: { title: string }, id: string) {
+export async function createProject(
+  ownerId: string,
+  input: { title: string; agent?: Project["agent"] },
+  id: string,
+) {
   const now = new Date().toISOString();
-  const item = { ownerId, id, title: input.title, localChat: true, createdAt: now, updatedAt: now };
-  const project = projectSchema.parse(item);
+  const project = projectSchema.parse({
+    ownerId,
+    id,
+    ...input,
+    localChat: true,
+    createdAt: now,
+    updatedAt: now,
+  });
   await db.send(
     new PutCommand({
       TableName: projectsTable,
-      Item: item,
+      Item: project,
       ConditionExpression: "attribute_not_exists(id)",
     }),
   );
   return project;
+}
+
+export async function readCodexSecret(ownerId: string) {
+  const { Item } = await db.send(
+    new GetCommand({
+      TableName: projectsTable,
+      Key: { ownerId: ownerIdSchema.parse(ownerId), id: "connection:codex" },
+      ConsistentRead: true,
+    }),
+  );
+  return Item ? z.string().parse(Item.ciphertext) : null;
+}
+
+export async function writeCodexSecret(ownerId: string, ciphertext: string) {
+  await db.send(
+    new PutCommand({
+      TableName: projectsTable,
+      Item: { ownerId: ownerIdSchema.parse(ownerId), id: "connection:codex", ciphertext },
+    }),
+  );
 }

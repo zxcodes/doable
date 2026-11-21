@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as AuthenticatedWorkspaceRouteImport } from './routes/_authenticated/_workspace'
+import { Route as ApiCodexRouteImport } from './routes/api.codex'
 import { Route as ApiModelsRouteImport } from './routes/api.models'
 import { Route as AuthenticatedWorkspaceIndexRouteImport } from './routes/_authenticated/_workspace/index'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
@@ -33,6 +34,11 @@ const SignInRoute = SignInRouteImport.update({
 const AuthenticatedWorkspaceRoute = AuthenticatedWorkspaceRouteImport.update({
   id: '/_workspace',
   getParentRoute: () => AuthenticatedRoute,
+} as any)
+const ApiCodexRoute = ApiCodexRouteImport.update({
+  id: '/api/codex',
+  path: '/api/codex',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiModelsRoute = ApiModelsRouteImport.update({
   id: '/api/models',
@@ -83,6 +89,7 @@ const ApiProjectsProjectIdWorkbenchRoute =
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedWorkspaceIndexRoute
   '/sign-in': typeof SignInRoute
+  '/api/codex': typeof ApiCodexRoute
   '/api/models': typeof ApiModelsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/composer/transcription': typeof ApiComposerTranscriptionRoute
@@ -94,6 +101,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof AuthenticatedWorkspaceIndexRoute
   '/sign-in': typeof SignInRoute
+  '/api/codex': typeof ApiCodexRoute
   '/api/models': typeof ApiModelsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/composer/transcription': typeof ApiComposerTranscriptionRoute
@@ -107,6 +115,7 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/_authenticated/_workspace': typeof AuthenticatedWorkspaceRouteWithChildren
+  '/api/codex': typeof ApiCodexRoute
   '/api/models': typeof ApiModelsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/composer/transcription': typeof ApiComposerTranscriptionRoute
@@ -121,6 +130,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/sign-in'
+    | '/api/codex'
     | '/api/models'
     | '/api/auth/$'
     | '/api/composer/transcription'
@@ -132,6 +142,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/sign-in'
+    | '/api/codex'
     | '/api/models'
     | '/api/auth/$'
     | '/api/composer/transcription'
@@ -144,6 +155,7 @@ export interface FileRouteTypes {
     | '/_authenticated'
     | '/sign-in'
     | '/_authenticated/_workspace'
+    | '/api/codex'
     | '/api/models'
     | '/api/auth/$'
     | '/api/composer/transcription'
@@ -157,6 +169,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AuthenticatedRoute: typeof AuthenticatedRouteWithChildren
   SignInRoute: typeof SignInRoute
+  ApiCodexRoute: typeof ApiCodexRoute
   ApiModelsRoute: typeof ApiModelsRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiComposerTranscriptionRoute: typeof ApiComposerTranscriptionRoute
@@ -187,6 +200,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof AuthenticatedWorkspaceRouteImport
       parentRoute: typeof AuthenticatedRoute
+    }
+    '/api/codex': {
+      id: '/api/codex'
+      path: '/api/codex'
+      fullPath: '/api/codex'
+      preLoaderRoute: typeof ApiCodexRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/models': {
       id: '/api/models'
@@ -279,6 +299,7 @@ const AuthenticatedRouteWithChildren = AuthenticatedRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRoute: AuthenticatedRouteWithChildren,
   SignInRoute: SignInRoute,
+  ApiCodexRoute: ApiCodexRoute,
   ApiModelsRoute: ApiModelsRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiComposerTranscriptionRoute: ApiComposerTranscriptionRoute,

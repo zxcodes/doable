@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { readGitHubToken, readSession } from "../features/auth/auth.server";
+import { readCodexAccess } from "../features/projects/codex-connection.server";
 import { validateModelChoice } from "../features/projects/models.server";
 import { resolveProjectSandbox } from "../features/projects/sandbox.server";
 import { getProject } from "../features/projects/store.server";
@@ -59,8 +60,11 @@ async function relay(request: Request, projectId: string) {
       return new Response(null, { status: 415 });
     const input = action.safeParse(await request.json().catch(() => null));
     if (!input.success) return new Response("Invalid chat action", { status: 400 });
-    if ("prompt" in input.data && !(await validateModelChoice(input.data.model, input.data.effort)))
-      return new Response("Choose a model and effort Claude offers", { status: 400 });
+    if (
+      "prompt" in input.data &&
+      !(await validateModelChoice(input.data.model, input.data.effort, project.agent))
+    )
+      return new Response("Choose a model and effort this agent offers", { status: 400 });
     if (Buffer.byteLength(JSON.stringify(input.data)) > 24 * 1024)
       return new Response("Message is too long", { status: 400 });
     if (input.data.action === "send") {
@@ -82,10 +86,15 @@ async function relay(request: Request, projectId: string) {
     const attachmentText = attachments?.length
       ? await stageUploads(session.ownerId, attachments, runtime, authority)
       : undefined;
+    const codex =
+      project.agent === "codex" && "prompt" in input.data
+        ? await readCodexAccess(session.ownerId)
+        : undefined;
+    if (codex === null) return new Response("Connect ChatGPT to use Codex", { status: 409 });
     const response = await fetch(new URL("/messages", runtime), {
       method: "POST",
       headers,
-      body: JSON.stringify({ ...input.data, attachmentText }),
+      body: JSON.stringify({ ...input.data, attachmentText, agent: project.agent, codex }),
       redirect: "error",
     });
     await response.body?.cancel();

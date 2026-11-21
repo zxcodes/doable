@@ -6,6 +6,7 @@
       "project": ["scripts/**/*.{ts,tsx}"]
     },
     "apps/platform": {
+      "ignoreBinaries": ["codex"],
       "entry": [
         "app/router.tsx",
         "app/routeTree.gen.ts",

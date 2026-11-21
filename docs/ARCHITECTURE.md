@@ -33,7 +33,8 @@ token, and dictation talks to OpenRouter with a server-only key.
 - `routes/api.projects.$projectId.chat.ts`: replay and live SSE of the thread journal, and send,
   edit, remove and stop.
 - `routes/api.projects.$projectId.workbench.ts`: files, file reads, changes, preview and terminal.
-- `routes/api.models.ts`: the Claude model and effort catalog.
+- `routes/api.models.ts`: Claude or Codex native model and effort discovery.
+- `routes/api.codex.ts`: owner-only ChatGPT device sign-in and connection status.
 - `routes/api.composer.uploads.ts` and `routes/api.composer.transcription.ts`: attachments and
   dictation.
 - `routes/api.auth.$.ts`: Better Auth.
@@ -43,7 +44,7 @@ provider and no database: an encrypted cookie session lasting eight hours. GitHu
 `public_repo`. Only the numeric GitHub ID in `DOABLE_GITHUB_ALLOWLIST` gets in.
 
 **Projects** (`features/projects/store.server.ts`). DynamoDB Local, keyed by `(ownerId, id)`. A
-record holds the title and timestamps only. Thread status, transcript, preview and repository come
+project record holds the title, timestamps and fixed thread agent. Thread status, transcript, preview and repository come
 from the sandbox.
 
 **Sandboxes** (`features/projects/sandbox.server.ts`). One Docker container per thread
@@ -52,12 +53,17 @@ network, runtime bearer and loopback ports for the runtime (8080) and the previe
 the web server does not stop a sandbox. After an image rebuild, the launcher replaces outdated
 containers and keeps their volumes.
 
-**Runtime** (`runtime/chat.mjs`, `runtime/workbench.mjs`). Owns the Claude Code process, the
+**Runtime** (`runtime/chat.mjs`, `runtime/codex.mjs`, `runtime/workbench.mjs`). Owns Claude Code and
+Codex app-server processes, the
 append-only journal at `/mnt/workspace/chat/events.jsonl`, the app checkout at
 `/mnt/workspace/chat/app` (seeded from `runtime/template`), and staged attachments. One prompt can
 wait, editable, behind the active turn. Model and effort apply between turns; the runtime resumes
-the saved conversation when it restarts Claude. Turns never build, publish, commit or push on their
-own; Claude does those only when asked, with its tools.
+the saved conversation when it restarts the selected harness. Turns never build, publish, commit or push on their
+own; agents do those only when asked, with their tools.
+
+Codex app-server uses the sandbox's persistent Codex home for native thread history.
+The runtime translates native notifications into the same transcript frames and
+calls native `turn/interrupt` for Stop. No model call goes through an AWS model service.
 
 **UI** (`app/components`, `features/workspace/components`). Doable's shell, themes and
 primitives: sidebar with thread rows and account menu, thread tabs, transcript, composer with model
@@ -66,16 +72,18 @@ starts closed and remembers its state per thread for the session.
 
 ## Credentials
 
-| Credential                      | Where it lives                              | Who can read it                                   |
-| ------------------------------- | ------------------------------------------- | ------------------------------------------------- |
-| Claude subscription token       | `.amp/in/claude-token`, mounted per sandbox | The runtime and every tool Claude runs            |
-| GitHub OAuth app secret         | `.amp/in/local.env`                         | The web server                                    |
-| Owner's GitHub token            | Better Auth account, sent to `POST /github` | The web server; held in sandbox memory for Claude |
-| Runtime bearer                  | Generated per sandbox                       | The web server and that sandbox                   |
-| `OPENROUTER_API_KEY` (optional) | `.amp/in/local.env`                         | The web server                                    |
+| Credential                      | Where it lives                                     | Who can read it                                                                |
+| ------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Claude subscription token       | `.amp/in/claude-token`, mounted per sandbox        | The runtime and every tool Claude runs                                         |
+| Codex subscription credential   | Owner-keyed encrypted DynamoDB record; web refresh | Web server; only the access token is passed to the runtime and Codex in memory |
+| GitHub OAuth app secret         | `.amp/in/local.env`                                | The web server                                                                 |
+| Owner's GitHub token            | Better Auth account, sent to `POST /github`        | The web server; held in sandbox memory for Claude                              |
+| Runtime bearer                  | Generated per sandbox                              | The web server and that sandbox                                                |
+| `OPENROUTER_API_KEY` (optional) | `.amp/in/local.env`                                | The web server                                                                 |
 
-Tools inside a sandbox can read the Claude token and the GitHub token. Doable is single-owner for
-that reason: move credentials out of tool reach before adding anyone else.
+Doable is single-owner. Full-access sandbox tools must not be treated as isolated from
+credentials held by other processes in the same sandbox. Keep the refresh token out of
+the sandbox and move provider access outside tool reach before adding anyone else.
 
 ## Data
 

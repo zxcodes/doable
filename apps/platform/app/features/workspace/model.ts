@@ -19,6 +19,7 @@ export type ThreadSummary = {
 export type ProjectView = {
   id: string;
   title: string;
+  agent: "claude" | "codex";
   status: ProjectStatus;
   limit?: { until: string; resumeAtReset: false } | null;
   repository?: string;

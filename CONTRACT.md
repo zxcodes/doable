@@ -14,6 +14,10 @@ its configured UUID, even without the marker. Other records are left in place
 and are not shown in chat. Thread status, repository links, transcripts and
 preview URLs are not stored in the project record.
 
+Thread creation fixes `agent` to `claude` or `codex`. Rows without an agent use
+Claude. The chat relay trusts the persisted value, never an agent supplied in a
+chat action.
+
 ## Sandbox lifecycle and trust boundary
 
 Each thread has one Docker sandbox with its own workspace volume, runtime
@@ -44,13 +48,21 @@ adding anyone else.
   `{ action: "remove" }`, or `{ action: "stop" }`. One editable prompt can wait
   behind the active turn. Stop requests a native interrupt without rolling back
   files. The web surfaces sandbox failures without recycling another thread.
-- `GET /api/models` requires an authorized session but no project. It reads
-  the pinned Claude Code binary's `initialize` catalog without sending a turn.
-  Send and edit accept optional `model` and `effort`, validated against that
-  catalog. Omitting both uses Claude's defaults. Changes apply between turns;
-  the runtime resumes the saved conversation when it restarts Claude. Message
+- `GET /api/models?agent=claude|codex` requires an authorized session but no
+  project. The default is Claude. It reads Claude's `initialize` or Codex's
+  `model/list` catalog without sending a turn. Send and edit validate optional
+  `model` and `effort` against the thread's agent catalog. Omitting both uses
+  the agent's defaults. Changes apply between turns; each harness resumes its
+  own saved conversation. Message
   records retain the selection; queue records keep their prompt as `data` and
   store the queued selection separately as `choice`.
+- `GET /api/codex` returns `{ connected }` for the allowlisted owner. Same-origin
+  JSON `POST` accepts `{ action: "start" | "poll" }` for ChatGPT device sign-in.
+  The browser receives the user code and verification link, never a token or
+  provider device ID. Only the web server stores and refreshes the encrypted
+  owner-scoped credential. For Codex turns, the private relay supplies a
+  short-lived access token to native app-server external auth in memory only.
+  The journal contains translated display frames, never account RPC frames.
 - `POST /api/composer/uploads` accepts same-origin raw file bytes before a
   project exists. Send `content-type`, URI-encoded `x-doable-file-name` and
   `x-doable-file-size`. The web stores uploads under an authenticated owner’s

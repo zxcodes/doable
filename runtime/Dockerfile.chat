@@ -3,9 +3,9 @@ FROM node:24-bookworm-slim
 WORKDIR /opt/doable
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates gh && rm -rf /var/lib/apt/lists/* \
     && git config --system credential.https://github.com.helper '!gh auth git-credential'
-RUN npm install -g @anthropic-ai/claude-code@2.1.330 && claude --version
+RUN npm install -g @anthropic-ai/claude-code@2.1.330 @openai/codex@0.169.0 && claude --version && codex --version
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
-COPY chat.mjs workbench.mjs ./
+COPY chat.mjs codex.mjs workbench.mjs ./
 COPY bridge/stdio-ws-bridge.ts ./bridge/
 COPY template/package*.json ./chat-template/
 RUN npm ci --prefix chat-template --include=dev

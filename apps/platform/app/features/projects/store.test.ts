@@ -3,7 +3,13 @@ import { expect, test } from "bun:test";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DeleteCommand, DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
 
-import { createProject, getProject, listProjects } from "./store.server";
+import {
+  createProject,
+  getProject,
+  listProjects,
+  readCodexSecret,
+  writeCodexSecret,
+} from "./store.server";
 
 test.skipIf(process.env.DOABLE_TEST_DYNAMODB !== "1")(
   "lists new chat projects despite an older preview row and keeps other owners out",
@@ -32,13 +38,21 @@ test.skipIf(process.env.DOABLE_TEST_DYNAMODB !== "1")(
           Item: { ownerId, id: legacyId, preview: { url: "http://127.0.0.1:3012/preview" } },
         }),
       );
-      const project = await createProject(ownerId, { title: "Isolated local chat" }, id);
+      await writeCodexSecret(ownerId, "synthetic-encrypted-credential");
+      const project = await createProject(
+        ownerId,
+        { title: "Isolated local chat", agent: "codex" },
+        id,
+      );
       expect(await listProjects(ownerId)).toEqual([project]);
+      expect((await getProject(ownerId, id))?.agent).toBe("codex");
+      expect(await readCodexSecret(ownerId)).toBe("synthetic-encrypted-credential");
+      expect(await readCodexSecret(outsider)).toBeNull();
       expect(await listProjects(outsider)).toEqual([]);
       expect(await getProject(outsider, id)).toBeNull();
     } finally {
       await Promise.all(
-        [id, legacyId].map((projectId) =>
+        [id, legacyId, "connection:codex"].map((projectId) =>
           db.send(new DeleteCommand({ TableName: table, Key: { ownerId, id: projectId } })),
         ),
       );

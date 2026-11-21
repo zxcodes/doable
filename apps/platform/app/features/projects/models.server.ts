@@ -5,6 +5,8 @@ import { createInterface } from "node:readline";
 import { ModelCatalogSchema, type ModelCatalog } from "@doable/protocol/models";
 import { z } from "zod";
 
+import { getCodexModelCatalog } from "./codex-models.server";
+
 const Id = z.string().min(1).max(256);
 /** Recorded from the pinned Claude Code 2.1.330 `initialize` control response. */
 const ClaudeInitialize = z.looseObject({
@@ -135,7 +137,8 @@ function discover(): Promise<ModelCatalog> {
 }
 
 /** The catalog depends on the subscription and pinned binary, not on a thread. */
-export function getModelCatalog(): Promise<ModelCatalog> {
+export function getModelCatalog(agent: "claude" | "codex"): Promise<ModelCatalog> {
+  if (agent === "codex") return getCodexModelCatalog();
   if (cached && Date.now() - Date.parse(cached.fetchedAt) < maxAgeMs)
     return Promise.resolve(cached);
   pending ??= discover()
@@ -145,9 +148,13 @@ export function getModelCatalog(): Promise<ModelCatalog> {
 }
 
 /** Only identifiers and efforts the native catalog offers may reach `--model`/`--effort`. */
-export async function validateModelChoice(model: string | undefined, effort: string | undefined) {
+export async function validateModelChoice(
+  model: string | undefined,
+  effort: string | undefined,
+  agent: "claude" | "codex",
+) {
   if (model === undefined) return effort === undefined;
-  const option = (await getModelCatalog()).models.find((candidate) => candidate.id === model);
+  const option = (await getModelCatalog(agent)).models.find((candidate) => candidate.id === model);
   if (!option) return false;
   return (
     effort === undefined ||

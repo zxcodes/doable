@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 import { promisify, stripVTControlCharacters } from "node:util";
 
+import { openCodex } from "./codex.mjs";
 import { captureTree, inspectProject, listProjectTree, readTerminalTail, turnChanges } from "./workbench.mjs";
 
 // Local, allowlisted operator only. The web server is the sole caller. Browser
@@ -37,7 +38,7 @@ await writeFile(socketTokenFile, socketToken, { mode: 0o600 });
 
 let active = false;
 let queued = null;
-// Model and effort apply to Claude's process; they switch only between turns.
+// Model and effort switch only between turns.
 let queuedChoice = {};
 let bridgeChoice = {};
 let last = 0;
@@ -45,6 +46,9 @@ let socket;
 let bridge;
 let githubToken;
 let bridgeGithubToken;
+let codexTurn;
+let codexAuth;
+const accessTokens = new Set();
 let turnStatus = "not-started";
 let quotaRejected = false;
 const limitWindows = new Map();
@@ -104,6 +108,7 @@ function choiceOf(input) {
   const model = typeof input?.model === "string" && /^[a-z0-9][\w.[\]-]{0,255}$/iu.test(input.model) ? input.model : undefined;
   const effort = model && typeof input.effort === "string" && /^[a-z]{1,100}$/u.test(input.effort) ? input.effort : undefined;
   const choice = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  if (input?.agent === "codex") choice.agent = "codex";
   if (typeof input?.attachmentText === "string" && Array.isArray(input.attachments)) {
     choice.attachmentText = input.attachmentText;
     choice.attachments = input.attachments;
@@ -139,6 +144,7 @@ async function receiveAttachment(request, item, file) {
   return new Response(null, { status: 204 });
 }
 function redact(text) {
+  for (const accessToken of accessTokens) text = text.replaceAll(accessToken, "[redacted]");
   return text.replaceAll(token, "[redacted]")
     .replaceAll(authority, "[redacted]")
     .replaceAll(socketToken, "[redacted]")
@@ -151,7 +157,7 @@ async function record(kind, data, choice) {
   for (const send of listeners) send(text);
 }
 if (active) {
-  const outcome = { error: "The sandbox stopped while Claude was working." };
+  const outcome = { error: "The sandbox stopped while the agent was working." };
   await record("end", outcome);
   finishTurn(outcome);
 }
@@ -164,6 +170,24 @@ const instructions = [
   `For the Vite template, run npm run dev > ${terminalLog} 2>&1 in the background. For any other dev server, redirect its stdout and stderr to that same path so the user can see the live terminal output.`,
   "Commit or push only when asked. If the user authorizes creating a public GitHub repository and there is no remote, use gh repo create NAME --public --source=. --remote=origin --push. For an existing GitHub remote, use git push when asked. The sandbox can only publish to public repositories. Use GH_TOKEN through gh or Git; never print it, write it to disk, or put it in a URL.",
 ].join(" ");
+
+async function endTurn(outcome) {
+  await record("end", outcome);
+  finishTurn(outcome);
+  if (queued !== null && !outcome.error) {
+    const next = queued;
+    queued = null;
+    await record("queue", null);
+    try {
+      await sendMessage(next, queuedChoice);
+    } catch {
+      await record("message", { prompt: next, model: queuedChoice.model, effort: queuedChoice.effort, attachments: queuedChoice.attachments });
+      const failure = { error: "Could not start the queued message. It was not replayed." };
+      await record("end", failure);
+      finishTurn(failure);
+    }
+  }
+}
 
 async function openClaude(choice) {
   // Only rotate between turns. The replacement resumes the persisted Claude session.
@@ -221,14 +245,7 @@ async function openClaude(choice) {
           const stopped = ["aborted_streaming", "aborted_tools"].includes(frame.terminal_reason);
           const failed = frame.is_error === true;
           const outcome = { failed, ...(stopped ? { stopped } : {}) };
-          await record("end", outcome);
-          finishTurn(outcome);
-          if (queued !== null) {
-            const next = queued;
-            queued = null;
-            await record("queue", null);
-            await sendMessage(next, queuedChoice);
-          }
+          await endTurn(outcome);
         }
       }).catch(() => console.error("Could not persist Claude frame"));
     });
@@ -249,13 +266,40 @@ async function openClaude(choice) {
 }
 
 async function sendMessage(prompt, choice) {
+  const { attachmentText, agent, ...metadata } = choice;
+  const text = prompt + (attachmentText ?? "");
+  if (agent === "codex") {
+    if (!codexAuth) throw new Error("ChatGPT is not connected");
+    const sessionFile = `${root}/codex-session`;
+    codexTurn = await openCodex({
+      cwd, home: `${root}/codex`, instructions, auth: codexAuth, githubToken,
+      session: await Bun.file(sessionFile).text().catch(() => null),
+      onFrame: (frame) => { void serial(() => record("frame", frame)).catch(() => console.error("Could not persist Codex frame")); },
+      onEnd: (outcome) => {
+        void serial(async () => {
+          codexTurn = undefined;
+          await endTurn(outcome);
+        }).catch(() => console.error("Could not finish Codex turn"));
+      },
+    });
+    try {
+      await Bun.write(sessionFile, codexTurn.threadId);
+      await record("message", { prompt, ...metadata });
+    } catch (error) {
+      codexTurn.close();
+      codexTurn = undefined;
+      throw error;
+    }
+    active = true;
+    codexTurn.start(text, choice);
+    return;
+  }
   await openClaude(choice);
-  const { attachmentText, ...metadata } = choice;
   await record("message", { prompt, ...metadata });
   active = true;
   socket.send(JSON.stringify({
     type: "user",
-    message: { role: "user", content: [{ type: "text", text: prompt + (attachmentText ?? "") }] },
+    message: { role: "user", content: [{ type: "text", text }] },
     session_id: "x",
     parent_tool_use_id: null,
   }));
@@ -287,7 +331,7 @@ Bun.serve({
         .catch(() => new Response(null, { status: 503 }))
         .finally(() => { requests--; lastUse = Date.now(); });
     }
-    if (request.method === "POST" && Number(request.headers.get("content-length")) > 32 * 1024)
+    if (request.method === "POST" && Number(request.headers.get("content-length")) > 64 * 1024)
       return new Response(null, { status: 413 });
     if (url.pathname === "/github" && request.method === "POST") {
       const input = await request.json().catch(() => null);
@@ -378,8 +422,11 @@ Bun.serve({
     const input = await request.json().catch(() => null);
     return serial(async () => {
       if (input?.action === "stop" && active) {
-        if (!socket || socket.readyState !== WebSocket.OPEN) return new Response(null, { status: 409 });
-        socket.send(JSON.stringify({ type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "interrupt" } }));
+        if (codexTurn) codexTurn.interrupt();
+        else {
+          if (!socket || socket.readyState !== WebSocket.OPEN) return new Response(null, { status: 409 });
+          socket.send(JSON.stringify({ type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "interrupt" } }));
+        }
       } else if (input?.action === "remove" && queued !== null) {
         queued = null;
         await record("queue", null);
@@ -388,6 +435,14 @@ Bun.serve({
         const choice = choiceOf(input);
         if ((input.model !== undefined && !choice.model) || (input.effort !== undefined && !choice.effort)) {
           return new Response(null, { status: 400 });
+        }
+        if (choice.agent === "codex") {
+          const { accessToken, chatgptAccountId } = input.codex ?? {};
+          if (typeof accessToken !== "string" || !accessToken || accessToken.length > 16_384 ||
+              typeof chatgptAccountId !== "string" || !chatgptAccountId || chatgptAccountId.length > 256)
+            return new Response(null, { status: 400 });
+          accessTokens.add(accessToken);
+          codexAuth = { accessToken, chatgptAccountId };
         }
         if (active || input.action === "edit") {
           queued = input.prompt.trim();

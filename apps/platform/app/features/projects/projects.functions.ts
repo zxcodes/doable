@@ -5,9 +5,10 @@ import { z } from "zod";
 import { readGitHubToken, readSession } from "../auth/auth.server";
 import { verifyGitHubRepository } from "../github/repository.server";
 import type { ProjectView, ThreadSummary } from "../workspace/model";
+import { codexConnected } from "./codex-connection.server";
 import { resolveProjectSandbox } from "./sandbox.server";
 import { readSandboxStatus } from "./status.server";
-import { createProject, getProject, listProjects } from "./store.server";
+import { createProject, getProject, listProjects, ThreadAgentSchema } from "./store.server";
 
 async function sessionForRequest() {
   setResponseHeader("Cache-Control", "private, no-store");
@@ -48,9 +49,13 @@ export const readWorkspaceProjects = createServerFn().handler(
 );
 
 export const createWorkspaceProject = createServerFn({ method: "POST" })
-  .validator(z.object({ title: z.string().trim().min(1).max(200) }))
+  .validator(
+    z.object({ title: z.string().trim().min(1).max(200), agent: ThreadAgentSchema.optional() }),
+  )
   .handler(async ({ data }): Promise<{ id: string } | { error: string }> => {
     const ownerId = await owner();
+    if (data.agent === "codex" && !(await codexConnected(ownerId)))
+      return { error: "Connect ChatGPT before starting a Codex thread." };
     const projectId = crypto.randomUUID();
     try {
       await resolveProjectSandbox(projectId);
@@ -82,5 +87,5 @@ export const readWorkspaceProject = createServerFn()
             await readGitHubToken(getRequest().headers),
           )
         : null;
-    return { id, title, status, limit: sandbox?.limit ?? null, ...verified };
+    return { id, title, agent: project.agent, status, limit: sandbox?.limit ?? null, ...verified };
   });

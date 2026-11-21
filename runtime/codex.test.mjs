@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { openCodex } from "./codex.mjs";
+
+test("Codex emits transcript frames and interrupts the native turn, not the process", { timeout: 5000 }, async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "doable-codex-test-"));
+  const path = process.env.PATH;
+  // Wire shapes from Doable's command.jsonl and interrupt.jsonl recordings.
+  const fixture = `#!${process.execPath}
+const { createInterface } = require('node:readline');
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (!id) return;
+  if (method === 'thread/resume' && params.threadId !== 'thread-1') process.exit(2);
+  if (method === 'turn/interrupt' && (params.threadId !== 'thread-1' || params.turnId !== 'turn-1')) process.exit(3);
+  send({ id, result: method === 'thread/resume' ? { thread: { id: 'thread-1' } } : {} });
+  if (method === 'account/login/start') send({ method: 'account/updated', params });
+  if (method === 'turn/start') {
+    if (params.model !== 'gpt-6.1-sol' || params.effort !== 'high') process.exit(4);
+    send({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'inProgress' } } });
+    const item = { id: 'command-1', type: 'commandExecution', command: 'ls -la /workspace/repo', status: 'inProgress' };
+    send({ method: 'item/started', params: { threadId: 'thread-1', turnId: 'turn-1', item } });
+    send({ method: 'item/completed', params: { threadId: 'thread-1', turnId: 'turn-1', item: { ...item, status: 'completed', exitCode: 0, aggregatedOutput: 'hello.txt' } } });
+    send({ method: 'item/agentMessage/delta', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'answer-1', delta: 'Found hello.txt' } });
+  }
+  if (method === 'turn/interrupt') send({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'interrupted' } } });
+});`;
+  await writeFile(join(cwd, "codex"), fixture, { mode: 0o700 });
+  process.env.PATH = `${cwd}:${path}`;
+  let turn;
+  try {
+    const frames = [];
+    const { promise, resolve } = Promise.withResolvers();
+    turn = await openCodex({
+      cwd, home: join(cwd, "home"), instructions: "Test the stream", session: "thread-1",
+      auth: { accessToken: "synthetic-secret", chatgptAccountId: "test" },
+      onFrame: (frame) => frames.push(frame), onEnd: resolve,
+    });
+    turn.start("List files", { model: "gpt-6.1-sol", effort: "high" });
+    turn.interrupt();
+    assert.deepEqual(await promise, { stopped: true });
+    assert.equal(frames.filter((frame) => frame.type === "assistant").length, 1);
+    assert.equal(frames.find((frame) => frame.type === "user").message.content[0].content, "hello.txt");
+    assert.equal(frames.find((frame) => frame.event?.type === "content_block_delta").event.delta.text, "Found hello.txt");
+    assert.equal(frames.at(-1).terminal_reason, "aborted_streaming");
+    assert.doesNotMatch(JSON.stringify(frames), /synthetic-secret/u);
+  } finally {
+    turn?.close();
+    process.env.PATH = path;
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
