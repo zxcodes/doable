@@ -8,7 +8,6 @@ Use Node 24, Bun, Docker, AWS CLI v2, jq and curl from the repository root. The 
 
 ```bash
 docker pull amazon/dynamodb-local:2.6.1
-docker buildx build --platform linux/arm64 --load -t doable-runtime:subscription-local runtime
 docker build --platform linux/arm64 -f runtime/Dockerfile.chat -t doable-runtime:agent-chat runtime
 bash infra/local/run.sh
 ```

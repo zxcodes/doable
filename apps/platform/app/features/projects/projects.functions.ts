@@ -28,7 +28,7 @@ export const readWorkspaceSession = createServerFn().handler(async () => {
 
 export const readWorkspaceProjects = createServerFn().handler(
   async (): Promise<ThreadSummary[]> => {
-    const projects = await listProjects(await owner(), true);
+    const projects = await listProjects(await owner());
     return projects.map(({ id, title, status, updatedAt }) => ({ id, title, status, updatedAt }));
   },
 );
@@ -45,7 +45,7 @@ export const createWorkspaceProject = createServerFn({ method: "POST" })
         error: "Could not start a local sandbox. Check that Docker is running and try again.",
       };
     }
-    const { id } = await createProject(ownerId, { ...data, localChat: true }, projectId);
+    const { id } = await createProject(ownerId, data, projectId);
     return { id };
   });
 

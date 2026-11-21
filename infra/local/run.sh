@@ -81,7 +81,7 @@ runtime="http://$(docker port "$chat" 8080/tcp)"
 export DOABLE_CHAT_URL=$runtime
 export DOABLE_LOCAL_IMAGE=$image DOABLE_LOCAL_TOKEN_FILE=$token DOABLE_LOCAL_SANDBOX_SECRET
 DOABLE_LOCAL_SANDBOX_SECRET=$(cat "$state/sandbox-secret")
-export DOABLE_PROJECTS_TABLE=$name-projects DOABLE_TURNS_TABLE=$name-turns
+export DOABLE_PROJECTS_TABLE=$name-projects
 ddb() { aws --no-cli-pager --cli-connect-timeout 2 --cli-read-timeout 2 --endpoint-url "$AWS_ENDPOINT_URL_DYNAMODB" dynamodb "$@"; }
 for ((i=0;i<20;i++)); do
   if ddb list-tables >/dev/null 2>&1; then break; fi
@@ -96,7 +96,6 @@ table() {
   fi
 }
 table "$DOABLE_PROJECTS_TABLE" ownerId id
-table "$DOABLE_TURNS_TABLE" pk sk
 curl -fsS --retry 5 --retry-delay 1 --retry-all-errors --max-time 2 "$runtime/ping" >/dev/null
 
 export NITRO_HOST=127.0.0.1 NITRO_PORT=3000 BETTER_AUTH_URL=$origin

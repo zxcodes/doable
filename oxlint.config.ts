@@ -86,12 +86,6 @@ export default defineConfig({
       rules: { "react-doctor/only-export-components": "off" },
     },
     {
-      // The diagnostic validates the preview URL against the separate spike CloudFront origin.
-      // Its Vite modules load relative to that origin, not the Doable application origin.
-      files: ["apps/platform/app/routes/operator.tsx"],
-      rules: { "react-doctor/iframe-missing-sandbox": "off" },
-    },
-    {
       files: ["apps/platform/app/**/*.{ts,tsx}"],
       rules: {
         "doable-design/classes": "error",

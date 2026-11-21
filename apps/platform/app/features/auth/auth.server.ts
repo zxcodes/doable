@@ -88,17 +88,3 @@ export async function readSession(headers: Headers) {
   const list = githubIdList.safeParse(value ? value.split(",").map((id) => id.trim()) : []);
   return { ownerId, user: session.user, enabled: list.success && list.data.includes(ownerId) };
 }
-
-export async function readGitHubAccess(headers: Headers) {
-  const session = await readSession(headers);
-  if (!session?.enabled || !auth)
-    throw new Error("An enabled GitHub account is required to publish");
-
-  const token = await auth.api
-    .getAccessToken({ body: { useAccountCookie: true }, headers })
-    .catch(() => null);
-  if (!token?.accessToken || !token.scopes.includes("public_repo")) {
-    throw new Error("Sign in with GitHub and grant public repository access to publish");
-  }
-  return { ownerId: session.ownerId, accessToken: token.accessToken };
-}
