@@ -175,6 +175,7 @@ function ProjectChat({ projectId }: { projectId: string }) {
       sandboxStarting={starting}
       composerFrom={first?.from}
       queued={chat.queued}
+      previewError={chat.previewError}
       delivery={messageDelivery(first, chat)}
       error={chatError(connection, chat.action)}
       {...chatActions(chat, canAct)}

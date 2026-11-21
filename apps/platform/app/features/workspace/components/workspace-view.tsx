@@ -9,7 +9,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-import type { ChatTurn, ComposerSubmission } from "../chat";
+import {
+  previewFixPrompt,
+  type ChatTurn,
+  type ComposerSubmission,
+  type PreviewError,
+} from "../chat";
 import { useOnline } from "../connection-state";
 import type { ProjectStatus, ProjectView } from "../model";
 import { initialStageView, useWorkspaceShell } from "../shell-context";
@@ -21,7 +26,7 @@ import { RecentApps } from "./recent-apps";
 import { TaskMenu } from "./task-menu";
 import { TaskShip } from "./task-ship";
 import { Transcript, TranscriptSkeleton, TranscriptStart, type Delivery } from "./transcript";
-import { Workbench } from "./workbench";
+import { Workbench, type AppError } from "./workbench";
 
 function journalPhase(
   turn: ChatTurn | undefined,
@@ -32,13 +37,13 @@ function journalPhase(
   return status === "limited" ? (project?.status === "limited" ? "limited" : "ready") : status;
 }
 
-function shipAction(
+/** A one-click message (Ship, Fix it): it waits for the same things a message does. */
+function messageAction(
   props: WorkspaceViewProps,
   latest: ChatTurn | undefined,
   phase: ProjectStatus | undefined,
 ) {
   const send = props.onSend;
-  // Ship sends a message, so it waits for the same things a message does.
   const reason =
     phase === "limited"
       ? "Available when the provider limit resets"
@@ -53,6 +58,23 @@ function shipAction(
   return {
     send: (prompt: string, onSent: () => void) =>
       send({ prompt, model: latest?.model, effort: latest?.effort }, onSent),
+  };
+}
+
+/** The stage's "Fix it" notice for the current dev-server error (DESIGN.md "Stage"). */
+function previewAppError(
+  props: WorkspaceViewProps,
+  latest: ChatTurn | undefined,
+  action: ReturnType<typeof messageAction>,
+): AppError | undefined {
+  const error = props.previewError;
+  if (!error) return undefined;
+  const send = action.send;
+  return {
+    summary: error.summary,
+    fixing: !!props.submitting || (!!latest && !latest.outcome),
+    reason: action.reason,
+    onFix: send && (() => send(previewFixPrompt(error), () => {})),
   };
 }
 
@@ -81,6 +103,8 @@ type WorkspaceViewProps = {
   delivery?: Delivery;
   queued?: string | null;
   queueError?: string;
+  /** The dev-server error the journal shows, until it clears. */
+  previewError?: PreviewError | null;
   error?: string;
   connection?: "loading" | "connected" | "reconnecting" | "unavailable";
   onSend?: (input: ComposerSubmission, onSuccess: () => void) => void;
@@ -300,14 +324,19 @@ function liveExposure(turns: readonly ChatTurn[] | undefined) {
   return index;
 }
 
-/** The chat header's stage toggle (Doable's dock toggle); a dot marks a running preview. */
+/**
+ * The chat header's stage toggle (Doable's dock toggle); a dot marks a running preview, or
+ * an app error.
+ */
 function StageToggle({
   open,
   running,
+  error,
   onToggle,
 }: {
   open: boolean;
   running: boolean;
+  error: boolean;
   onToggle: () => void;
 }) {
   return (
@@ -322,8 +351,15 @@ function StageToggle({
           onClick={onToggle}
         >
           <HugeiconsIcon icon={PanelRightIcon} strokeWidth={1.75} />
-          <span className="sr-only">{running ? "Preview, app running" : "Preview"}</span>
-          {running ? (
+          <span className="sr-only">
+            {error ? "Preview, app error" : running ? "Preview, app running" : "Preview"}
+          </span>
+          {error ? (
+            <span
+              aria-hidden
+              className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-current text-danger"
+            />
+          ) : running ? (
             <span
               aria-hidden
               className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-current text-success"
@@ -353,7 +389,8 @@ function AppStudio({ project, ...props }: WorkspaceViewProps & { project: Projec
   const latest = props.turns?.at(-1);
   const phase = journalPhase(latest, project);
   const viewProps = { ...props, project };
-  const ship = shipAction(viewProps, latest, phase);
+  const ship = messageAction(viewProps, latest, phase);
+  const appError = previewAppError(viewProps, latest, ship);
   const exposed = liveExposure(props.turns);
   useEffect(() => {
     // Follows the live journal stream: the first app exposed while the owner watches opens
@@ -395,7 +432,12 @@ function AppStudio({ project, ...props }: WorkspaceViewProps & { project: Projec
           disabledReason={ship.reason}
         />
         <TaskMenu repository={project.repository} />
-        <StageToggle open={stageOpen} running={running} onToggle={() => setOpen(!stageOpen)} />
+        <StageToggle
+          open={stageOpen}
+          running={running}
+          error={!!appError}
+          onToggle={() => setOpen(!stageOpen)}
+        />
       </AppHeader>
       <div className="flex justify-center pt-2 md:hidden">
         <ToggleGroup
@@ -413,6 +455,12 @@ function AppStudio({ project, ...props }: WorkspaceViewProps & { project: Projec
           <ToggleGroupItem value="stage" size="sm">
             <HugeiconsIcon icon={GlobeIcon} strokeWidth={1.75} data-icon="inline-start" />
             Preview
+            {appError ? (
+              <>
+                <span aria-hidden className="size-1.5 rounded-full bg-current text-danger" />
+                <span className="sr-only">, app error</span>
+              </>
+            ) : null}
           </ToggleGroupItem>
         </ToggleGroup>
       </div>
@@ -434,6 +482,7 @@ function AppStudio({ project, ...props }: WorkspaceViewProps & { project: Projec
         projectId={project.id}
         workspaceVersion={workbenchVersion(props.turns ?? [])}
         starting={props.sandboxStarting ?? false}
+        appError={appError}
       />
     </aside>
   ) : null;

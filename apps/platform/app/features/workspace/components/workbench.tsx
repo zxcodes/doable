@@ -1,4 +1,5 @@
 import {
+  AlertCircleIcon,
   ArrowDown01Icon,
   ArrowLeft01Icon,
   ComputerIcon,
@@ -6,6 +7,7 @@ import {
   GitCompareIcon,
   GlobeIcon,
   LinkSquare02Icon,
+  MagicWand01Icon,
   Refresh01Icon,
   SmartPhone01Icon,
   SourceCodeIcon,
@@ -16,9 +18,10 @@ import { CodeView, File, type CodeViewItem } from "@pierre/diffs/react";
 import type { GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useTheme } from "@/components/theme-context";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { diffViewOptions, sourceViewOptions } from "@/components/ui/code-view";
 import {
@@ -111,6 +114,81 @@ function SubBar({ className, children }: { className?: string; children: ReactNo
   );
 }
 
+/** The current dev-server error and what "Fix it" can do about it now. */
+export type AppError = {
+  summary: string;
+  /** Sends the error to the agent; absent while the app cannot take a message. */
+  onFix?: () => void;
+  /** Why Fix it cannot run now. */
+  reason?: string;
+  /** A message is being sent or a turn runs. */
+  fixing: boolean;
+};
+
+/**
+ * DESIGN.md "Stage": the app's dev-server error above the preview. Fix it sends the error and
+ * the end of the terminal log as a normal message; Details opens the Terminal.
+ */
+export function AppErrorNotice({
+  error,
+  onDetails,
+}: {
+  error: AppError;
+  /** Opens the Terminal; absent where there is none (a race lane). */
+  onDetails?: () => void;
+}) {
+  const reasonId = useId();
+  const reason =
+    error.fixing || error.onFix ? undefined : (error.reason ?? "Unavailable right now");
+  const fix = (
+    <Button
+      size="xs"
+      disabled={error.fixing}
+      aria-disabled={reason ? true : undefined}
+      aria-describedby={reason ? reasonId : undefined}
+      onClick={reason ? undefined : error.onFix}
+    >
+      {error.fixing ? (
+        <Spinner data-icon="inline-start" aria-hidden />
+      ) : (
+        <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} data-icon="inline-start" />
+      )}
+      {error.fixing ? "Fixing" : "Fix it"}
+    </Button>
+  );
+  return (
+    <SubBar className="gap-3">
+      <Alert variant="destructive" className="flex-1">
+        <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} aria-hidden />
+        <AlertDescription>
+          <span className="block font-medium text-foreground">The app hit an error</span>
+          <span className="block truncate font-mono text-xs" title={error.summary}>
+            {error.summary}
+          </span>
+        </AlertDescription>
+      </Alert>
+      {reason ? (
+        <>
+          <Tooltip>
+            <TooltipTrigger asChild>{fix}</TooltipTrigger>
+            <TooltipContent side="bottom">{reason}</TooltipContent>
+          </Tooltip>
+          <span id={reasonId} className="sr-only">
+            {reason}
+          </span>
+        </>
+      ) : (
+        fix
+      )}
+      {onDetails ? (
+        <Button variant="ghost" size="xs" onClick={onDetails}>
+          Details
+        </Button>
+      ) : null}
+    </SubBar>
+  );
+}
+
 /** Every pane while the sandbox starts: nothing in it can be read yet. */
 function StartingPane() {
   return (
@@ -164,7 +242,7 @@ function PreviewPane({
   );
 }
 
-function LivePreview({
+export function LivePreview({
   url,
   address,
   device,
@@ -642,12 +720,15 @@ export function Workbench({
   projectId,
   workspaceVersion,
   starting,
+  appError,
 }: {
   projectId: string;
   /** Moves when a transcript step may have changed the sandbox (`workbenchVersion`). */
   workspaceVersion: string;
   /** The sandbox is starting, so none of its views can be read yet. */
   starting: boolean;
+  /** A dev-server error the owner has not had fixed yet. */
+  appError?: AppError;
 }) {
   const { stageViews, setStageView } = useWorkspaceShell();
   const view = stageViews[projectId] ?? initialStageView;
@@ -697,9 +778,12 @@ export function Workbench({
           {stageTabs.map((value) => {
             const { label, icon } = tabViews[value];
             const count = value === "changes" ? (changedFiles?.length ?? 0) : 0;
+            const failed = value === "terminal" && !!appError;
             const name = count
               ? `${label}, ${count} changed ${count === 1 ? "file" : "files"}`
-              : label;
+              : failed
+                ? `${label}, app error`
+                : label;
             return (
               <Tooltip key={value}>
                 <TooltipTrigger asChild>
@@ -715,6 +799,9 @@ export function Workbench({
                       <span className="text-xs text-muted-foreground tabular-nums">
                         {count > 99 ? "99+" : count}
                       </span>
+                    ) : null}
+                    {failed ? (
+                      <span aria-hidden className="size-1.5 rounded-full bg-current text-danger" />
                     ) : null}
                   </TabsTrigger>
                 </TooltipTrigger>
@@ -743,7 +830,12 @@ export function Workbench({
         {starting ? (
           <StartingPane />
         ) : (
-          <PreviewPane key={projectId} query={preview} device={view.device} reloads={reloads} />
+          <>
+            {appError ? (
+              <AppErrorNotice error={appError} onDetails={() => updateView({ tab: "terminal" })} />
+            ) : null}
+            <PreviewPane key={projectId} query={preview} device={view.device} reloads={reloads} />
+          </>
         )}
       </TabsContent>
       <TabsContent value="files" className={paneClass}>

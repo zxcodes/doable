@@ -1,12 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { constants, createReadStream } from "node:fs";
-import { appendFile, cp, mkdir, open, readFile, readdir, symlink, unlink, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, open, readFile, readdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 import { promisify, stripVTControlCharacters } from "node:util";
 
 import { openCodex } from "./codex.mjs";
 import { compactFrame } from "./frames.mjs";
+import { previewRecord, previewTail, readLogFrom, scanPreviewLog } from "./preview-errors.mjs";
 import { retire } from "./retire.mjs";
 import { captureTree, inspectProject, listProjectTree, readTerminalTail, turnChanges } from "./workbench.mjs";
 
@@ -112,9 +113,16 @@ function finishTurn(data) {
 }
 
 let previewUsed = false;
+// The dev-server error the journal shows (its summary), and what the preview log says now.
+// `burst` is the unsettled scan of the newest lines (preview-errors.mjs).
+const previewIssue = {
+  recorded: null, pending: null, burst: undefined, exited: null, changedAt: 0, offset: 0, carry: "",
+};
 for await (const event of history()) {
   last = event.index;
   if (event.kind === "exposed-app") previewUsed = true;
+  if (event.kind === "preview-error") previewIssue.recorded = event.data.summary;
+  if (event.kind === "preview-error-cleared") previewIssue.recorded = null;
   if (event.kind === "message") active = true;
   if (event.kind === "queue") {
     queued = event.data;
@@ -176,6 +184,9 @@ async function record(kind, data, choice) {
   last++;
   for (const send of listeners) send(text);
 }
+// A recorded error stays current after a restart until the log shows the app recovered.
+previewIssue.pending = previewIssue.recorded;
+previewIssue.offset = (await stat(terminalLog).catch(() => null))?.size ?? 0;
 if (active) {
   const outcome = { error: "The sandbox stopped while the agent was working." };
   await record("end", outcome);
@@ -322,6 +333,7 @@ async function sendMessage(prompt, choice) {
     try {
       await Bun.write(sessionFile, codexTurn.threadId);
       await record("message", { prompt, ...metadata });
+      await previewTurnStarted();
     } catch (error) {
       codexTurn.close();
       codexTurn = undefined;
@@ -333,6 +345,7 @@ async function sendMessage(prompt, choice) {
   }
   await openClaude(choice);
   await record("message", { prompt, ...metadata });
+  await previewTurnStarted();
   active = true;
   socket.send(JSON.stringify({
     type: "user",
@@ -371,25 +384,35 @@ function startApp(command, logFlags = "w") {
 async function launchApp(command, logFlags) {
   if (app && app.exit === undefined) {
     if (app.command === command && (await previewRunning())) return null;
+    app.stopping = true;
     try { process.kill(-app.process.pid, "SIGTERM"); } catch { /* already exited */ }
     await Promise.race([app.exited, Bun.sleep(5000)]);
   }
   if (await previewRunning()) return null;
   const log = await open(terminalLog, logFlags, 0o600);
+  if (logFlags === "w") previewLogRewritten();
   const child = spawn("/bin/sh", ["-lc", command], {
     cwd, env: appEnv, detached: true, stdio: ["ignore", log.fd, log.fd],
   });
   await log.close();
-  const current = { command, process: child, exit: undefined, exited: undefined };
+  const current = { command, process: child, exit: undefined, exited: undefined, stopping: false };
   current.exited = new Promise((resolve) => {
-    child.once("exit", (code, signal) => { current.exit = code ?? signal ?? "unknown"; resolve(); });
+    child.once("exit", (code, signal) => {
+      current.exit = code ?? signal ?? "unknown";
+      // Stopping it to start another is not a crash.
+      if (!current.stopping && typeof code === "number" && code !== 0) previewExited(code);
+      resolve();
+    });
     child.once("error", (error) => { current.exit = error.message; resolve(); });
   });
   app = current;
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     await Promise.race([current.exited, Bun.sleep(500)]);
-    if (await previewRunning()) return null;
+    if (await previewRunning()) {
+      previewRecovered();
+      return null;
+    }
     if (current.exit !== undefined) return `the command exited (${current.exit})`;
   }
   return "it did not respond within 30 seconds";
@@ -465,6 +488,7 @@ async function restoreApp() {
     // Inside the start chain, so an expose_app call waits for the install.
     const installed = appTail.then(async () => {
       const log = await open(terminalLog, "w", 0o600);
+      previewLogRewritten();
       const install = spawn("npm", ["install", "--no-audit", "--no-fund"], { cwd, env: appEnv, stdio: ["ignore", log.fd, log.fd] });
       await log.close();
       await new Promise((resolve) => { install.once("exit", resolve); install.once("error", resolve); });
@@ -474,6 +498,82 @@ async function restoreApp() {
   const failure = await startApp(command, reinstall ? "a" : "w");
   if (failure) console.error(`[doable] preview restart failed: ${failure}`);
   else console.info("[doable] preview restarted");
+}
+
+// "Fix it": dev-server errors from the preview log become journal records the stage shows.
+function previewChanged() { previewIssue.changedAt = Date.now(); }
+function previewLogRewritten() {
+  previewIssue.offset = 0;
+  previewIssue.carry = "";
+}
+function previewExited(code) {
+  previewIssue.exited = code;
+  previewChanged();
+}
+function previewRecovered() {
+  previewIssue.burst = null;
+  previewIssue.exited = null;
+  previewChanged();
+}
+
+// A new turn takes over the error: the notice goes, and only errors from now on count.
+async function previewTurnStarted() {
+  Object.assign(previewIssue, { pending: null, burst: undefined, exited: null, changedAt: 0 });
+  if (previewIssue.recorded === null) return;
+  previewIssue.recorded = null;
+  await record("preview-error-cleared", { reason: "turn" });
+}
+
+// A burst of lines settles into one state once the log has been quiet for a moment.
+function settlePreview() {
+  const issue = previewIssue;
+  if (issue.carry) {
+    issue.burst = scanPreviewLog(issue.carry, issue.burst);
+    issue.carry = "";
+  }
+  if (typeof issue.burst === "string") issue.pending = issue.burst;
+  else if (issue.burst === null) issue.pending = null;
+  if (issue.exited !== null) issue.pending ??= `The dev server exited with code ${issue.exited}.`;
+  Object.assign(issue, { burst: undefined, exited: null, changedAt: 0 });
+}
+
+function reconcilePreview() {
+  // A journal with no conversation (an unclaimed warm sandbox) stays empty.
+  if (last === 0 || !previewRecord({ active, ...previewIssue })) return;
+  void serial(async () => {
+    const kind = previewRecord({ active, ...previewIssue });
+    if (kind === "preview-error-cleared") {
+      previewIssue.recorded = null;
+      await record(kind, { reason: "recovered" });
+    } else if (kind === "preview-error") {
+      const summary = previewIssue.pending;
+      const { output } = await readTerminalTail(terminalLog);
+      previewIssue.recorded = summary;
+      await record(kind, { summary: redact(summary), tail: previewTail(redact(stripVTControlCharacters(output))) });
+    }
+  }).catch(() => console.error("Could not record the preview error"));
+}
+
+async function watchPreview() {
+  const read = await readLogFrom(terminalLog, previewIssue.offset);
+  previewIssue.offset = read.offset;
+  if (read.rewritten) previewIssue.carry = "";
+  if (read.text) {
+    const text = previewIssue.carry + stripVTControlCharacters(read.text);
+    const end = text.lastIndexOf("\n") + 1;
+    previewIssue.carry = text.slice(end).slice(-4096);
+    previewIssue.burst = scanPreviewLog(text.slice(0, end), previewIssue.burst);
+    previewChanged();
+    return;
+  }
+  if (previewIssue.changedAt && Date.now() - previewIssue.changedAt < 1500) return;
+  if (previewIssue.changedAt) settlePreview();
+  reconcilePreview();
+}
+function schedulePreviewWatch() {
+  setTimeout(() => {
+    void watchPreview().catch(() => undefined).finally(schedulePreviewWatch);
+  }, 1000).unref();
 }
 
 const runtimeServer = Bun.serve({
@@ -646,3 +746,4 @@ console.info(`[doable] listening on ${runtimeServer.port} (${Date.now() - startu
 // A prompt queued before the sandbox stopped is sent once recovery ends, never left blocking sends.
 void serial(sendQueued).catch(() => console.error("Could not send the restored queued message"));
 void restoreApp().catch(() => console.error("Could not restore the preview"));
+schedulePreviewWatch();

@@ -39,6 +39,12 @@ const record = z.discriminatedUnion("kind", [
   }),
   z.object({
     ...base,
+    kind: z.literal("preview-error"),
+    data: z.object({ summary: z.string().trim().min(1), tail: z.string() }),
+  }),
+  z.object({ ...base, kind: z.literal("preview-error-cleared"), data: z.object({}) }),
+  z.object({
+    ...base,
     kind: z.literal("end"),
     data: z.object({ failed: z.boolean().optional(), error: z.string().optional() }),
   }),
@@ -55,12 +61,25 @@ export type ChatTurn = ComposerSubmission & {
   outcome?: { status: "ready" | "stopped" | "limited" } | { status: "failed"; text: string };
 };
 
+/** A dev-server error the runtime saw while no turn ran, until the app recovers or a turn starts. */
+export type PreviewError = { index: number; summary: string; tail: string };
+
+/** "Fix it": the error and the end of the terminal log, sent as a normal message. */
+export function previewFixPrompt({ summary, tail }: PreviewError) {
+  // A fence longer than any backtick run in the log keeps the log inside it.
+  const fence = "`".repeat(
+    Math.max(3, ...Array.from(tail.matchAll(/`+/gu), ([run]) => run.length + 1)),
+  );
+  return `Fix this error from the dev server:\n\n${summary}\n\n${fence}text\n${tail}\n${fence}`;
+}
+
 type ChatSnapshot = {
   /** `starting`: the sandbox is starting, so the conversation cannot be read yet. */
   connection: "loading" | "starting" | "connected" | "reconnecting" | "unavailable";
   turns: ChatTurn[];
   queued: string | null;
   queuedChoice?: z.infer<typeof choice>;
+  previewError: PreviewError | null;
 };
 
 export type ChatAction =
@@ -160,7 +179,12 @@ export async function postChatAction(projectId: string, action: ChatAction) {
   throw new ChatActionError("The sandbox did not confirm this action.", false);
 }
 
-const initial: ChatSnapshot = { connection: "loading", turns: [], queued: null };
+const initial: ChatSnapshot = {
+  connection: "loading",
+  turns: [],
+  queued: null,
+  previewError: null,
+};
 
 const chatReadyKey = (projectId: string) => ["project-chat-ready", projectId];
 
@@ -275,6 +299,10 @@ function subscribeChat(client: QueryClient, projectId: string) {
     cursor = event.index;
     if (event.kind === "queue") {
       current = { ...current, queued: event.data, queuedChoice: event.choice };
+    } else if (event.kind === "preview-error") {
+      current = { ...current, previewError: { index: event.index, ...event.data } };
+    } else if (event.kind === "preview-error-cleared") {
+      current = { ...current, previewError: null };
     } else if (event.kind === "message") {
       const id = String(event.index);
       turn = { ...event.data, id, startedAt: event.at, items: [] };
