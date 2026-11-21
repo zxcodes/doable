@@ -69,6 +69,7 @@ type WorkspaceViewProps = {
   starting?: boolean;
   composerFrom?: { left: number; top: number };
   onLaunch?: (input: ComposerSubmission, from?: { left: number; top: number }) => void;
+  onDraftChange?: (draft: string) => void;
   delivery?: Delivery;
   queued?: string | null;
   queueError?: string;
@@ -229,12 +230,14 @@ function ThreadTranscript({
   queued,
   onSend,
   onIdea,
-}: WorkspaceViewProps & { onIdea: (idea: string) => void }) {
+  onPreview,
+}: WorkspaceViewProps & { onIdea: (idea: string) => void; onPreview?: () => void }) {
   if (loading && !starting && !delivery) return <TranscriptSkeleton />;
   if (!turns.length && !delivery && !error && !starting) return <TranscriptStart onIdea={onIdea} />;
   return (
     <Transcript
       turns={turns}
+      preview={project && onPreview ? { projectId: project.id, open: onPreview } : undefined}
       repository={project?.repository}
       repositorySha={project?.repositorySha}
       limit={journalPhase(turns.at(-1), project) === "limited" ? project?.limit : undefined}
@@ -290,6 +293,7 @@ function WorkspaceComposer({
         currentEffort={latest?.effort ?? props.delivery?.effort}
         queued={props.queued}
         queueError={props.queueError}
+        onDraftChange={props.onDraftChange}
         onSend={
           onLaunch
             ? (input) => onLaunch(input, placement.current?.getBoundingClientRect())
@@ -308,6 +312,12 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   const { project } = props;
   const [pane, setPane] = useState<"chat" | "dock">("chat");
   const dock = useDock(project?.id);
+  const [previewRequest, requestPreview] = useState<number>();
+  function openPreview() {
+    dock.expand();
+    if (!dock.desktop) setPane("dock");
+    requestPreview((request) => (request ?? 0) + 1);
+  }
   const [ideaDraft, setIdeaDraft] = useState<string | null>(null);
   const latest = props.turns?.at(-1);
   const phase = journalPhase(latest, project);
@@ -334,7 +344,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         </NewTaskBackdrop>
       ) : (
         <>
-          <ThreadTranscript {...props} onIdea={setIdeaDraft} />
+          <ThreadTranscript {...props} onIdea={setIdeaDraft} onPreview={openPreview} />
           {composer}
         </>
       )}
@@ -351,7 +361,12 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       )}
     >
       {dock.open || pane === "dock" ? (
-        <Workbench key={project.id} projectId={project.id} onBack={() => setPane("chat")} />
+        <Workbench
+          key={project.id}
+          projectId={project.id}
+          previewRequest={previewRequest}
+          onBack={() => setPane("chat")}
+        />
       ) : null}
     </aside>
   );
@@ -393,6 +408,7 @@ function useDock(id: string | undefined) {
     open,
     panel,
     desktop,
+    expand: () => panel.current?.expand(),
     toggle: () => {
       if (open) panel.current?.collapse();
       else panel.current?.expand();

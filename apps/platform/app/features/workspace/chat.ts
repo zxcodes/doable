@@ -33,6 +33,11 @@ const record = z.discriminatedUnion("kind", [
   z.object({ ...base, kind: z.literal("frame"), data: z.json() }),
   z.object({
     ...base,
+    kind: z.literal("exposed-app"),
+    data: z.object({ port: z.literal(5173), title: z.string().trim().min(1) }),
+  }),
+  z.object({
+    ...base,
     kind: z.literal("end"),
     data: z.object({ failed: z.boolean().optional(), error: z.string().optional() }),
   }),
@@ -43,6 +48,7 @@ export type ChatTurn = ComposerSubmission & {
   startedAt: string;
   items: TranscriptItem[];
   durations: Record<string, number>;
+  exposedApps?: { index: number; port: number; title: string }[];
   outcome?: { status: "ready" | "stopped" | "limited" } | { status: "failed"; text: string };
 };
 
@@ -131,6 +137,13 @@ function subscribeChat(client: QueryClient, projectId: string) {
       items.clear();
       durations.clear();
       current = { ...current, turns: [...current.turns, turn] };
+    } else if (event.kind === "exposed-app") {
+      if (!turn) return;
+      turn = {
+        ...turn,
+        exposedApps: [...(turn.exposedApps ?? []), { index: event.index, ...event.data }],
+      };
+      current = { ...current, turns: [...current.turns.slice(0, -1), turn] };
     } else if (turn && adapter && !turn.outcome) {
       const updates =
         event.kind === "frame" ? adapter.ingest(event.data, event.at) : adapter.finish();

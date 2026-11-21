@@ -309,6 +309,7 @@ export function Composer({
   busy,
   currentModel,
   currentEffort,
+  onDraftChange,
   onSend,
   onStop,
   ...queue
@@ -318,6 +319,7 @@ export function Composer({
   busy: boolean;
   currentModel?: string;
   currentEffort?: string;
+  onDraftChange?: (draft: string) => void;
   onSend?: (input: ComposerSubmission, onSuccess: () => void) => void;
   onStop?: () => void;
 }) {
@@ -427,7 +429,10 @@ export function Composer({
           aria-label="Message"
           placeholder={`${placeholder} Enter sends, Shift+Enter adds a line.`}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            onDraftChange?.(event.target.value);
+          }}
           onKeyDown={onDraftKey}
           onPaste={(event) => {
             const files = [...event.clipboardData.files];

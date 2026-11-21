@@ -41,6 +41,7 @@ import {
   turnSteps,
   type TurnStep,
 } from "../turn-steps";
+import { ExposedApps } from "./exposed-apps";
 import { CodeFence } from "./markdown-blocks";
 import { PlanChecklist } from "./plan-checklist";
 import { QuestionForm } from "./question-form";
@@ -470,6 +471,7 @@ function ProviderLimitNotice({ until }: { until: string }) {
 
 export function Transcript({
   turns,
+  preview,
   repository,
   repositorySha,
   limit,
@@ -480,6 +482,7 @@ export function Transcript({
   error,
 }: {
   turns: ChatTurn[];
+  preview?: { projectId: string; open: () => void };
   repository?: string;
   repositorySha?: string;
   limit?: ProjectView["limit"];
@@ -522,6 +525,13 @@ export function Transcript({
                       }
                       push={push?.turnId === turn.id ? push : undefined}
                     />
+                    {preview && turn.exposedApps?.length ? (
+                      <ExposedApps
+                        apps={turn.exposedApps}
+                        projectId={preview.projectId}
+                        onPreview={preview.open}
+                      />
+                    ) : null}
                   </article>
                 </MessageScrollerItem>
               );

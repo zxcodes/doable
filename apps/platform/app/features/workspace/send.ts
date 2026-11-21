@@ -34,12 +34,17 @@ export function useSendPrompt() {
   });
   return useMutation({
     retry: false,
-    mutationFn: async ({ submission, from }: Omit<z.infer<typeof opening>, "projectId">) => {
+    mutationFn: async ({
+      submission,
+      from,
+      warmId,
+    }: Omit<z.infer<typeof opening>, "projectId"> & { warmId?: string }) => {
       const title = (submission.prompt || submission.attachments?.[0]?.name || "New thread").slice(
         0,
         80,
       );
-      const result = await createWorkspaceProject({ data: { title } });
+      const data = { title, warmId };
+      const result = await createWorkspaceProject({ data });
       if ("error" in result) throw new Error(result.error);
       const projectId = result.id;
       const project: ProjectView = {
