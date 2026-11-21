@@ -1,6 +1,9 @@
+import { useParams } from "@tanstack/react-router";
+import { useContext } from "react";
+
 import { Skeleton } from "@/components/ui/skeleton";
 import { TranscriptSkeleton } from "@/features/workspace/components/transcript";
-import { stageTabs } from "@/features/workspace/shell-context";
+import { ShellContext, stageTabs } from "@/features/workspace/shell-context";
 
 /**
  * Pending-state skeletons. Each one mirrors the real rendered layout of the route
@@ -33,22 +36,28 @@ function ComposerCardSkeleton() {
 }
 
 /**
- * /p/$projectId — the WorkspaceView layout itself: the chat column (app bar, transcript
- * skeleton, composer) and the stage beside it (bar, then the preview canvas). Phones show the
- * app bar, the Chat / Preview toggle and the chat, so the swap changes nothing but content.
+ * /p/$projectId — the WorkspaceView layout itself: the chat (app bar, transcript skeleton,
+ * composer) across the panel, and the stage beside it only when that app's stage was left open
+ * this session. Phones show the app bar, the Chat / Preview toggle and the chat, so the swap
+ * changes nothing but content.
  */
 export function TaskConversationSkeleton() {
+  const projectId = useParams({ strict: false, select: (params) => params.projectId });
+  const shell = useContext(ShellContext);
+  const stageOpen = !!projectId && !!shell?.stageViews[projectId]?.open;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row" aria-busy="true">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:w-105 md:max-w-1/2 md:min-w-80 md:flex-none md:border-r">
-        {/* AppHeader: the phone sidebar toggle, the status glyph and title, the menu's slot. */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {/* AppHeader: the phone sidebar toggle, the status glyph and title, Ship, menu, stage toggle. */}
         <div className="flex h-(--header-height) min-w-0 shrink-0 items-center gap-1 border-b px-2">
           <Skeleton className="size-11 rounded-lg md:hidden" />
           <div className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
             <Skeleton className="size-3.5 rounded-sm" />
             <Skeleton className="h-4 w-40" />
           </div>
+          <Skeleton className="h-6 w-16 rounded-md max-md:size-11" />
           <Skeleton className="size-8 rounded-lg max-md:size-11" />
+          <Skeleton className="size-8 rounded-lg max-md:hidden" />
         </div>
         <div className="flex justify-center pt-2 md:hidden">
           <Skeleton className="h-12 w-44 rounded-lg" />
@@ -60,20 +69,20 @@ export function TaskConversationSkeleton() {
           </div>
         </div>
       </div>
-      <div className="hidden min-h-0 min-w-0 flex-1 flex-col md:flex">
-        <div className="flex h-(--header-height) min-w-0 flex-none items-center gap-1.5 border-b px-2.5">
-          <div className="flex gap-0.5 rounded-lg bg-track p-0.5 shadow-track">
-            {stageTabs.map((tab) => (
-              <Skeleton key={tab} className="h-7 w-20 rounded-md" />
-            ))}
+      {stageOpen ? (
+        <div className="hidden min-h-0 min-w-90 flex-col border-l md:flex md:w-[45%]">
+          <div className="flex h-(--header-height) min-w-0 flex-none items-center gap-1.5 border-b px-2.5">
+            <div className="flex gap-0.5 rounded-lg bg-track p-0.5 shadow-track">
+              {stageTabs.map((tab) => (
+                <Skeleton key={tab} className="h-7 w-20 rounded-md" />
+              ))}
+            </div>
           </div>
-          <span className="flex-1" />
-          <Skeleton className="h-8 w-20 rounded-lg" />
+          <div className="flex min-h-0 flex-1 flex-col gap-3 bg-surface-sunken p-4.5">
+            <Skeleton className="h-full rounded-lg" />
+          </div>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 bg-surface-sunken p-4.5">
-          <Skeleton className="h-full rounded-lg" />
-        </div>
-      </div>
+      ) : null}
     </div>
   );
 }

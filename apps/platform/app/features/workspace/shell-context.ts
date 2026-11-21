@@ -4,6 +4,10 @@ export const stageTabs = ["preview", "files", "changes", "terminal"] as const;
 
 /** What the stage shows for a thread; kept for the session while the owner moves between apps. */
 export type StageView = {
+  /** The stage is shown beside the chat (in place of it on phones). Hidden until opened. */
+  open: boolean;
+  /** The stage has opened itself for an app the agent exposed live; it does so once. */
+  autoOpened: boolean;
   tab: (typeof stageTabs)[number];
   /** The file open in Code; empty shows the tree alone. */
   path: string;
@@ -16,6 +20,8 @@ export type StageView = {
 };
 
 export const initialStageView: StageView = {
+  open: false,
+  autoOpened: false,
   tab: "preview",
   path: "",
   layout: "unified",

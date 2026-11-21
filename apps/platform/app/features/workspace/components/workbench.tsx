@@ -131,17 +131,24 @@ function PreviewPane({
 }) {
   const url = query.data?.url;
   if (!url) {
-    if (query.isPending) return <PaneSkeleton />;
-    if (query.isError)
-      return (
-        <PaneEmpty title="Preview unavailable" failed retry={query}>
-          Could not connect to your app. Check its logs and confirm the server is listening on
-          0.0.0.0:5173, then retry.
-        </PaneEmpty>
-      );
+    // Decided by the data the stage already has: a refetch, a failed poll or a query that pauses
+    // never swaps a shown state for a skeleton or an error.
+    if (!query.data) {
+      if (query.isError)
+        return (
+          <PaneEmpty
+            title="Preview unavailable"
+            failed
+            retry={{ refetch: () => void query.refetch(), isFetching: false }}
+          >
+            The sandbox did not answer. Retry, or ask Claude to restart the app.
+          </PaneEmpty>
+        );
+      if (query.isFetching) return <PaneSkeleton />;
+    }
     return (
-      <PaneEmpty title="Waiting for your app">
-        Start a server on 0.0.0.0:5173. This panel connects when it is ready.
+      <PaneEmpty title="No preview yet">
+        Ask Claude to build or run the app. It opens here when it’s ready.
       </PaneEmpty>
     );
   }
@@ -559,7 +566,11 @@ function TerminalPane({ projectId, running }: { projectId: string; running: bool
   const terminal = useQuery(workbenchQueries.terminal(projectId));
   if (!terminal.data)
     return terminal.isError ? (
-      <PaneEmpty title="Terminal unavailable" failed retry={terminal}>
+      <PaneEmpty
+        title="Terminal unavailable"
+        failed
+        retry={{ refetch: () => void terminal.refetch(), isFetching: false }}
+      >
         The sandbox output could not be read.
       </PaneEmpty>
     ) : (
@@ -570,11 +581,8 @@ function TerminalPane({ projectId, running }: { projectId: string; running: bool
     return (
       <PaneEmpty
         title={running ? "No terminal output yet" : "Nothing is running"}
-        action={{
-          label: "Refresh",
-          onClick: () => terminal.refetch(),
-          disabled: terminal.isFetching,
-        }}
+        // The tail polls, so Refresh stays enabled instead of blinking with each read.
+        action={{ label: "Refresh", onClick: () => void terminal.refetch() }}
       >
         {running
           ? "Output appears here when the dev server writes to its log."
@@ -585,11 +593,7 @@ function TerminalPane({ projectId, running }: { projectId: string; running: bool
     <>
       <SubBar>
         <span className="font-mono">Dev server</span>
-        {running ? (
-          <span className="text-success">Running on port 5173</span>
-        ) : (
-          <span>Stopped</span>
-        )}
+        {running ? <span className="text-success">Running</span> : <span>Stopped</span>}
         <span className="flex-1" />
         <Button
           variant="ghost"
@@ -631,22 +635,19 @@ const paneClass = "flex min-h-0 flex-1 flex-col overflow-auto data-[state=inacti
 
 /**
  * The stage beside the chat (DESIGN.md "Stage"): a 52px bar with the view tabs, the live
- * preview's controls and the trailing actions (Ship), then the open view. It is always shown; a
- * starting sandbox shows why each view is empty.
+ * preview's controls, then the open view. It is mounted only
+ * while open, so its reads poll only then; a starting sandbox shows why each view is empty.
  */
 export function Workbench({
   projectId,
   workspaceVersion,
   starting,
-  actions,
 }: {
   projectId: string;
   /** Moves when a transcript step may have changed the sandbox (`workbenchVersion`). */
   workspaceVersion: string;
   /** The sandbox is starting, so none of its views can be read yet. */
   starting: boolean;
-  /** The bar's trailing actions. */
-  actions?: ReactNode;
 }) {
   const { stageViews, setStageView } = useWorkspaceShell();
   const view = stageViews[projectId] ?? initialStageView;
@@ -737,7 +738,6 @@ export function Workbench({
             }}
           />
         ) : null}
-        {actions}
       </div>
       <TabsContent forceMount value="preview" className={paneClass}>
         {starting ? (

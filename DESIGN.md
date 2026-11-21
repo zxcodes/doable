@@ -228,8 +228,9 @@ New variants go into the primitive with a reason; consumers never restyle a prim
 
 - **Shell:** the sidebar sits on the canvas. Everything else is one inset panel
   (`SidebarInset`, 8px from the canvas edges, `rounded-2xl`, `shadow-panel`) holding the chat
-  column and the stage, separated by a hairline (see "App page"). Narrow screens: the panel is
-  full-bleed, the sidebar is a sheet and a Chat / Preview toggle swaps the column and the stage.
+  and, once opened, the stage beside it, separated by a hairline (see "App page"). Narrow
+  screens: the panel is full-bleed, the sidebar is a sheet and a Chat / Preview toggle swaps the
+  chat and the stage.
 - **Inside a panel or dialog:** content sits on the panel tone. Group related rows in one
   outlined group (`ItemGroup variant="surface"`: `bg-card shadow-panel rounded-panel`, hairline
   dividers). Never a Card or second group inside a group, never a Card just for a title.
@@ -344,6 +345,11 @@ bubble.
   third `text-xs` line. Never a notice line beside a card for the same event.
   - **Repositories:** GitHub mark and owner/name linking to the verified public repository, with
     the pushed commit as metadata and a link to GitHub.
+  - **Apps** the agent exposed: an app-window mark, the app's name, a "Live" success badge, then
+    "Running in Preview" (or "Stopped" once the cached preview says it no longer runs, without
+    the badge) and Open Preview. Never a port number.
+- Cards sit inside the transcript item's gutter, never at the item's edge: items use
+  `content-visibility: auto`, which clips a card's hairline there.
 
 - **Notices** (resume, interruption, harness switch): one `text-ui` muted line with a 14px icon.
 - **Markdown blocks:** code blocks are `CodeBlock` with the language (or fence title), Wrap and
@@ -394,12 +400,29 @@ inner ring; `Esc` hint (`PickerEscHint`) trailing; `PickerKeyHints` footer on de
 
 ### App page (Studio)
 
-Desktop: inside the inset panel, a chat column (420px by default, resizable between 320px and
-half the panel) and the stage, always visible, separated by a hairline. The chat column's 52px
-header carries the status ring, the app title (`h1`, truncating), the connection glyph and the
-`⋯` app menu (only when it has an item); then the transcript and the composer. There is no tab
-bar. Phones: the same header is the top bar, with a Chat / Preview toggle under it; Preview
-shows the stage in place of the chat.
+The stage is hidden by default: the chat fills the inset panel, its transcript and composer
+centred at the transcript's 768px column. The chat's 52px header carries the status ring, the app
+title (`h1`, truncating), the connection glyph, the primary `xs` Ship button (icon only on
+phones, "Ship" as its name; its reason is the accessible description, a tooltip and a popover on
+press when Ship is unavailable), the `⋯` app menu (only when it has an item) and, last, the stage
+toggle (ghost `icon-sm`, `PanelRight`, `aria-pressed`, tooltip "Show preview" /
+"Hide preview", Doable's dock toggle); a small success dot on it marks a running preview. There
+is no tab bar. Open on desktop, the stage sits beside the chat in a resizable split, the stage at
+45% by default, each side at least 360px. Phones: the same header is the top bar, with a Chat /
+Preview toggle under it; Preview shows the stage in place of the chat, and Chat is the hidden
+stage.
+
+Whether the stage is open is kept per app for the session. It opens, to Preview:
+
+- by itself, once per app per session on desktop, when the agent exposes the app while the owner
+  watches (an exposed-app record arriving live, never one replayed when the page loads or
+  reconnects); an open stage keeps its tab. Phones never switch by themselves: that would pull
+  the owner out of the chat mid-turn;
+- whenever the owner asks for it: the header toggle, Open Preview on an app card, or a link to
+  the preview's origin in a reply.
+
+Closing it is always respected: nothing else reopens it until the owner does. A hidden stage
+reads nothing from the sandbox; its views poll only while it is open.
 
 New-app page: a centred hero with no stage: "What are we building?", one muted line, the
 composer, starter prompts that fill the draft (never send), and up to three recent apps.
@@ -408,12 +431,14 @@ composer, starter prompts that fill the draft (never send), and up to three rece
 
 One 52px bar: a segmented `TabsList` for Preview, Code, Changes (with count) and Terminal; on
 the right, on the Preview tab once the app runs, the live host pill, Reload (Spinner while
-fetching), the desktop/phone toggle and Open in new tab; last, the primary Ship button (its
-reason is the accessible description, a tooltip and a popover on press when Ship is
-unavailable). Tab labels collapse to icons in narrow stages. Each tab has exactly one of:
+fetching), the desktop/phone toggle and Open in new tab. Ship lives in the chat header, so it is
+reachable with the stage closed. Tab labels collapse to icons in narrow stages. Each tab has exactly one of:
 content, a matching Skeleton, or an Empty naming the reason and one action; while the sandbox
-starts every tab shows "Starting workspace". The tab, open file, diff layout and device persist
-per app for the session.
+starts every tab shows "Starting workspace". A skeleton shows only before a view has any data: a
+refetch, a failed poll or a paused read never swaps shown content (or the preview frame) for a
+skeleton or an error. With no running app, Preview is one stable Empty: "No preview yet", "Ask
+Claude to build or run the app. It opens here when it’s ready." The tab, open file, diff layout
+and device persist per app for the session.
 
 ### Toasts
 

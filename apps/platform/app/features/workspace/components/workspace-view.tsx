@@ -1,17 +1,19 @@
-import { BubbleChatIcon, GlobeIcon } from "@hugeicons/core-free-icons";
+import { BubbleChatIcon, GlobeIcon, PanelRightIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 import type { ChatTurn, ComposerSubmission } from "../chat";
 import { useOnline } from "../connection-state";
 import type { ProjectStatus, ProjectView } from "../model";
-import { useWorkspaceShell } from "../shell-context";
-import { workbenchVersion } from "../workbench.queries";
+import { initialStageView, useWorkspaceShell } from "../shell-context";
+import { workbenchQueries, workbenchVersion } from "../workbench.queries";
 import { AppHeader } from "./app-header";
 import { Composer } from "./composer";
 import { ConnectionGlyph } from "./connection-glyph";
@@ -290,38 +292,110 @@ function NewAppView(props: WorkspaceViewProps) {
   );
 }
 
-/** The app page (DESIGN.md "Studio"): the chat column, then the always-visible stage. */
+/** The newest exposed app recorded live in this session, by journal index. */
+function liveExposure(turns: readonly ChatTurn[] | undefined) {
+  let index: number | undefined;
+  for (const turn of turns ?? [])
+    for (const app of turn.exposedApps ?? []) if (app.live) index = app.index;
+  return index;
+}
+
+/** The chat header's stage toggle (Doable's dock toggle); a dot marks a running preview. */
+function StageToggle({
+  open,
+  running,
+  onToggle,
+}: {
+  open: boolean;
+  running: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="relative max-md:hidden"
+          aria-pressed={open}
+          onClick={onToggle}
+        >
+          <HugeiconsIcon icon={PanelRightIcon} strokeWidth={1.75} />
+          <span className="sr-only">{running ? "Preview, app running" : "Preview"}</span>
+          {running ? (
+            <span
+              aria-hidden
+              className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-current text-success"
+            />
+          ) : null}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{open ? "Hide preview" : "Show preview"}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * The app page (DESIGN.md "Studio"): the chat, and the stage beside it once opened. The stage is
+ * hidden by default and remembered per app for the session; on desktop it opens itself once when
+ * the agent exposes the app live, and everywhere whenever the owner asks for Preview.
+ */
 function AppStudio({ project, ...props }: WorkspaceViewProps & { project: ProjectView }) {
-  const [pane, setPane] = useState<"chat" | "stage">("chat");
   const desktop = useSyncExternalStore(subscribeToDesktop, desktopSnapshot, serverDesktopSnapshot);
-  const { setStageView } = useWorkspaceShell();
+  const { stageViews, setStageView } = useWorkspaceShell();
+  const stageOpen = (stageViews[project.id] ?? initialStageView).open;
   const online = useOnline();
   const [restoredDraft, restoreDraft] = useRestoredDraft();
   const placement = useComposerPlacement(props.composerFrom);
+  // The cached preview read, never fetched here: the stage polls it only while it is open.
+  const running = !!useQuery({ ...workbenchQueries.preview(project.id, false) }).data?.url;
   const latest = props.turns?.at(-1);
   const phase = journalPhase(latest, project);
   const viewProps = { ...props, project };
   const ship = shipAction(viewProps, latest, phase);
+  const exposed = liveExposure(props.turns);
+  useEffect(() => {
+    // Follows the live journal stream: the first app exposed while the owner watches opens
+    // Preview, once per app for the session; replayed records never do, and a close stands.
+    if (exposed === undefined) return;
+    setStageView(project.id, (view) => {
+      if (view.autoOpened) return view;
+      // Phones spend it without opening: it would swap the chat for Preview mid-turn.
+      if (!desktop) return { ...view, autoOpened: true };
+      // An open stage keeps the view the owner chose; a hidden one opens to Preview.
+      if (view.open) return { ...view, autoOpened: true };
+      return { ...view, autoOpened: true, open: true, tab: "preview" };
+    });
+  }, [desktop, exposed, project.id, setStageView]);
+  const setOpen = (open: boolean) => setStageView(project.id, (view) => ({ ...view, open }));
   function openPreview() {
-    setPane("stage");
     setStageView(project.id, (view) => ({
       ...view,
+      open: true,
       tab: "preview",
       previewRequest: view.previewRequest + 1,
     }));
   }
+  const pane = stageOpen ? "stage" : "chat";
   const chat = (
     <section
       aria-label="Conversation"
       className={cn(
-        "flex min-h-0 min-w-0 flex-col",
-        desktop ? "h-full flex-1" : "md:w-105 md:max-w-1/2 md:min-w-80 md:flex-none md:border-r",
-        pane === "chat" ? "max-md:flex-1" : "max-md:flex-none",
+        "flex h-full min-h-0 min-w-0 flex-1 flex-col",
+        pane === "stage" && "max-md:h-auto max-md:flex-none",
       )}
     >
       <AppHeader title={project.title} status={phase}>
         <ConnectionGlyph online={online} streamLost={props.connection === "reconnecting"} />
+        <TaskShip
+          projectId={project.id}
+          repository={project.repository}
+          onSend={ship.send}
+          disabledReason={ship.reason}
+        />
         <TaskMenu repository={project.repository} />
+        <StageToggle open={stageOpen} running={running} onToggle={() => setOpen(!stageOpen)} />
       </AppHeader>
       <div className="flex justify-center pt-2 md:hidden">
         <ToggleGroup
@@ -329,7 +403,7 @@ function AppStudio({ project, ...props }: WorkspaceViewProps & { project: Projec
           aria-label="Show"
           value={pane}
           onValueChange={(value) => {
-            if (value === "chat" || value === "stage") setPane(value);
+            if (value === "chat" || value === "stage") setOpen(value === "stage");
           }}
         >
           <ToggleGroupItem value="chat" size="sm">
@@ -353,53 +427,30 @@ function AppStudio({ project, ...props }: WorkspaceViewProps & { project: Projec
       </div>
     </section>
   );
-  const stage = (
-    <aside
-      aria-label="Stage"
-      className={cn(
-        "flex h-full min-h-0 min-w-0 flex-1 flex-col",
-        pane === "chat" && "max-md:hidden",
-      )}
-    >
-      {/* Phones mount the stage only while it is shown, so its reads do not poll unseen. */}
-      {desktop || pane === "stage" ? (
-        <Workbench
-          projectId={project.id}
-          workspaceVersion={workbenchVersion(props.turns ?? [])}
-          starting={props.sandboxStarting ?? false}
-          actions={
-            <TaskShip
-              projectId={project.id}
-              repository={project.repository}
-              onSend={ship.send}
-              disabledReason={ship.reason}
-            />
-          }
-        />
-      ) : null}
+  // Mounted only while shown, so its reads never poll a hidden stage.
+  const stage = stageOpen ? (
+    <aside aria-label="Stage" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      <Workbench
+        projectId={project.id}
+        workspaceVersion={workbenchVersion(props.turns ?? [])}
+        starting={props.sandboxStarting ?? false}
+      />
     </aside>
-  );
-  if (desktop)
+  ) : null;
+  if (desktop && stage)
     return (
       <ResizablePanelGroup orientation="horizontal">
-        <ResizablePanel
-          id="chat"
-          defaultSize={420}
-          minSize={320}
-          maxSize="50%"
-          groupResizeBehavior="preserve-pixel-size"
-          className="flex h-full"
-        >
+        <ResizablePanel id="chat" minSize={360} className="flex h-full">
           {chat}
         </ResizablePanel>
-        <ResizableHandle aria-label="Resize the chat" />
-        <ResizablePanel id="stage" minSize={320} className="flex h-full">
+        <ResizableHandle aria-label="Resize the preview" />
+        <ResizablePanel id="stage" defaultSize="45%" minSize={360} className="flex h-full">
           {stage}
         </ResizablePanel>
       </ResizablePanelGroup>
     );
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {chat}
       {stage}
     </div>

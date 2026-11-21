@@ -25,7 +25,7 @@ function shipPrompt(repository: string | undefined) {
 const SentPrompt = z.object({ action: z.literal("send"), prompt: z.string() });
 
 /**
- * The stage bar's primary action. While the app cannot take a message Ship stays pressable but
+ * The app header's primary action, reachable whether or not the stage is open. While the app cannot take a message Ship stays pressable but
  * inert: its reason is the accessible description, the hover tooltip and, on press, a popover
  * (touch cannot hover), like Send.
  */
@@ -47,13 +47,14 @@ export function TaskShip({
   const reason = onSend ? undefined : (disabledReason ?? "Shipping is unavailable right now");
   const button = (
     <Button
-      size="sm"
+      size="xs"
       aria-disabled={reason ? true : undefined}
       aria-describedby={reason ? reasonId : undefined}
       onClick={reason ? undefined : () => setOpen(true)}
     >
       <HugeiconsIcon icon={Rocket01Icon} strokeWidth={1.75} data-icon="inline-start" />
-      Ship
+      {/* Phones keep the icon in the crowded header; the word stays its accessible name. */}
+      <span className="max-md:sr-only">Ship</span>
     </Button>
   );
   return (

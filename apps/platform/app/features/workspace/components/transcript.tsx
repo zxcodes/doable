@@ -73,6 +73,12 @@ import { ToolActivityGroupView, TurnWorkingFor } from "./tool-activity";
 import { TranscriptCard } from "./transcript-card";
 
 const column = "mx-auto w-full max-w-column";
+/**
+ * The transcript's side gutter, inside each scroller item: items use `content-visibility: auto`,
+ * which clips paint at their edges, so a card's hairline needs room within the item. It lives on
+ * a wrapper, since the item primitive owns its own classes.
+ */
+const gutter = "px-3.5 md:px-5.5";
 
 /** A thread with nothing in it yet reads as the new-thread greeting. */
 export function TranscriptStart() {
@@ -826,7 +832,7 @@ export function Transcript({
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <MessageScroller>
         <MessageScrollerViewport aria-label="Transcript">
-          <div className="px-3.5 pt-4.5 pb-2 md:px-5.5 md:pt-6.5">
+          <div className="pt-4.5 pb-2 md:pt-6.5">
             <MessageScrollerContent>
               {turns.map((turn, index) => {
                 const last = index === turns.length - 1;
@@ -836,62 +842,80 @@ export function Transcript({
                     messageId={turn.id}
                     scrollAnchor={last && !delivery}
                   >
-                    {/* Turns sit farther apart than the rows within them. */}
-                    <article className={cn(column, index > 0 && "pt-4.5")}>
-                      <OwnerMessage {...turn} createdAt={turn.startedAt} />
-                      <TurnContent
-                        turn={turn}
-                        onOpenPreview={preview?.open}
-                        previewOrigin={previewOrigin}
-                        onAnswer={
-                          last && onAnswer
-                            ? (prompt) =>
-                                onAnswer({ prompt, model: turn.model, effort: turn.effort })
-                            : undefined
-                        }
-                        retry={
-                          last && onRetry && turn.outcome?.status === "failed"
-                            ? () => {
-                                const { prompt, model, effort, attachments } = turn;
-                                onRetry({ prompt, model, effort, attachments });
-                              }
-                            : undefined
-                        }
-                        push={push?.turnId === turn.id ? push : undefined}
-                      />
-                      {preview && turn.exposedApps?.length ? (
-                        <ExposedApps apps={turn.exposedApps} onPreview={preview.open} />
-                      ) : null}
-                    </article>
+                    <div className={gutter}>
+                      {/* Turns sit farther apart than the rows within them. */}
+                      <article className={cn(column, index > 0 && "pt-4.5")}>
+                        <OwnerMessage {...turn} createdAt={turn.startedAt} />
+                        <TurnContent
+                          turn={turn}
+                          onOpenPreview={preview?.open}
+                          previewOrigin={previewOrigin}
+                          onAnswer={
+                            last && onAnswer
+                              ? (prompt) =>
+                                  onAnswer({ prompt, model: turn.model, effort: turn.effort })
+                              : undefined
+                          }
+                          retry={
+                            last && onRetry && turn.outcome?.status === "failed"
+                              ? () => {
+                                  const { prompt, model, effort, attachments } = turn;
+                                  onRetry({ prompt, model, effort, attachments });
+                                }
+                              : undefined
+                          }
+                          push={push?.turnId === turn.id ? push : undefined}
+                        />
+                        {preview && turn.exposedApps?.length ? (
+                          <ExposedApps
+                            apps={turn.exposedApps}
+                            running={previewLink.data ? !!previewUrl : undefined}
+                            onPreview={preview.open}
+                          />
+                        ) : null}
+                      </article>
+                    </div>
                   </MessageScrollerItem>
                 );
               })}
               {delivery ? (
                 <MessageScrollerItem messageId="delivery" scrollAnchor>
-                  <article
-                    className={cn(column, turns.length > 0 && "pt-4.5", "flex flex-col gap-3")}
-                  >
-                    <OwnerMessage
-                      {...delivery}
-                      deliveryState={
-                        <DeliveryState delivery={delivery} onEditMessage={onEditMessage} />
-                      }
-                    />
-                    {waiting && !starting ? (
-                      <div className="flex h-6 w-full items-center justify-start gap-2.5">
-                        <Spinner variant="dot" aria-label="Agent working" />
-                      </div>
-                    ) : null}
-                  </article>
+                  <div className={gutter}>
+                    <article
+                      className={cn(column, turns.length > 0 && "pt-4.5", "flex flex-col gap-3")}
+                    >
+                      <OwnerMessage
+                        {...delivery}
+                        deliveryState={
+                          <DeliveryState delivery={delivery} onEditMessage={onEditMessage} />
+                        }
+                      />
+                      {waiting && !starting ? (
+                        <div className="flex h-6 w-full items-center justify-start gap-2.5">
+                          <Spinner variant="dot" aria-label="Agent working" />
+                        </div>
+                      ) : null}
+                    </article>
+                  </div>
                 </MessageScrollerItem>
               ) : null}
-              {starting ? <WorkspaceStarting sending={!!delivery} /> : null}
-              {error ? (
-                <div className={column}>
-                  <TranscriptNotice notice={error} tone="danger" icon={AlertCircleIcon} />
+              {starting ? (
+                <div className={gutter}>
+                  <WorkspaceStarting sending={!!delivery} />
                 </div>
               ) : null}
-              {limit ? <ProviderLimitNotice until={limit.until} /> : null}
+              {error ? (
+                <div className={gutter}>
+                  <div className={column}>
+                    <TranscriptNotice notice={error} tone="danger" icon={AlertCircleIcon} />
+                  </div>
+                </div>
+              ) : null}
+              {limit ? (
+                <div className={gutter}>
+                  <ProviderLimitNotice until={limit.until} />
+                </div>
+              ) : null}
             </MessageScrollerContent>
           </div>
         </MessageScrollerViewport>

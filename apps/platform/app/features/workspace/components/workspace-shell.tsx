@@ -36,11 +36,13 @@ function WorkspacePanel({ sidebar, children }: { sidebar: SidebarProps; children
     <ShellContext
       value={{
         stageViews,
+        // An update that returns the same view changes nothing, so effects may call it freely.
         setStageView: (id, update) =>
-          setStageViews((previous) => ({
-            ...previous,
-            [id]: update(previous[id] ?? initialStageView),
-          })),
+          setStageViews((previous) => {
+            const current = previous[id] ?? initialStageView;
+            const next = update(current);
+            return next === current ? previous : { ...previous, [id]: next };
+          }),
       }}
     >
       <AppSidebar {...sidebar} variant="inset" collapsible="offcanvas" />
