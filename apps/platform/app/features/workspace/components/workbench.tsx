@@ -12,7 +12,7 @@ import { CodeView, File, type CodeViewItem } from "@pierre/diffs/react";
 import type { GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { diffViewOptions, sourceViewOptions } from "@/components/ui/code-view";
@@ -53,7 +53,7 @@ function PaneEmpty({
       <EmptyDescription>{children}</EmptyDescription>
       {retry ? (
         <Button
-          size="chip"
+          size="xs"
           variant="outline"
           disabled={retry.isFetching}
           onClick={() => retry.refetch()}
@@ -187,10 +187,21 @@ function SandboxTree({
     initialExpansion: "open",
     initialSelectedPaths: selected ? [selected] : [],
     onSelectionChange: ([path]) => {
-      if (path && !path.endsWith("/")) onOpenFile(path);
+      if (path && model.getItem(path)?.isDirectory() === false) onOpenFile(path);
     },
   });
-  useEffect(() => model.resetPaths(paths), [model, paths]);
+  const signature = paths.join("\n");
+  const loadedSignature = useRef(signature);
+  useEffect(() => {
+    if (loadedSignature.current === signature) return;
+    loadedSignature.current = signature;
+    model.resetPaths(paths);
+  }, [model, paths, signature]);
+  useEffect(() => {
+    if (selected) return;
+    // Back to files closes the reader; clear the tree selection so the same row can reopen it.
+    for (const path of model.getSelectedPaths()) model.getItem(path)?.deselect();
+  }, [model, selected]);
   useEffect(() => model.setGitStatus(changes), [model, changes]);
   return <FileTree model={model} className="h-full" />;
 }
@@ -261,7 +272,8 @@ function FilesPane({ projectId, changes }: { projectId: string; changes: GitStat
           ) : null}
           {file.data && !file.isError ? (
             <File
-              file={{ name: file.data.path, contents: file.data.content, lang: "text" }}
+              key={file.data.path}
+              file={{ name: file.data.path, contents: file.data.content }}
               options={sourceViewOptions}
             />
           ) : null}
@@ -348,10 +360,10 @@ function ChangesPane({ query }: { query: ReturnType<typeof useChanges> }) {
             if (value === "unified" || value === "split") setLayout(value);
           }}
         >
-          <ToggleGroupItem size="text" value="unified">
+          <ToggleGroupItem size="xs" value="unified">
             Unified
           </ToggleGroupItem>
-          <ToggleGroupItem size="text" value="split">
+          <ToggleGroupItem size="xs" value="split">
             Split
           </ToggleGroupItem>
         </ToggleGroup>
@@ -422,7 +434,7 @@ function TerminalPane({ projectId, running }: { projectId: string; running: bool
         <span className="flex-1" />
         <Button
           variant="ghost"
-          size="chip"
+          size="xs"
           disabled={!output}
           onClick={() => void navigator.clipboard.writeText(output)}
         >
