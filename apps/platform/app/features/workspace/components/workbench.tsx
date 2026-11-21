@@ -14,6 +14,7 @@ import { FileTree, useFileTree } from "@pierre/trees/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { useTheme } from "@/components/theme-context";
 import { Button } from "@/components/ui/button";
 import { diffViewOptions, sourceViewOptions } from "@/components/ui/code-view";
 import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -32,16 +33,18 @@ function PaneEmpty({
   failed,
   clean,
   retry,
+  action,
 }: {
   title: string;
   children: ReactNode;
   failed?: boolean;
   clean?: boolean;
   retry?: { refetch: () => void; isFetching: boolean };
+  action?: { label: string; onClick: () => void; disabled?: boolean };
 }) {
   return (
-    <Empty>
-      <EmptyMedia>
+    <Empty size="sm">
+      <EmptyMedia variant="icon">
         <StatusMark
           status={failed ? "failed" : clean ? "published" : "not-started"}
           size="lg"
@@ -51,14 +54,14 @@ function PaneEmpty({
       </EmptyMedia>
       <EmptyTitle>{title}</EmptyTitle>
       <EmptyDescription>{children}</EmptyDescription>
-      {retry ? (
+      {retry || action ? (
         <Button
-          size="xs"
+          size="sm"
           variant="outline"
-          disabled={retry.isFetching}
-          onClick={() => retry.refetch()}
+          disabled={retry?.isFetching ?? action?.disabled}
+          onClick={retry ? () => retry.refetch() : action?.onClick}
         >
-          Retry
+          {retry ? "Retry" : action?.label}
         </Button>
       ) : null}
     </Empty>
@@ -209,6 +212,7 @@ function SandboxTree({
 const status = { A: "added", M: "modified", D: "deleted" } as const;
 
 function FilesPane({ projectId, changes }: { projectId: string; changes: GitStatusEntry[] }) {
+  const { resolvedTheme } = useTheme();
   const [path, setPath] = useState("");
   const files = useQuery(workbenchQueries.files(projectId));
   const file = useQuery(workbenchQueries.file(projectId, path !== "", path));
@@ -227,7 +231,14 @@ function FilesPane({ projectId, changes }: { projectId: string; changes: GitStat
       </PaneEmpty>
     );
   if (!paths.length)
-    return <PaneEmpty title="No files yet">Files appear when the agent creates them.</PaneEmpty>;
+    return (
+      <PaneEmpty
+        title="No files yet"
+        action={{ label: "Refresh", onClick: () => files.refetch(), disabled: files.isFetching }}
+      >
+        Files appear when the agent creates them.
+      </PaneEmpty>
+    );
   return (
     <>
       <SubBar>
@@ -266,7 +277,7 @@ function FilesPane({ projectId, changes }: { projectId: string; changes: GitStat
           {!path ? <PaneEmpty title="No file open">Choose a file in the tree.</PaneEmpty> : null}
           {path && file.isPending ? <PaneSkeleton /> : null}
           {file.isError ? (
-            <PaneEmpty title="Could not read this file" failed>
+            <PaneEmpty title="Could not read this file" failed retry={file}>
               It may have moved, or it may not be a small text file.
             </PaneEmpty>
           ) : null}
@@ -274,7 +285,7 @@ function FilesPane({ projectId, changes }: { projectId: string; changes: GitStat
             <File
               key={file.data.path}
               file={{ name: file.data.path, contents: file.data.content }}
-              options={sourceViewOptions}
+              options={{ ...sourceViewOptions, theme: sourceViewOptions.theme[resolvedTheme] }}
             />
           ) : null}
         </div>
@@ -283,7 +294,14 @@ function FilesPane({ projectId, changes }: { projectId: string; changes: GitStat
   );
 }
 
-function ChangesPane({ query }: { query: ReturnType<typeof useChanges> }) {
+function ChangesPane({
+  query,
+  onShowFiles,
+}: {
+  query: ReturnType<typeof useChanges>;
+  onShowFiles: () => void;
+}) {
+  const { resolvedTheme } = useTheme();
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const [layout, setLayout] = useState<"unified" | "split">("unified");
   const data = query.data;
@@ -312,7 +330,11 @@ function ChangesPane({ query }: { query: ReturnType<typeof useChanges> }) {
   const head = data.head.slice(0, 7);
   if (!data.files.length)
     return (
-      <PaneEmpty title="No uncommitted changes" clean>
+      <PaneEmpty
+        title="No uncommitted changes"
+        clean
+        action={{ label: "View files", onClick: onShowFiles }}
+      >
         Everything is in commit {head}.
       </PaneEmpty>
     );
@@ -372,7 +394,20 @@ function ChangesPane({ query }: { query: ReturnType<typeof useChanges> }) {
       <CodeView
         className="min-h-0 flex-1 overflow-auto"
         items={items}
-        options={{ ...diffViewOptions, diffStyle: layout }}
+        options={{
+          ...diffViewOptions,
+          theme: diffViewOptions.theme[resolvedTheme],
+          diffStyle: layout,
+          unsafeCSS: `
+            @media (pointer: coarse) {
+              [data-gutter], [data-interactive-line-numbers] [data-column-number] {
+                touch-action: pan-y pinch-zoom;
+              }
+            }
+            [data-hovered] { --diffs-computed-hovered-line-bg: var(--diffs-computed-editor-active-line-bg); }
+            [data-column-number][data-hovered] { color: var(--diffs-fg); }
+          `,
+        }}
         renderCustomHeader={(item) => {
           const file = filesById.get(item.id);
           if (!file) return null;
@@ -416,10 +451,19 @@ function TerminalPane({ projectId, running }: { projectId: string; running: bool
       </PaneEmpty>
     );
   const { output, truncated } = terminal.data;
-  if (!output && !running)
+  if (!output)
     return (
-      <PaneEmpty title="Nothing is running">
-        Commands the agent leaves running, such as the dev server, show their output here.
+      <PaneEmpty
+        title={running ? "No terminal output yet" : "Nothing is running"}
+        action={{
+          label: "Refresh",
+          onClick: () => terminal.refetch(),
+          disabled: terminal.isFetching,
+        }}
+      >
+        {running
+          ? "Output appears here when the dev server writes to its log."
+          : "Commands the agent leaves running, such as the dev server, show their output here."}
       </PaneEmpty>
     );
   return (
@@ -473,7 +517,7 @@ export function Workbench({ projectId, onBack }: { projectId: string; onBack?: (
       aria-label="Workbench"
       className="h-full min-w-0 flex-1"
     >
-      <div className="flex h-bar min-w-0 flex-none items-center gap-1 border-b pr-2 pl-2.5">
+      <div className="flex min-h-bar min-w-0 flex-none items-center gap-1 border-b px-2.5 py-1">
         {onBack ? (
           <Button
             variant="ghost"
@@ -485,7 +529,7 @@ export function Workbench({ projectId, onBack }: { projectId: string; onBack?: (
             <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} />
           </Button>
         ) : null}
-        <TabsList aria-label="Workbench views">
+        <TabsList variant="workspace" aria-label="Workbench views">
           <TabsTrigger value="preview">Preview</TabsTrigger>
           <TabsTrigger value="files">Files</TabsTrigger>
           <TabsTrigger value="changes">
@@ -501,7 +545,7 @@ export function Workbench({ projectId, onBack }: { projectId: string; onBack?: (
         <FilesPane projectId={projectId} changes={gitStatus} />
       </TabsContent>
       <TabsContent value="changes">
-        <ChangesPane query={changes} />
+        <ChangesPane query={changes} onShowFiles={() => setTab("files")} />
       </TabsContent>
       <TabsContent value="terminal">
         <TerminalPane projectId={projectId} running={!!preview.data?.url} />

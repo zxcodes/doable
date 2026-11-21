@@ -20,8 +20,11 @@ const [file, folder, chevron] = [File01Icon, Folder01Icon, ArrowDown01Icon].map(
 const folderMask = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">${folder}</svg>`)}")`;
 
 export const workspaceTreeAppearance = {
-  // Look A rows are 28px (DESIGN.md "Files").
-  itemHeight: 28,
+  // Rows are 28px for a mouse and 44px for touch (DESIGN.md touch targets). The tree takes
+  // its row height once at creation; spreading this preset reads the pointer at that time.
+  get itemHeight() {
+    return globalThis.matchMedia?.("(pointer: coarse)").matches ? 44 : 28;
+  },
   icons: {
     set: "none",
     colored: false,
@@ -41,46 +44,19 @@ export const workspaceTreeAppearance = {
       },
     },
   },
-  // The pinned tree has no folder slot or token API for these; keep the shadow-DOM adaptation
-  // here, not in consuming feature components. Document tokens inherit into the shadow root.
+  // The pinned tree has no folder slot or separate label/status color override.
+  // Keep this shadow-DOM adaptation here, not in consuming feature components.
   unsafeCSS: `
-    :host {
-      --trees-bg-override: var(--panel);
-      --trees-fg-override: var(--ink);
-      --trees-fg-muted-override: var(--faint);
-      --trees-selected-bg-override: var(--sunken);
-      --trees-selected-fg-override: var(--ink);
-      --trees-font-family-override: var(--font-ui);
-      color-scheme: inherit;
-      --trees-font-size-override: 12.5px;
-      --trees-font-weight-semibold-override: 550;
-      --trees-git-added-color-override: var(--ok);
-      --trees-git-modified-color-override: var(--signal-text);
-      --trees-git-deleted-color-override: var(--danger);
-      --trees-border-radius-override: var(--radius-control);
-      /* The tree sits in a 190px column (DESIGN.md "Files"): no inline padding or action lane. */
-      --trees-padding-inline-override: 0px;
-      --trees-action-lane-width-override: 0px;
-      --trees-git-lane-width-override: 8px;
-      --trees-item-margin-x-override: 0px;
-      --trees-gap-override: 7px;
-      --trees-scrollbar-gutter-override: 0px;
-      --trees-level-gap-override: 6px;
-    }
-    [data-item-section="icon"] { color: var(--faint); width: auto; }
+    [data-item-section="icon"] { color: var(--muted-foreground); width: auto; }
     [data-item-section="icon"] > svg { flex: none; width: 14px; height: 14px; }
     [data-item-type="folder"] > [data-item-section="icon"]::after {
       content: ""; display: block; width: 14px; height: 14px; flex: none;
       background: currentColor; mask: ${folderMask} center / contain no-repeat;
     }
-    /* Look A shows a folder glyph without a disclosure chevron; rows indent 14px per level, as in the mock. */
-    [data-item-type="folder"] > [data-item-section="icon"] > svg { display: none; }
-    [data-item-section="decoration"] { display: none; }
-    [data-item-type="folder"] > [data-item-section="git"] { visibility: hidden; }
-    [data-item-section="content"] { flex: 1; }
-    [data-item-section="git"] { font: 500 11px var(--font-code); }
+    [data-item-type="file"] > [data-item-section="icon"] { margin-inline-start: 14px; }
     [data-item-git-status] > [data-item-section="content"],
-    [data-item-git-status] > [data-item-section="icon"] > svg { color: var(--ink); }
-    [aria-selected="true"] > [data-item-section="content"] { font-weight: 550; }
+    [data-item-git-status] > [data-item-section="icon"] > svg { color: var(--muted-foreground); }
+    [aria-selected="true"] > [data-item-section="content"] { color: var(--foreground); }
+    [aria-selected="true"] { box-shadow: var(--plate-shadow); }
   `,
 } satisfies Pick<FileTreeOptions, "itemHeight" | "icons" | "unsafeCSS">;
