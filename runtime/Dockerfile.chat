@@ -1,0 +1,10 @@
+FROM oven/bun:1.4.4 AS bun
+FROM doable-runtime:subscription-local
+USER root
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+COPY chat.mjs ./
+COPY bridge/stdio-ws-bridge.ts ./bridge/
+USER node
+ENV NODE_ENV=development
+EXPOSE 8080 5173
+CMD ["bun", "chat.mjs"]

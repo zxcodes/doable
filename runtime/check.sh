@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The socket retry and bridge frame pump must await sequentially for backpressure and ordering.
 ./node_modules/.bin/oxlint --config runtime/oxlint.json --disable-nested-config --deny-warnings runtime
 for file in runtime/*.mjs runtime/template/*.mjs; do
   node --check "$file"

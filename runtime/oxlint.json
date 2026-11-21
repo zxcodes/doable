@@ -4,5 +4,13 @@
     "perf": "error",
     "suspicious": "error"
   },
-  "ignorePatterns": ["template/node_modules/**", "template/dist/**"]
+  "ignorePatterns": ["template/node_modules/**", "template/dist/**"],
+  "overrides": [
+    {
+      "files": ["chat.mjs", "bridge/stdio-ws-bridge.ts"],
+      "rules": {
+        "no-await-in-loop": "off"
+      }
+    }
+  ]
 }

@@ -1,6 +1,38 @@
-# Doable turn contract
+# Doable agent-chat contract
 
-## AgentCore → web
+## Local agent chat
+
+The agent-chat runtime is a separate local entry point (`runtime/chat.mjs`). It
+owns one persistent Claude Code process and one workspace per container. The
+browser never owns the native process. A trusted web server must authenticate
+the owner, authorize access to the project, and keep the runtime bearer value
+server-only. The runtime and preview ports are separate and bound to loopback
+on the Mac. Do not expose the runtime or give another user access: full-access
+tool execution can read the Claude subscription token and would also be able to
+read any GitHub token provided to the sandbox. Move credentials outside tool
+execution before adding anyone else.
+
+- `POST /messages` accepts `{ action: "send" | "edit", prompt }`,
+  `{ action: "remove" }`, or `{ action: "stop" }`. One editable message can wait
+  behind an active request. The runtime writes it to native stdin only after the
+  current Claude result. Stop is a native `interrupt` control request, not a
+  process kill or rollback.
+- `GET /events?after=N` replays the workspace's ordered event log and then
+  streams new records, independent of browser connection lifetime. Records have
+  `{ index, at, kind, data }`; kinds are `message`, `frame`, `queue`, and `end`.
+  Reconnection is read-only and does not resend prompts. A process failure ends
+  an active request with an error rather than automatically replaying it.
+- `GET /files` reads a bounded workspace listing or file (`path`, `read`).
+- The agent starts the live preview on container port 5173 using its normal
+  command tools. There is no automatic install, build, revision, commit, upload,
+  or GitHub push. DynamoDB continues to own the signed-in project registry.
+
+The existing web application still uses the previous interface below until the
+agent-chat relay and browser are wired. It is not the new product contract.
+
+## Previous interface (existing web and cloud path)
+
+### AgentCore → web
 
 Invoke AgentCore `DEFAULT` with `contentType: application/json`, `accept: text/event-stream`, a stable UUID `runtimeSessionId`, and `{ "prompt": "…" }`. An empty object is an operator probe, not a turn. A busy session returns HTTP 409. Each SSE record has `event: <name>` and `data: <JSON object>` with integer `serverMs`.
 
@@ -16,7 +48,7 @@ The current harness is Claude Code authenticated with the trusted operator's sub
 
 For trusted workspace inspection, invoke the same session with `{ op: "list", path: "" }` or `{ op: "read", path: "src/main.jsx" }`. The runtime sends one `files` or `file` event (or `failed`) and closes the stream. Paths are project-relative; links, blocked names, binary content, and reads over 128 KiB are rejected. Busy sessions return 409.
 
-## Project and turn records
+### Project and turn records
 
 `Project` has `ownerId` (authenticated GitHub account ID), `id` (UUID, also the AgentCore session ID), `title`, `createdAt`, and `updatedAt` (ISO timestamps). It may have `repository` (`owner/name`) and `preview` (most recent successful revision). The primary key is `(ownerId, id)`.
 
@@ -24,7 +56,7 @@ For trusted workspace inspection, invoke the same session with `{ op: "list", pa
 
 `Preview` is `{ url, revisionId, gitSha, buildMs }`. Store GitHub commit links separately if the publisher cannot preserve the sandbox commit SHA. Preview frames must not share the Doable application origin. Owner identity is resolved server-side and must never come from client JSON.
 
-## Ownership
+### Ownership
 
 - `apps/platform/app/features/turns/`: streaming route handling and transcript adapter; `/api/turn` is operator-only until the authenticated path is ready.
 - `apps/platform/app/features/projects/`: DynamoDB storage and domain schemas; `infra/data/` provisions its tables.
