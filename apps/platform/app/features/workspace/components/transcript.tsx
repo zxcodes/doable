@@ -1,11 +1,13 @@
 import { ArrowRight01Icon, GithubIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
-import Markdown from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { Message } from "@/components/ui/message";
+import { CodeBlock, CodeBlockContent, CodeBlockHeader } from "@/components/ui/code-block";
+import { CopyButton } from "@/components/ui/copy-button";
+import { Message, MessageActions, MessageContent } from "@/components/ui/message";
 import {
   MessageScroller,
   MessageScrollerContent,
@@ -29,6 +31,7 @@ import { cn } from "@/lib/utils";
 import type { ChatTurn } from "../chat";
 import type { ProjectView } from "../model";
 import { formatSeconds, stepLabel, stepsSummary, turnSteps, type TurnStep } from "../turn-steps";
+import { CodeFence } from "./markdown-blocks";
 
 const STARTER_IDEAS = [
   "A pre-order page for a bakery's Saturday bake",
@@ -84,10 +87,22 @@ export function TranscriptSkeleton() {
   );
 }
 
+const markdownComponents: Components = {
+  pre({ node }) {
+    const code = node?.children[0];
+    if (code?.type !== "element" || code.tagName !== "code") return null;
+    const language = String(code.properties.className ?? "").match(/\blanguage-(\S+)/)?.[1];
+    const source = code.children
+      .map((child) => (child.type === "text" ? child.value : ""))
+      .join("");
+    return <CodeFence code={source.replace(/\n$/, "")} language={language ?? "plaintext"} />;
+  },
+};
+
 function Prose({ text }: { text: string }) {
   return (
     <div className="flex max-w-[62ch] min-w-0 flex-col gap-3 text-base leading-relaxed wrap-anywhere [&_a]:underline [&_ol]:list-decimal [&_ol]:pl-6 [&_pre]:overflow-auto [&_ul]:list-disc [&_ul]:pl-6">
-      <Markdown skipHtml disallowedElements={["img"]}>
+      <Markdown skipHtml disallowedElements={["img"]} components={markdownComponents}>
         {text}
       </Markdown>
     </div>
@@ -145,24 +160,15 @@ function Step({ step }: { step: TurnStep }) {
         <StepRow step={step} expanded={open} />
       </button>
       {open ? (
-        <div className="my-1.5 min-w-0 rounded-control bg-surface-sunken">
-          <div className="flex items-center justify-between gap-2 border-b px-2.5 py-1.5 text-xs">
-            <span>
-              {step.diff ? "Diff" : step.status === "working" ? "Output so far" : "Output"}
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() => void navigator.clipboard.writeText(detail).catch(() => undefined)}
-            >
-              Copy
-            </Button>
-          </div>
-          <pre className="max-h-52 overflow-auto p-2.5 text-xs leading-code whitespace-pre-wrap wrap-anywhere text-foreground">
+        <CodeBlock size="sm" className="my-1.5">
+          <CodeBlockHeader
+            label={step.diff ? "Diff" : step.status === "working" ? "Output so far" : "Output"}
+            code={detail}
+          />
+          <CodeBlockContent wrap className="max-h-52">
             {detail}
-          </pre>
-        </div>
+          </CodeBlockContent>
+        </CodeBlock>
       ) : null}
     </TraceCollapsible>
   );
@@ -206,8 +212,15 @@ function Working({ since }: { since: string }) {
   const elapsed = seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
   return (
     <div className="flex items-center gap-2 text-ui text-muted-foreground">
-      <StatusMark status="working" size="sm" />
-      <Shimmer>{seconds >= 10 ? `Working for ${elapsed}` : "Working"}</Shimmer>
+      {seconds >= 10 ? (
+        <Shimmer>{`Working for ${elapsed}`}</Shimmer>
+      ) : (
+        <span
+          role="status"
+          aria-label="Working"
+          className="size-2 rounded-full bg-muted-foreground motion-safe:animate-pulse"
+        />
+      )}
     </div>
   );
 }
@@ -299,6 +312,9 @@ function TurnContent({
 }) {
   const chunks = turnChunks(turn);
   const outcome = turn.outcome;
+  const reply = chunks
+    .flatMap((chunk) => (chunk.type === "prose" ? [chunk.text] : []))
+    .join("\n\n");
   return (
     <div className="mt-4.5 flex min-w-0 flex-col gap-3">
       {chunks.map((chunk, index) =>
@@ -321,6 +337,13 @@ function TurnContent({
         ),
       )}
       {!outcome ? <Working since={turn.startedAt} /> : null}
+      {outcome && reply ? (
+        <Message>
+          <MessageActions>
+            <CopyButton value={reply} label="Copy reply" tooltip />
+          </MessageActions>
+        </Message>
+      ) : null}
       {outcome?.status === "stopped" ? (
         <p className="text-ui text-muted-foreground">
           You stopped the agent. The edits it made are still in the sandbox.
@@ -393,9 +416,14 @@ export function Transcript({
                 >
                   <article className={column}>
                     <Message align="end">
-                      <Bubble align="end">
-                        <BubbleContent>{turn.prompt}</BubbleContent>
-                      </Bubble>
+                      <MessageContent>
+                        <Bubble align="end">
+                          <BubbleContent>{turn.prompt}</BubbleContent>
+                        </Bubble>
+                        <MessageActions>
+                          <CopyButton value={turn.prompt} label="Copy message" tooltip />
+                        </MessageActions>
+                      </MessageContent>
                     </Message>
                     <TurnContent
                       turn={turn}
