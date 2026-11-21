@@ -1,3 +1,4 @@
+import { ComposerUploadAttachmentSchema } from "@doable/protocol/composer-attachment";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
@@ -5,14 +6,18 @@ import { readGitHubToken, readSession } from "../features/auth/auth.server";
 import { validateModelChoice } from "../features/projects/models.server";
 import { resolveProjectSandbox } from "../features/projects/sandbox.server";
 import { getProject } from "../features/projects/store.server";
+import { ComposerUploadError, stageUploads } from "../features/projects/uploads.server";
 
 const action = z.union([
-  z.strictObject({
-    action: z.enum(["send", "edit"]),
-    prompt: z.string().trim().min(1).max(16_000),
-    model: z.string().min(1).max(256).optional(),
-    effort: z.string().min(1).max(100).optional(),
-  }),
+  z
+    .strictObject({
+      action: z.enum(["send", "edit"]),
+      prompt: z.string().trim().max(16_000),
+      model: z.string().min(1).max(256).optional(),
+      effort: z.string().min(1).max(100).optional(),
+      attachments: z.array(ComposerUploadAttachmentSchema).max(20).optional(),
+    })
+    .refine((input) => input.prompt.length || input.attachments?.length),
   z.strictObject({ action: z.enum(["stop", "remove"]) }),
 ]);
 
@@ -56,8 +61,7 @@ async function relay(request: Request, projectId: string) {
     if (!input.success) return new Response("Invalid chat action", { status: 400 });
     if ("prompt" in input.data && !(await validateModelChoice(input.data.model, input.data.effort)))
       return new Response("Choose a model and effort Claude offers", { status: 400 });
-    const body = JSON.stringify(input.data);
-    if (Buffer.byteLength(body) > 16_384)
+    if (Buffer.byteLength(JSON.stringify(input.data)) > 24 * 1024)
       return new Response("Message is too long", { status: 400 });
     if (input.data.action === "send") {
       const token = await readGitHubToken(request.headers);
@@ -74,15 +78,21 @@ async function relay(request: Request, projectId: string) {
           return new Response("Could not connect GitHub to the sandbox", { status: 502 });
       }
     }
+    const attachments = "attachments" in input.data ? input.data.attachments : undefined;
+    const attachmentText = attachments?.length
+      ? await stageUploads(session.ownerId, attachments, runtime, authority)
+      : undefined;
     const response = await fetch(new URL("/messages", runtime), {
       method: "POST",
       headers,
-      body,
+      body: JSON.stringify({ ...input.data, attachmentText }),
       redirect: "error",
     });
     await response.body?.cancel();
     return new Response(null, { status: response.status });
-  } catch {
+  } catch (error) {
+    if (error instanceof ComposerUploadError)
+      return Response.json({ error: error.message }, { status: error.status });
     return new Response("Could not reach the local sandbox", { status: 502 });
   }
 }

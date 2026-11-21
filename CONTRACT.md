@@ -51,6 +51,22 @@ adding anyone else.
   the runtime resumes the saved conversation when it restarts Claude. Message
   records retain the selection; queue records keep their prompt as `data` and
   store the queued selection separately as `choice`.
+- `POST /api/composer/uploads` accepts same-origin raw file bytes before a
+  project exists. Send `content-type`, URI-encoded `x-doable-file-name` and
+  `x-doable-file-size`. The web stores uploads under an authenticated owner’s
+  directory and returns an attachment reference. Limits are 50 MiB per file
+  and 10 MiB per image; references expire after 24 hours.
+- Chat send and edit accept optional `attachments` references. The web checks
+  ownership, metadata and expiry before staging bytes through private
+  `PUT /attachments/$item/$filename`. Files land in the thread volume under
+  `/mnt/workspace/chat/attachments`, outside the Git checkout and preview root.
+  Claude receives a path list; message records keep the draft text and
+  attachment references, not the file bytes.
+- `GET /api/composer/transcription` reports `{ configured }` for the authorized
+  operator. Same-origin `POST` accepts TanStack AI transcription input and
+  `x-doable-audio-duration-ms`, verifies WebM or MP4 audio (10 MiB and 120 seconds
+  maximum), and streams the transcription as SSE. Without `OPENROUTER_API_KEY`
+  in `.amp/in/local.env`, POST returns 503. Dictation does not send a chat turn.
 - Before each send, when a GitHub token is available, the web sends `{ token }`
   to private `POST /github`. The runtime retains it in memory for Claude's
   GitHub tooling and does not return it to the browser or log it in the transcript.

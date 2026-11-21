@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./composer-attachment": "./src/composer-attachment.ts",
     "./contracts": "./src/contracts.ts",
     "./models": "./src/models.ts",
     "./transcript": "./src/transcript.ts"

@@ -15,6 +15,8 @@ import { Route as AuthenticatedWorkspaceRouteImport } from './routes/_authentica
 import { Route as ApiModelsRouteImport } from './routes/api.models'
 import { Route as AuthenticatedWorkspaceIndexRouteImport } from './routes/_authenticated/_workspace/index'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
+import { Route as ApiComposerTranscriptionRouteImport } from './routes/api.composer.transcription'
+import { Route as ApiComposerUploadsRouteImport } from './routes/api.composer.uploads'
 import { Route as AuthenticatedWorkspacePProjectIdRouteImport } from './routes/_authenticated/_workspace/p.$projectId'
 import { Route as ApiProjectsProjectIdChatRouteImport } from './routes/api.projects.$projectId.chat'
 import { Route as ApiProjectsProjectIdWorkbenchRouteImport } from './routes/api.projects.$projectId.workbench'
@@ -48,6 +50,17 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiComposerTranscriptionRoute =
+  ApiComposerTranscriptionRouteImport.update({
+    id: '/api/composer/transcription',
+    path: '/api/composer/transcription',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiComposerUploadsRoute = ApiComposerUploadsRouteImport.update({
+  id: '/api/composer/uploads',
+  path: '/api/composer/uploads',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthenticatedWorkspacePProjectIdRoute =
   AuthenticatedWorkspacePProjectIdRouteImport.update({
     id: '/p/$projectId',
@@ -72,6 +85,8 @@ export interface FileRoutesByFullPath {
   '/sign-in': typeof SignInRoute
   '/api/models': typeof ApiModelsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/composer/transcription': typeof ApiComposerTranscriptionRoute
+  '/api/composer/uploads': typeof ApiComposerUploadsRoute
   '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
   '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
   '/api/projects/$projectId/workbench': typeof ApiProjectsProjectIdWorkbenchRoute
@@ -81,6 +96,8 @@ export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
   '/api/models': typeof ApiModelsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/composer/transcription': typeof ApiComposerTranscriptionRoute
+  '/api/composer/uploads': typeof ApiComposerUploadsRoute
   '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
   '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
   '/api/projects/$projectId/workbench': typeof ApiProjectsProjectIdWorkbenchRoute
@@ -92,6 +109,8 @@ export interface FileRoutesById {
   '/_authenticated/_workspace': typeof AuthenticatedWorkspaceRouteWithChildren
   '/api/models': typeof ApiModelsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/composer/transcription': typeof ApiComposerTranscriptionRoute
+  '/api/composer/uploads': typeof ApiComposerUploadsRoute
   '/_authenticated/_workspace/': typeof AuthenticatedWorkspaceIndexRoute
   '/_authenticated/_workspace/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
   '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
@@ -104,6 +123,8 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/api/models'
     | '/api/auth/$'
+    | '/api/composer/transcription'
+    | '/api/composer/uploads'
     | '/p/$projectId'
     | '/api/projects/$projectId/chat'
     | '/api/projects/$projectId/workbench'
@@ -113,6 +134,8 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/api/models'
     | '/api/auth/$'
+    | '/api/composer/transcription'
+    | '/api/composer/uploads'
     | '/p/$projectId'
     | '/api/projects/$projectId/chat'
     | '/api/projects/$projectId/workbench'
@@ -123,6 +146,8 @@ export interface FileRouteTypes {
     | '/_authenticated/_workspace'
     | '/api/models'
     | '/api/auth/$'
+    | '/api/composer/transcription'
+    | '/api/composer/uploads'
     | '/_authenticated/_workspace/'
     | '/_authenticated/_workspace/p/$projectId'
     | '/api/projects/$projectId/chat'
@@ -134,6 +159,8 @@ export interface RootRouteChildren {
   SignInRoute: typeof SignInRoute
   ApiModelsRoute: typeof ApiModelsRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiComposerTranscriptionRoute: typeof ApiComposerTranscriptionRoute
+  ApiComposerUploadsRoute: typeof ApiComposerUploadsRoute
   ApiProjectsProjectIdChatRoute: typeof ApiProjectsProjectIdChatRoute
   ApiProjectsProjectIdWorkbenchRoute: typeof ApiProjectsProjectIdWorkbenchRoute
 }
@@ -180,6 +207,20 @@ declare module '@tanstack/react-router' {
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/composer/transcription': {
+      id: '/api/composer/transcription'
+      path: '/api/composer/transcription'
+      fullPath: '/api/composer/transcription'
+      preLoaderRoute: typeof ApiComposerTranscriptionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/composer/uploads': {
+      id: '/api/composer/uploads'
+      path: '/api/composer/uploads'
+      fullPath: '/api/composer/uploads'
+      preLoaderRoute: typeof ApiComposerUploadsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/_workspace/p/$projectId': {
@@ -240,6 +281,8 @@ const rootRouteChildren: RootRouteChildren = {
   SignInRoute: SignInRoute,
   ApiModelsRoute: ApiModelsRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiComposerTranscriptionRoute: ApiComposerTranscriptionRoute,
+  ApiComposerUploadsRoute: ApiComposerUploadsRoute,
   ApiProjectsProjectIdChatRoute: ApiProjectsProjectIdChatRoute,
   ApiProjectsProjectIdWorkbenchRoute: ApiProjectsProjectIdWorkbenchRoute,
 }

@@ -17,7 +17,7 @@ chat=doable-local-chat
 for file in "$env_file" "$token"; do
   [[ -s $file && ! -L $file && $(stat -f '%Lp' "$file") == 600 ]] || fail "Set $file (mode 600)"
 done
-# Parse dotenv without executing it. Only these three settings cross into the web process.
+# Parse dotenv without executing it. Forward only explicitly named settings.
 auth() {
   node -e 'process.stdout.write(require("node:util").parseEnv(require("node:fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]] ?? "")' "$env_file" "$1"
 }
@@ -114,6 +114,8 @@ curl -fsS --retry 5 --retry-delay 1 --retry-all-errors --max-time 2 "$runtime/pi
 
 export NITRO_HOST=127.0.0.1 NITRO_PORT=3000 BETTER_AUTH_URL=$origin
 export GITHUB_CLIENT_ID=$client_id GITHUB_CLIENT_SECRET=$client_secret DOABLE_GITHUB_ALLOWLIST=$allowlist
+export OPENROUTER_API_KEY
+OPENROUTER_API_KEY=$(auth OPENROUTER_API_KEY)
 export BETTER_AUTH_SECRET
 BETTER_AUTH_SECRET=$(cat "$state/auth-secret")
 printf 'Doable: %s (project %s; local storage only).\n' "$origin" "$session"

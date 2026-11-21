@@ -1,7 +1,8 @@
 import { execFile, spawn } from "node:child_process";
-import { createReadStream } from "node:fs";
-import { appendFile, cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { constants, createReadStream } from "node:fs";
+import { appendFile, cp, mkdir, open, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
+import { pipeline } from "node:stream/promises";
 import { promisify, stripVTControlCharacters } from "node:util";
 
 import { captureTree, inspectProject, listProjectTree, readTerminalTail, turnChanges } from "./workbench.mjs";
@@ -93,9 +94,41 @@ for await (const event of history()) {
 function choiceOf(input) {
   const model = typeof input?.model === "string" && /^[a-z0-9][\w.[\]-]{0,255}$/iu.test(input.model) ? input.model : undefined;
   const effort = model && typeof input.effort === "string" && /^[a-z]{1,100}$/u.test(input.effort) ? input.effort : undefined;
-  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  const choice = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  if (typeof input?.attachmentText === "string" && Array.isArray(input.attachments)) {
+    choice.attachmentText = input.attachmentText;
+    choice.attachments = input.attachments;
+  }
+  return choice;
 }
 const sameChoice = (a, b) => a.model === b.model && a.effort === b.effort;
+const uuidPath = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
+const attachmentPath = new RegExp(`^/attachments/(${uuidPath})/(${uuidPath}\\.[a-z0-9]{1,12})$`, "u");
+async function receiveAttachment(request, item, file) {
+  const flags = constants.O_DIRECTORY | constants.O_NOFOLLOW;
+  const chat = await open(root, flags);
+  try {
+    const base = `/proc/self/fd/${chat.fd}/attachments`;
+    await mkdir(base, { recursive: true, mode: 0o700 });
+    const parent = await open(base, flags);
+    try {
+      const directory = `/proc/self/fd/${parent.fd}/${item}`;
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const child = await open(directory, flags);
+      try {
+        const path = `/proc/self/fd/${child.fd}/${file}`;
+        const handle = await open(path, "wx", 0o600);
+        try {
+          await pipeline(request.body ?? new Blob().stream(), handle.createWriteStream());
+        } catch (error) {
+          await unlink(path).catch(() => undefined);
+          throw error;
+        }
+      } finally { await child.close(); }
+    } finally { await parent.close(); }
+  } finally { await chat.close(); }
+  return new Response(null, { status: 204 });
+}
 function redact(text) {
   return text.replaceAll(token, "[redacted]")
     .replaceAll(authority, "[redacted]")
@@ -181,7 +214,7 @@ async function openClaude(choice) {
           const outcome = { failed, ...(stopped ? { stopped } : {}) };
           await record("end", outcome);
           finishTurn(outcome);
-          if (queued) {
+          if (queued !== null) {
             const next = queued;
             queued = null;
             await record("queue", null);
@@ -208,11 +241,12 @@ async function openClaude(choice) {
 
 async function sendMessage(prompt, choice) {
   await openClaude(choice);
-  await record("message", { prompt, ...choice });
+  const { attachmentText, ...metadata } = choice;
+  await record("message", { prompt, ...metadata });
   active = true;
   socket.send(JSON.stringify({
     type: "user",
-    message: { role: "user", content: [{ type: "text", text: prompt }] },
+    message: { role: "user", content: [{ type: "text", text: prompt + (attachmentText ?? "") }] },
     session_id: "x",
     parent_tool_use_id: null,
   }));
@@ -230,11 +264,16 @@ Bun.serve({
   port: 8080,
   hostname: "0.0.0.0",
   idleTimeout: 0,
-  maxRequestBodySize: 32 * 1024,
+  maxRequestBodySize: 50 * 1024 * 1024,
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === "/ping") return new Response("ok");
     if (request.headers.get("authorization") !== `Bearer ${authority}`) return new Response(null, { status: 401 });
+    const attachment = attachmentPath.exec(url.pathname);
+    if (attachment && request.method === "PUT")
+      return receiveAttachment(request, attachment[1], attachment[2]).catch(() => new Response(null, { status: 503 }));
+    if (request.method === "POST" && Number(request.headers.get("content-length")) > 32 * 1024)
+      return new Response(null, { status: 413 });
     if (url.pathname === "/github" && request.method === "POST") {
       const input = await request.json().catch(() => null);
       if (typeof input?.token !== "string" || !/^(?:gh[opusr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})$/u.test(input.token)) {
@@ -319,11 +358,11 @@ Bun.serve({
       if (input?.action === "stop" && active) {
         if (!socket || socket.readyState !== WebSocket.OPEN) return new Response(null, { status: 409 });
         socket.send(JSON.stringify({ type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "interrupt" } }));
-      } else if (input?.action === "remove" && queued) {
+      } else if (input?.action === "remove" && queued !== null) {
         queued = null;
         await record("queue", null);
-      } else if (["send", "edit"].includes(input?.action) && typeof input.prompt === "string" && input.prompt.trim() && Buffer.byteLength(input.prompt) <= 16_000) {
-        if (input.action === "edit" ? !queued : !!queued) return new Response(null, { status: 409 });
+      } else if (["send", "edit"].includes(input?.action) && typeof input.prompt === "string" && (input.prompt.trim() || input.attachmentText) && Buffer.byteLength(input.prompt) <= 16_000) {
+        if (input.action === "edit" ? queued === null : queued !== null) return new Response(null, { status: 409 });
         const choice = choiceOf(input);
         if ((input.model !== undefined && !choice.model) || (input.effort !== undefined && !choice.effort)) {
           return new Response(null, { status: 400 });
