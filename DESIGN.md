@@ -103,13 +103,12 @@ Hairline dividers inside a surface use `border-border` 1px, preferably `divide-y
 ### Effects
 
 - `--control-sheen` (top-lit gradient) belongs to the primary button only.
-- `glass` (translucent panel, 20px blur, lit edge) is only for controls over the new-chat
-  wallpaper (`Button variant="glass"`, `InputGroup surface="glass"`, notices).
-- `scroll-fade-x` fades the edges of horizontally scrolling strips (sidebar filter tabs, thread
-  tab bar); nothing fades when everything fits.
+- `glass` (translucent panel, 20px blur, lit edge) is kept from Doable for controls over busy
+  content; Doable has no wallpaper, so no current screen uses it.
+- `scroll-fade-x` fades the edges of horizontally scrolling strips (the thread tab bar); nothing
+  fades when everything fits.
 - `[data-slot="shimmer"]` labels running transcript work; reduced motion shows plain muted text.
-- No other gradients, glows, patterns or textures in the workspace (the new-chat wallpaper
-  owns its own art and grain).
+- No other gradients, glows, patterns or textures in the workspace.
 
 ## Interaction states
 
@@ -144,7 +143,7 @@ hover-capable pointers where they would otherwise stick on touch.
 | Dialog/settings title                                    | DialogTitle `size="lg"`            |
 
 Body weight is 450. Numbers that align use `tabular-nums`; code, paths, hashes and commands use
-the mono font. Micro sizes (sidebar project labels 10.5px, thread times 11px, PR chips 10.5px)
+the mono font. Micro sizes (thread times 11px)
 exist only inside primitives; consumers use the scale above. No other sizes or arbitrary line
 heights.
 
@@ -311,26 +310,19 @@ bubble.
 
 - **Notices** (resume, interruption, harness switch): one `text-ui` muted line with a 14px icon.
 - **Markdown blocks:** code blocks are `CodeBlock` with the language (or fence title), Wrap and
-  Copy in the header and highlighted source. A Mermaid block adds a `Preview | Code`
-  ToggleGroup (`xs`) and Expand; it shows code with a `Writing diagram` shimmer until its fence
-  closes, and a failed diagram shows its reason above the source. GitHub alerts are a 2px
-  status-colored rule with an icon title over neutral text; `<details>` is a chevron
-  Collapsible; tables carry a Copy as Markdown/CSV menu; math is native MathML.
+  Copy in the header and highlighted source.
 
 ### Composer
 
-Behavior per `docs/PLAN.md` (What exists → Composer) and T3 Code.
-
 - `InputGroup variant="composer"`: sunken fill, `shadow-raised`, `rounded-2xl`, textarea on
-  top and toolbar below in the same surface; glass over the wallpaper.
+  top and toolbar below in the same surface.
 - Placeholder teaches the keys and never reports connection state.
 - **Nothing surrounds the composer.** No alert strip, banner, notice or action sits above,
   below or beside it. The only exceptions concern the input being written right now: the
   editable queue, attachment chips and their upload failures, and a dictation failure. Everything
   else has another home:
-  - app state (a new version, skill updates, setup, billing that blocks work, a platform pause)
-    is a sidebar row above the account menu; a new account's billing stays the setup step;
-  - thread state (provider limit, out of credits, suspended, sleeping, a failed thread command)
+  - app state (setup, a sandbox that cannot start) is a sidebar row above the account menu;
+  - thread state (provider limit, a stopped or failed turn)
     is the last transcript item, with its actions, and the derived status in the header and
     sidebar;
   - connection state (offline, reconnecting) is a glyph in the thread header and the new-thread
@@ -341,8 +333,9 @@ Behavior per `docs/PLAN.md` (What exists → Composer) and T3 Code.
     the reason and its one fix (the button stays pressable, so touch can ask), never a strip;
   - input problems (an upload, a paste, an expired file, a refused command, dictation) are one
     destructive line inside the composer surface; the queue's own state is a line on its tray.
-- Left toolbar: `+` attach menu, then labelled chips for active modes. Right: one model trigger,
-  context ring, mic, send (primary when sendable; Stop while a turn runs).
+- Left toolbar: `+` attach menu. Right: one model trigger, mic (only when dictation is
+  configured), send (primary when sendable; Stop while a turn runs). Attachment chips sit above
+  the textarea; sent attachments repeat as chips above the owner's bubble.
 - Model menu: rows of mark + model name + one-line description; current model checked; effort
   as a segmented control at the bottom.
 
@@ -355,47 +348,34 @@ Tabs inside a palette (`CommandTabs`) are a track.
 
 ### Thread sidebar
 
-- 272px on the canvas. Filter tabs (`SidebarTabs`): text tabs on a hairline, the selected one
-  underlined in brand, counts in faint `tabular-nums`; the strip scrolls with `scroll-fade-x`,
-  never wraps.
-- Project headers (`SidebarProjectLabel`): mono uppercase 10.5px faint label with a hairline to
-  the edge; actions reveal on hover/focus, always shown on touch.
+- 272px on the canvas: New thread and search on top, threads grouped by day, the account menu
+  (Sign out) and Appearance at the bottom. An off-canvas sheet on phones.
 - Thread rows (`SidebarThreadRow`): single line, 32px (44px touch): `SidebarStatusGrid`, title
-  (`text-ui`, truncates), optional PR chip, relative time that yields to row actions on hover.
-  The current thread is the plate. Children share one continuous vertical connector centred
-  under the parent's status grid, with a branch to each child's grid and a rounded end at the last
-  child; child rows are indented so their plate and hover start right of the connector.
-  An unread thread's title is semibold (`SidebarThreadTitle unread`): an attribute of the row,
-  never a second status mark.
-  Mark all as read is one icon action after the filter tabs while anything is unread.
+  (`text-ui`, truncates), relative time. The current thread is the plate.
 - Status grid: a 3×3 pixel grid, 14px (16px touch), whose footprint never changes; only cell
   opacity animates. Working: a short snake circles the edge (working). Needs you: lit centre,
   pulsing plus (warning). Ready to review: lit frame (ready). Done: a check (faint). Failed: an
-  X (danger). Limited: a full block (warning). Archiving/restoring: rows fall/rise (faint).
+  X (danger). Limited: a full block (warning).
   Reduced motion keeps a resting frame that still shows the state; always with an accessible
   label.
-- PR chip: `#123`, 10.5px, an inset 0.5px `currentColor` ring, tinted by state: passing
-  (success), failing (danger), pending (warning), merged (ready). Implemented in a primitive.
 
 ### Thread bar
 
 One row: tabs (`TabsClosableTrigger`, raised thumb when active) and `+` on the left; on the right only
-the PR chip, a single `⋯` thread menu and the workspace toggle. No pseudo-tab for a new thread;
+a single `⋯` thread menu and the workspace toggle. No pseudo-tab for a new thread;
 with no open tabs the bar draws no rule.
 
 ### Workspace dock
 
-Tabs (`TabsList variant="workspace"`) for Files, Changes, Terminal, Preview. Each tab has
-exactly one of: content, a matching Skeleton, or an Empty naming the reason and one action.
+Tabs (`TabsList variant="workspace"`) for Preview, Files, Changes, Terminal. Each tab has
+exactly one of: content, a matching Skeleton, or an Empty naming the reason and one action. The
+dock starts closed on a thread's first open and keeps its open state per thread for the session.
 
 ### Toasts
 
 Sonner, top-right on desktop and top-center on phones, offset below the tab bar/header so a
 toast never covers the composer or header controls. Status icon and one line. Errors that need
-action stay inline. Another thread's finish, failure, limit or question is the thread title over
-its push line, with Open thread; at most two at once, closed when that thread opens. Archive
-offers Undo for six seconds. The install invitation shows once: closing, timing out or acting on it
-ends it.
+action stay inline.
 
 ## Copy
 

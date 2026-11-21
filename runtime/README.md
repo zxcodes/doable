@@ -13,7 +13,8 @@ See [local setup](../infra/local/README.md) for the launcher and credentials. Th
 
 Only the trusted web relay should call the sandbox API, on port 8080. All endpoints except `GET /ping` require the sandbox bearer.
 
-- `POST /messages` sends, edits, removes, or stops a prompt. The runtime can hold one editable prompt behind an active turn.
+- `POST /messages` sends, edits, removes, or stops a prompt. Send and edit take an optional `model` and `effort`, applied between turns with `--model` and `--effort`, and optional attachment references. The runtime can hold one editable prompt behind an active turn.
+- `PUT /attachments/<message>/<file>` stages one attachment's bytes under `/mnt/workspace/chat/attachments`, outside the app checkout. It refuses overwrites and symlinks.
 - `GET /events?after=N` replays the durable transcript, sends `event: ready` with `{}` without advancing the cursor, and streams live records.
 - `GET /status` reports turn status, the provider limit if active, and the candidate GitHub origin and local `HEAD`. It does not verify a push or report preview health.
 - `POST /github` accepts the authorized owner's token in memory for GitHub tools inside the sandbox.

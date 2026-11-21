@@ -99,15 +99,14 @@ published automatically.
 
 ## Ownership
 
-- **Web and storage:** `apps/platform/app/features/{auth,github,projects}/`,
-  `routes/api.auth.$.ts`, `routes/api.projects.$projectId.chat.ts`, and
-  `infra/local/`. Owns session, project persistence, sandbox lookup and startup,
-  chat authorization and relay, and GitHub verification.
-- **Transcript and thread UI:** `apps/platform/app/features/workspace/` chat
-  client and transcript, composer and workspace shell/view, plus
-  `apps/platform/app/components/app-sidebar.tsx` and thread status presentation.
-  Owns event interpretation, queue controls and thread state rendering.
-- **Runtime and workbench:** `runtime/chat.mjs`, `runtime/workbench.mjs`,
-  `runtime/Dockerfile.chat`, `apps/platform/app/routes/api.projects.$projectId.workbench.ts`,
-  and `apps/platform/app/features/workspace/{workbench.queries.ts,components/workbench.tsx}`.
-  Owns the Claude process, workspace events, runtime endpoints and workbench reads and UI.
+- **Web, storage and runtime:** `apps/platform/app/features/{auth,github,projects}/`,
+  every `apps/platform/app/routes/api.*` route, `packages/`, `runtime/` and `infra/`.
+  Owns session, project persistence, sandbox lookup and startup, chat, model,
+  upload and dictation endpoints, the Claude process, workbench reads, GitHub
+  verification and local releases.
+- **Transcript and thread UI:** `apps/platform/app/components/`, `styles.css`,
+  `DESIGN.md`, `__root.tsx` and `apps/platform/app/features/workspace/` except
+  the workbench. Owns event interpretation, the composer, queue controls,
+  sidebar and thread state rendering.
+- **Workbench UI:** `apps/platform/app/features/workspace/components/workbench.tsx`
+  and the file tree preset. Owns the Preview, Files, Changes and Terminal dock.
