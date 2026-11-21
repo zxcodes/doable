@@ -27,6 +27,7 @@ allowlist=$(auth DOABLE_GITHUB_ALLOWLIST)
 [[ -n $client_id && -n $client_secret && $allowlist =~ ^[1-9][0-9]*$ ]] || fail 'Set GitHub OAuth settings and exactly one operator ID in local.env'
 [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]] || fail 'Use Node.js 24, matching Lambda'
 [[ $(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}') == linux/arm64 ]] || fail 'Build the local ARM64 image first'
+image=$(docker image inspect "$image" --format '{{.Id}}')
 docker image inspect "$dynamo_image" >/dev/null || fail "Pull $dynamo_image first"
 mkdir -p "$state"
 if [[ ! -s $state/chat-session ]]; then uuidgen | tr '[:upper:]' '[:lower:]' > "$state/chat-session"; fi
@@ -55,6 +56,19 @@ fi
 
 export DOABLE_CHAT_AUTHORITY
 DOABLE_CHAT_AUTHORITY=$(cat "$state/chat-authority")
+# Upgrade at launcher startup, never while serving a request. Preserve the old
+# container for rollback; the replacement reuses the project-named volume.
+containers=$(docker ps -a --format '{{.Names}}')
+while IFS= read -r container; do
+  if [[ $container != "$chat" && ! $container =~ ^doable-local-thread-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]; then
+    continue
+  fi
+  read -r container_id container_image < <(docker inspect --format '{{.Id}} {{.Image}}' "$container")
+  [[ $container_image != "$image" ]] || continue
+  docker stop "$container" >/dev/null
+  docker rename "$container" "$container-before-${container_id:0:12}"
+done <<< "$containers"
+
 if ! docker container inspect "$chat" >/dev/null 2>&1; then
   workspace="type=volume,src=$chat-$session,dst=/mnt/workspace"
   docker run --pull=never --rm --network none --user 0:0 --mount "$workspace" \
