@@ -6,37 +6,6 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Sidebar status grid, timed like the mock: cells only change opacity and each step is a 140ms
-   fade, so the light glides between cells instead of jumping. */
-/* Working: 8 steps of 220ms; a cell is the head, then the two tail cells, then dims. */
-@keyframes sidebar-grid-chase {
-  0%,
-  100% {
-    opacity: 0.18;
-  }
-  8% {
-    opacity: 1;
-  }
-  12.5% {
-    opacity: 1;
-  }
-  20.5% {
-    opacity: 0.82;
-  }
-  25% {
-    opacity: 0.82;
-  }
-  33% {
-    opacity: 0.64;
-  }
-  37.5% {
-    opacity: 0.64;
-  }
-  45.5% {
-    opacity: 0.18;
-  }
-}
-
 /* In-chat activity: breathe in place without changing the transcript's geometry. */
 @keyframes agent-working {
   0%,
@@ -220,7 +189,6 @@
   --text-code: 0.86em;
   --text-2xs: 0.6875rem;
   --text-wordmark: 1.0625rem;
-  --text-gate: 1.375rem;
   --color-faint: var(--faint-foreground);
   --shadow-preview: var(--raised-shadow);
 }
@@ -234,8 +202,9 @@
      Shared by the sidebar brand row, task tab bar, dock header, product header, and
      signed-out shell. */
   --header-height: 3.5rem;
-  /* Themes × mode. These two blocks (`:root`, `.dark`) are Graphite, the default theme; the
-     `data-theme` blocks below override only the palette. Derived tokens (card, sidebar,
+  /* Themes × mode. These two blocks (`:root`, `.dark`) are Graphite, the base the palettes
+     build on (Plain is the default `data-theme` in both modes); the `data-theme` blocks below
+     override only the palette. Derived tokens (card, sidebar,
      secondary, status aliases) are declared once here and follow whichever palette is active.
      `--theme-color` feeds the browser chrome; `colorThemes` in theme-provider.tsx lists them. */
   --background: oklch(0.96 0.003 270);
@@ -516,6 +485,62 @@
 /* Theme palettes, on <html> or on a gallery preview. `.dark` blocks outrank the light ones, and
    each block defines the full palette; `:root` derives the rest. Contrast (WCAG, on panel): muted
    text ≥ 4.5:1, status colors ≥ 4.5:1, brand-foreground on brand ≥ 4.5:1. */
+/* Plain: Doable's default in both modes. Pure neutral greys (zero chroma) and a monochrome
+   accent: brand is the foreground itself, as in Ink. Light status hues are Ink's, darkened to
+   ≥ 4.5:1 on the white panel; dark status hues are Ink's. */
+[data-theme="plain"] {
+  --background: #efefef;
+  --foreground: #171717;
+  --panel: #ffffff;
+  --popover: #ffffff;
+  --surface-sunken: #f6f6f6;
+  --surface-raised: #ededed;
+  --accent: #ededed;
+  --border: #e5e5e5;
+  --input: #d9d9d9;
+  --muted-foreground: #666666;
+  --faint-foreground: #8f8f8f;
+  --primary-foreground: #ffffff;
+  --brand: var(--foreground);
+  --brand-foreground: #ffffff;
+  --ring: color-mix(in srgb, var(--foreground) 35%, transparent);
+  --destructive: #c9352c;
+  --success: #177c54;
+  --status-warning: #92630b;
+  --status-info: oklch(0.5 0.08 235);
+  --status-pending: oklch(0.5 0 0);
+  --status-progress: oklch(0.55 0.08 195);
+  --status-working: #10768c;
+  --status-ready: #6f5bd9;
+  --theme-color: #efefef;
+}
+.dark[data-theme="plain"],
+.dark [data-theme="plain"] {
+  --background: #080808;
+  --foreground: #f2f2f2;
+  --panel: #111111;
+  --popover: var(--panel);
+  --surface-sunken: #1a1a1a;
+  --surface-raised: #1f1f1f;
+  --accent: #1f1f1f;
+  --border: rgb(255 255 255 / 7%);
+  --input: rgb(255 255 255 / 11%);
+  --muted-foreground: #9a9a9a;
+  --faint-foreground: #6e6e6e;
+  --primary-foreground: #080808;
+  --brand: var(--foreground);
+  --brand-foreground: #080808;
+  --ring: color-mix(in srgb, var(--foreground) 35%, transparent);
+  --destructive: #ef6a60;
+  --success: #3fbf8a;
+  --status-warning: #e0a63a;
+  --status-info: oklch(0.74 0.09 235);
+  --status-pending: oklch(0.72 0 0);
+  --status-progress: oklch(0.78 0.09 195);
+  --status-working: #5ccfe6;
+  --status-ready: #a596ff;
+  --theme-color: #080808;
+}
 /* Ink: the original blue-black palette, unchanged; its accent is the foreground itself. */
 [data-theme="ink"] {
   --background: #e8e9ed;
@@ -1022,41 +1047,3 @@ diffs-container {
 /* Scrollable strips (sidebar filter tabs, thread tab bar) fade at the edge that has more to
    scroll to. Driven by the strip's own scroll position; nothing fades when everything fits
    or where scroll timelines are unsupported. */
-@property --scroll-fade-start {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-@property --scroll-fade-end {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-@keyframes scroll-fade-x {
-  from {
-    --scroll-fade-start: 0px;
-    --scroll-fade-end: 20px;
-  }
-  8%,
-  92% {
-    --scroll-fade-start: 20px;
-    --scroll-fade-end: 20px;
-  }
-  to {
-    --scroll-fade-start: 20px;
-    --scroll-fade-end: 0px;
-  }
-}
-@utility scroll-fade-x {
-  @supports (animation-timeline: scroll()) {
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      #000 var(--scroll-fade-start),
-      #000 calc(100% - var(--scroll-fade-end)),
-      transparent
-    );
-    animation: scroll-fade-x linear both;
-    animation-timeline: scroll(self inline);
-  }
-}

@@ -1,6 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
 
+import type { ChatTurn } from "./chat";
+
 const schemas = {
   preview: z.object({
     url: z
@@ -38,13 +40,22 @@ const schemas = {
   terminal: z.object({ output: z.string(), truncated: z.boolean() }),
 };
 
-function workbenchQuery<Data>(view: keyof typeof schemas, schema: z.ZodType<Data>) {
+/** Every workbench read for a thread; invalidate it when the workspace may have changed. */
+export const workbenchKey = (projectId: string) => ["workbench", projectId] as const;
+
+function workbenchQuery<Data>(
+  view: keyof typeof schemas,
+  schema: z.ZodType<Data>,
+  interval: (data: Data | undefined) => number | false = () => false,
+) {
+  const refetchInterval = (query: { state: { data: Data | undefined } }) =>
+    interval(query.state.data);
   return (projectId: string, enabled = true, path?: string) =>
     queryOptions({
-      queryKey: ["workbench", projectId, view, path],
+      queryKey: [...workbenchKey(projectId), view, path],
       enabled,
       retry: false,
-      refetchInterval: view === "changes" ? 3000 : 1500,
+      refetchInterval,
       queryFn: async ({ signal }) => {
         const search = new URLSearchParams({ view });
         if (path) search.set("path", path);
@@ -58,10 +69,36 @@ function workbenchQuery<Data>(view: keyof typeof schemas, schema: z.ZodType<Data
     });
 }
 
+/**
+ * Files, file and changes have no timer: the workbench invalidates them when `workbenchVersion`
+ * moves. Preview polls until the app answers, then only renews its signed link. The terminal tail
+ * polls while its pane, the only observer, is the visible tab.
+ */
 export const workbenchQueries = {
-  preview: workbenchQuery("preview", schemas.preview),
+  preview: workbenchQuery("preview", schemas.preview, (data) => (data?.url ? 5 * 60_000 : 3000)),
   files: workbenchQuery("files", schemas.files),
   file: workbenchQuery("file", schemas.file),
   changes: workbenchQuery("changes", schemas.changes),
-  terminal: workbenchQuery("terminal", schemas.terminal),
+  terminal: workbenchQuery("terminal", schemas.terminal, () => 1500),
 };
+
+/**
+ * Changes when a step that can touch the sandbox settles (a command, tool call or file change
+ * finishes) or a turn ends, like Doable's review version.
+ */
+export function workbenchVersion(turns: readonly ChatTurn[]) {
+  const parts: string[] = [];
+  for (const turn of turns) {
+    for (const item of turn.items) {
+      if (
+        (item.kind === "command" || item.kind === "tool_call" || item.kind === "file_change") &&
+        item.status !== "running" &&
+        item.status !== "proposed"
+      ) {
+        parts.push(`${item.id}:${item.status}`);
+      }
+    }
+    parts.push(`${turn.id}:${turn.outcome?.status ?? "working"}`);
+  }
+  return parts.join("|");
+}

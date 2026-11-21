@@ -2,6 +2,8 @@ import { QueryClient } from "@tanstack/react-query";
 import { createRouter as createTanStackRouter } from "@tanstack/react-router";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
 
+import { ErrorBoundary } from "./components/error-boundary";
+import { NotFound } from "./components/not-found";
 import { routeTree } from "./routeTree.gen";
 
 export interface RouterContext {
@@ -23,6 +25,8 @@ export function getRouter() {
     // not to flicker.
     defaultPendingMs: 0,
     defaultPendingMinMs: 200,
+    defaultNotFoundComponent: NotFound,
+    defaultErrorComponent: ErrorBoundary,
   });
   setupRouterSsrQueryIntegration({ router, queryClient });
   return router;

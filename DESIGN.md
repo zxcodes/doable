@@ -1,6 +1,6 @@
 ---
 name: Doable design system
-direction: Graphite hairline (neutral graphite, Capy density, half-pixel edges)
+direction: Plain hairline (pure neutral greys, monochrome accent, Capy density, half-pixel edges)
 base: shadcn (radix)
 fonts: [Geist Variable, Geist Mono Variable]
 icons: hugeicons (stroke 1.75)
@@ -18,7 +18,7 @@ when a primitive and this file disagree, fix one of them in the same change.
 
 1. **One visual language.** Hover, selection, edges and focus look the same on every surface.
    Primitives own appearance; consumers own placement.
-2. **One row anatomy.** Lists, settings, tool calls, menus, connections and threads share one
+2. **One row anatomy.** Lists, settings, tool calls, menus, connections and apps share one
    row: leading mark, title, muted metadata, trailing meta, status, one action.
 3. **State is form, not prose.** Status, progress and counts render as a glyph, ring, badge or
    meter with a word or accessible name. Color is never the only signal.
@@ -30,20 +30,29 @@ when a primitive and this file disagree, fix one of them in the same change.
 
 ## Themes
 
-Six palettes, each with light and dark, set by `data-theme` on `<html>` (or on a gallery
-preview) plus the `.dark`/`.light` class. `colorThemes` in `theme-config.ts` lists them; the
-pre-hydration `themeScript` applies the stored palette and mode on the first frame. Without a
-chosen palette, dark mode uses `mint` and light mode uses `graphite`; a chosen palette applies in
-both modes.
+Seven palettes, each with light and dark, set by `data-theme` on `<html>` (or on a gallery
+preview) plus the `.dark`/`.light` class. `colorThemes` in `theme-config.ts` lists them (Plain
+first in the Appearance swatches); the pre-hydration `themeScript` applies the stored palette and
+mode on the first frame. Without a chosen palette both modes use `plain`; a chosen palette
+applies in both modes. `THEME_COLORS` (the server-rendered `theme-color`) follows Plain.
 
-| `data-theme`               | Character                             | Brand accent      |
-| -------------------------- | ------------------------------------- | ----------------- |
-| `graphite` (light default) | Neutral grey, near-neutral dark steps | Indigo            |
-| `ink`                      | Blue-black                            | Foreground (mono) |
-| `ember`                    | Warm brown-black, warm paper          | Amber-orange      |
-| `moss`                     | Green-grey                            | Sage              |
-| `paper`                    | Cream; warm charcoal dark             | Ink-blue          |
-| `mint` (dark default)      | Cool grey-black                       | Mint              |
+| `data-theme`      | Character                             | Brand accent      |
+| ----------------- | ------------------------------------- | ----------------- |
+| `plain` (default) | Pure neutral greys, zero chroma       | Foreground (mono) |
+| `graphite`        | Neutral grey, near-neutral dark steps | Indigo            |
+| `ink`             | Blue-black                            | Foreground (mono) |
+| `ember`           | Warm brown-black, warm paper          | Amber-orange      |
+| `moss`            | Green-grey                            | Sage              |
+| `paper`           | Cream; warm charcoal dark             | Ink-blue          |
+| `mint`            | Cool grey-black                       | Mint              |
+
+**Plain** is Doable's identity on top of the Doable system: canvas `#efefef` / `#080808`,
+panel `#ffffff` / `#111111`, sunken `#f6f6f6` / `#1a1a1a`, muted `#666666` / `#9a9a9a`, faint
+`#8f8f8f` / `#6e6e6e`. Its brand is the foreground (as in Ink), so primary buttons, the send
+button and the selection accent are near-black on light and near-white on dark, with
+`brand-foreground` the opposite end (≥ 17:1); the focus ring is the foreground at 35%. Colour in
+Plain comes only from status hues, so a state is the one coloured thing on screen. Light status
+hues are Ink's darkened to ≥ 4.5:1 on the white panel; dark status hues are Ink's.
 
 - A theme block defines the full palette (surfaces, text, brand, status, edge shadows); derived
   tokens (`card`, `sidebar-*`, `secondary`, `muted`, status aliases) are declared once in
@@ -68,7 +77,7 @@ patches.
 | `track` / `thumb`                                                          | Segmented groups: recessed track and the selected thumb                  |
 | `border`                                                                   | 1px hairline dividers inside a surface                                   |
 | `foreground` / `muted-` / `faint-foreground`                               | Primary text / metadata, descriptions / placeholders, timestamps, labels |
-| `brand` / `brand-foreground`                                               | Primary button, focus ring, selection, active underline, working ring    |
+| `brand` / `brand-foreground`                                               | Primary button, focus ring, selection, active underline, brand mark ring |
 | `ring`                                                                     | Focus (brand at 60% light, 70% dark)                                     |
 | `success` `warning` `danger` `info` `pending` `progress` `working` `ready` | Status only                                                              |
 
@@ -105,8 +114,6 @@ Hairline dividers inside a surface use `border-border` 1px, preferably `divide-y
 - `--control-sheen` (top-lit gradient) belongs to the primary button only.
 - `glass` (translucent panel, 20px blur, lit edge) is kept from Doable for controls over busy
   content; Doable has no wallpaper, so no current screen uses it.
-- `scroll-fade-x` fades the edges of horizontally scrolling strips (the thread tab bar); nothing
-  fades when everything fits.
 - `[data-slot="shimmer"]` labels running transcript work; reduced motion shows plain muted text.
 - No other gradients, glows, patterns or textures in the workspace.
 
@@ -126,8 +133,8 @@ Hairline dividers inside a surface use `border-border` 1px, preferably `divide-y
 | Invalid                          | `aria-invalid:ring-2 ring-destructive/30`                                                                                |
 
 Selection is never `bg-accent`, `bg-muted`, `bg-secondary`, `bg-surface-sunken`, a border, a
-ring or bold text alone. Exceptions: the `line` Tabs variant and `SidebarTabs` (underline) where
-a page needs underline tabs; checkboxes, radios and switches keep their checked visuals. No
+ring or bold text alone. Exceptions: the `line` Tabs variant (underline) where a page needs
+underline tabs; checkboxes, radios and switches keep their checked visuals. No
 hover underline on non-links; no layout-shifting hovers. Hover fills apply only on
 hover-capable pointers where they would otherwise stick on touch.
 
@@ -172,7 +179,7 @@ outer radius minus padding).
 | Button `xs` / `sm` / default / `lg`         | 24 / 32 / 36 / 40px                                    |
 | Icon buttons `icon-xs` / `icon-sm` / `icon` | 24 / 32 / 36px                                         |
 | Inputs, select triggers                     | 36px (`sm` 32px)                                       |
-| Header (tab bar, dock, sidebar brand)       | `--header-height`: 56px narrow, 52px from `md`         |
+| Header (chat column, stage, sidebar brand)  | `--header-height`: 56px narrow, 52px from `md`         |
 | Sidebar                                     | 272px (288px sheet on phones)                          |
 | Icons                                       | 16px; 14px beside `text-xs`; 12px in `xs` controls     |
 
@@ -194,35 +201,35 @@ Every animation has a `motion-reduce`/`motion-safe` path. No bouncing or layout 
 
 Use the primitive; never a raw `<button>`, `<input>` or styled equivalent where one exists.
 
-| Need                               | Primitive                                                                                                                           |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Primary action                     | `Button` default (brand, sheen, `shadow-control`)                                                                                   |
-| Secondary action                   | `Button variant="outline"`                                                                                                          |
-| Anything that opens a menu or list | Looks like an outline button: `SelectTrigger`, or `Button variant="outline"` as the trigger of dropdowns, project and model pickers |
-| Text entry                         | `Input`, `Textarea`, `InputGroup`: sunken wells                                                                                     |
-| Search launcher                    | `Button variant="search"` (sunken)                                                                                                  |
-| Toolbar/icon actions               | `Button variant="ghost"`; pressed toggles use `aria-pressed` (plate)                                                                |
-| Destructive                        | `Button variant="destructive"`; menu items `variant="destructive"`                                                                  |
-| Links in prose                     | `Button variant="link" size="inline"` (the only underlines)                                                                         |
-| Segmented choice                   | `Tabs`/`TabsList variant="segmented"` or `ToggleGroup` (track + thumb)                                                              |
-| Row lists                          | `ItemGroup variant="surface"` + `Item`; `Item` selection via `data-selected`, `aria-pressed`, `aria-current`                        |
-| Searchable pickers                 | `ResponsivePicker` + `Command` (popover on desktop, bottom sheet on phones)                                                         |
-| Keyboard hints                     | `Kbd` (raised keycap, the outline button's fill and edge); never hand-rolled spans                                                  |
-| Status                             | `StatusBadge`; thread status `SidebarStatusGrid`                                                                                    |
-| Empty, error, unavailable          | `Empty` (centered)                                                                                                                  |
-| Callouts                           | `Alert` (unboxed row)                                                                                                               |
-| Forms                              | `Field`; `data-density="compact"` for settings                                                                                      |
-| Panels                             | `Card` (`nav` for clickable overview cards)                                                                                         |
-| Overlays                           | `Dialog` (`settings`, `workspace`, `command` variants), `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`                               |
+| Need                               | Primitive                                                                                                    |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Primary action                     | `Button` default (brand, sheen, `shadow-control`)                                                            |
+| Secondary action                   | `Button variant="outline"`                                                                                   |
+| Anything that opens a menu or list | Looks like an outline button: `Button variant="outline"` as the trigger of dropdowns and model pickers       |
+| Text entry                         | `Input`, `Textarea`, `InputGroup`: sunken wells                                                              |
+| Search launcher                    | `Button variant="search"` (sunken)                                                                           |
+| Toolbar/icon actions               | `Button variant="ghost"`; pressed toggles use `aria-pressed` (plate)                                         |
+| Destructive                        | `Button variant="destructive"`; menu items `variant="destructive"`                                           |
+| Links in prose                     | `Button variant="link" size="inline"` (the only underlines)                                                  |
+| Segmented choice                   | `Tabs`/`TabsList variant="segmented"` or `ToggleGroup` (track + thumb)                                       |
+| Row lists                          | `ItemGroup variant="surface"` + `Item`; `Item` selection via `data-selected`, `aria-pressed`, `aria-current` |
+| Searchable pickers                 | `ResponsivePicker` + `Command` (popover on desktop, bottom sheet on phones)                                  |
+| Keyboard hints                     | `Kbd` (raised keycap, the outline button's fill and edge); never hand-rolled spans                           |
+| Status                             | `StatusBadge`; app status `SidebarStatusRing` (`StatusMark` outside the sidebar)                             |
+| Empty, error, unavailable          | `Empty` (centered)                                                                                           |
+| Callouts                           | `Alert` (unboxed row)                                                                                        |
+| Forms                              | `Field`; `data-density="compact"` for settings                                                               |
+| Panels                             | `Card` (`nav` for clickable overview cards)                                                                  |
+| Overlays                           | `Dialog` (`settings`, `workspace`, `command` variants), `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`        |
 
 New variants go into the primitive with a reason; consumers never restyle a primitive.
 
 ## Surfaces
 
 - **Shell:** the sidebar sits on the canvas. Everything else is one inset panel
-  (`SidebarInset`, 8px from the canvas edges, `rounded-2xl`, `shadow-panel`) holding the tab
-  bar, conversation and workspace dock. The open dock is a region inside that panel, separated
-  by a hairline. Narrow screens: the panel is full-bleed; sidebar and dock are sheets.
+  (`SidebarInset`, 8px from the canvas edges, `rounded-2xl`, `shadow-panel`) holding the chat
+  column and the stage, separated by a hairline (see "App page"). Narrow screens: the panel is
+  full-bleed, the sidebar is a sheet and a Chat / Preview toggle swaps the column and the stage.
 - **Inside a panel or dialog:** content sits on the panel tone. Group related rows in one
   outlined group (`ItemGroup variant="surface"`: `bg-card shadow-panel rounded-panel`, hairline
   dividers). Never a Card or second group inside a group, never a Card just for a title.
@@ -248,8 +255,39 @@ New variants go into the primitive with a reason; consumers never restyle a prim
   failed/invalid: `AlertCircleIcon` danger; needs you/limited: `Alert02Icon` warning; running:
   `Spinner`; idle/unknown: dot + muted word. `fill` (tint `/12`) only in dense tables or when
   status is the row's point.
-- Thread status vocabulary: Working, Needs you, Ready to review, Done, Failed, Limited.
+- App (thread) status vocabulary: Working, Needs you, Ready to review, Done, Failed, Limited,
+  Not started; Starting shows as Working.
 - A row shows status once.
+
+### Status rings
+
+`SidebarStatusRing` (sidebar rows) and `StatusMark` (transcript, workbench empties) draw one
+ring vocabulary: 14px (16px touch), a 1.5px ring in `currentColor`, and a footprint that never
+changes. The ring's colour and dash plus the mark inside carry the state, so colour is never the
+only signal; every ring has an accessible label (or is decorative beside the same words).
+
+| State           | Ring                                     | Mark             |
+| --------------- | ---------------------------------------- | ---------------- |
+| Working         | Dashed, `working`, turning (3.5s linear) | None             |
+| Starting        | As Working                               | None             |
+| Needs you       | `warning`                                | 5px dot, pulsing |
+| Ready to review | `ready`                                  | 6px dot          |
+| Done            | `faint-foreground`                       | 4px dot          |
+| Failed          | `danger`                                 | Short bar        |
+| Limited         | `warning`                                | Short bar        |
+| Not started     | `faint-foreground` at 55% opacity        | None             |
+
+Reduced motion stops the turn and the pulse; the dashed ring and the dot still read.
+`StatusMark` sizes: `sm` 12px, default 14px, `lg` 20px. The brand never uses a status ring.
+
+### Brand mark
+
+`BrandMark` (`components/brand-mark.tsx`): a ring that closes into a check. The ring is
+`brand` with a gap at the upper right, the check is `foreground`, on a 20-unit grid (r 7.6,
+2.2 stroke, dash 40/8 rotated −60°). 18px beside the wordmark in the sidebar header, the
+signed-out shell (not-found, errors) and sign-in; art size on the sign-in branding panel.
+`public/favicon.svg` draws the same geometry in Plain dark (`#f2f2f2` on a `#111111` tile).
+Always paired with visible or accessible "Doable" text.
 
 ### Page and section header
 
@@ -275,9 +313,9 @@ transcript events use the Shimmer label.
 
 ### Notice (Alert)
 
-Leading icon or dot in the status color, title `text-sm font-medium`, muted description,
-optional `AlertAction` (`Button variant="link"`, `sm` or `inline`; dismiss is a ghost icon
-button). No fill, border, radius or shadow.
+Leading icon or dot in the status color, then a muted `AlertDescription` (`text-ui`); an
+optional action sits in the trailing column (`Button variant="link"`, `sm` or `inline`; dismiss
+is a ghost icon button). No fill, border, radius or shadow.
 
 ### Transcript
 
@@ -288,8 +326,7 @@ bubble.
   `· 2 failed` in danger. Running groups shimmer. Step rows (`text-ui`): category icon, verb +
   mono target, trailing meta and duration `tabular-nums`, status glyph. Step details are
   labelled sunken blocks with copy buttons. A single tool collapses to one muted line.
-- **Reasoning:** `Thought for 4s` (or `Thinking` shimmer) with chevron; expands into muted text
-  behind a 1px left rule.
+- **Reasoning:** not shown; thinking blocks are not transcript content.
 - **Running turn:** one row under the transcript for the whole turn. A breathing dot sits there
   until the reply starts streaming; from 10s after the turn started a `Working for 2m 10s`
   shimmer counts from its start until it ends. That is the turn's only live clock: running tool
@@ -325,8 +362,8 @@ bubble.
   - thread state (provider limit, a stopped or failed turn)
     is the last transcript item, with its actions, and the derived status in the header and
     sidebar;
-  - connection state (offline, reconnecting) is a glyph in the thread header and the new-thread
-    bar, with an accessible name and a popover with the sentence, never prose by the composer;
+  - connection state (offline, reconnecting) is a glyph (`ConnectionGlyph`) in the thread
+    header, with an accessible name and a popover with the sentence, never prose by the composer;
   - a message that failed or was refused, and a first message whose creation is unconfirmed,
     carries its own state and actions on its bubble (`MessageDeliveryNote`);
   - why Send is disabled is the send button's accessible description and a popover on press with
@@ -344,41 +381,51 @@ bubble.
 Rows (28px, `text-ui`): 16px icon, label, inline muted description, trailing `Kbd` when one
 exists; the focused row is the plate. Section labels `text-xs` muted. Search input without an
 inner ring; `Esc` hint (`PickerEscHint`) trailing; `PickerKeyHints` footer on desktop pickers.
-Tabs inside a palette (`CommandTabs`) are a track.
 
-### Thread sidebar
+### App sidebar
 
-- 272px on the canvas: New thread and search on top, threads grouped by day, the account menu
-  (Sign out) and Appearance at the bottom. An off-canvas sheet on phones.
-- Thread rows (`SidebarThreadRow`): single line, 32px (44px touch): `SidebarStatusGrid`, title
-  (`text-ui`, truncates), relative time. The current thread is the plate.
-- Status grid: a 3×3 pixel grid, 14px (16px touch), whose footprint never changes; only cell
-  opacity animates. Working: a short snake circles the edge (working). Needs you: lit centre,
-  pulsing plus (warning). Ready to review: lit frame (ready). Done: a check (faint). Failed: an
-  X (danger). Limited: a full block (warning).
-  Reduced motion keeps a resting frame that still shows the state; always with an accessible
-  label.
+- 272px on the canvas: the brand mark, "Search apps" and the sidebar toggle on top, then
+  "New app", apps grouped by day, the account menu (appearance and Sign out) at the bottom. An
+  off-canvas sheet on phones.
+- App rows (`SidebarThreadRow`): single line, 32px (44px touch): `SidebarStatusRing`, title
+  (`text-ui`, truncates), relative time. The current app is the plate.
+- Search: label and placeholder "Search apps"; no match says "No apps match."; a failed load
+  with no rows says "Apps unavailable".
 
-### Thread bar
+### App page (Studio)
 
-One row: tabs (`TabsClosableTrigger`, raised thumb when active) and `+` on the left; on the right only
-a single `⋯` thread menu and the workspace toggle. No pseudo-tab for a new thread;
-with no open tabs the bar draws no rule.
+Desktop: inside the inset panel, a chat column (420px by default, resizable between 320px and
+half the panel) and the stage, always visible, separated by a hairline. The chat column's 52px
+header carries the status ring, the app title (`h1`, truncating), the connection glyph and the
+`⋯` app menu (only when it has an item); then the transcript and the composer. There is no tab
+bar. Phones: the same header is the top bar, with a Chat / Preview toggle under it; Preview
+shows the stage in place of the chat.
 
-### Workspace dock
+New-app page: a centred hero with no stage: "What are we building?", one muted line, the
+composer, starter prompts that fill the draft (never send), and up to three recent apps.
 
-Tabs (`TabsList variant="workspace"`) for Preview, Files, Changes, Terminal. Each tab has
-exactly one of: content, a matching Skeleton, or an Empty naming the reason and one action. The
-dock starts closed on a thread's first open and keeps its open state per thread for the session.
+### Stage
+
+One 52px bar: a segmented `TabsList` for Preview, Code, Changes (with count) and Terminal; on
+the right, on the Preview tab once the app runs, the live host pill, Reload (Spinner while
+fetching), the desktop/phone toggle and Open in new tab; last, the primary Ship button (its
+reason is the accessible description, a tooltip and a popover on press when Ship is
+unavailable). Tab labels collapse to icons in narrow stages. Each tab has exactly one of:
+content, a matching Skeleton, or an Empty naming the reason and one action; while the sandbox
+starts every tab shows "Starting workspace". The tab, open file, diff layout and device persist
+per app for the session.
 
 ### Toasts
 
-Sonner, top-right on desktop and top-center on phones, offset below the tab bar/header so a
+Sonner, top-right on desktop and top-center on phones, offset below the header so a
 toast never covers the composer or header controls. Status icon and one line. Errors that need
 action stay inline.
 
 ## Copy
 
+- The user-facing noun is **app**: one chat with its sandbox, preview and workbench. Code,
+  routes and data keep their internal names (thread, project, task); copy says "New app",
+  "Search apps", "your apps".
 - No decorative `...`/`…` in Doable-authored labels, placeholders or progress text.
 - Sentence case. Buttons say what happens; labels stay stable while work runs (add a Spinner).
 - One explanation per surface; no paragraph walls in dialogs or panels.
@@ -411,5 +458,5 @@ comment pointing to this file. Never silence a rule page-wide.
 ## Verification
 
 Inspect every changed screen in a real browser at 1440px, 390px and 375px, in light and dark
-and at least Graphite plus one other theme, with long labels, empty, loading and error states,
+and at least Plain plus one other theme, with long labels, empty, loading and error states,
 open overlays, hover, focus and selected states. No class-name or markup-snapshot tests.

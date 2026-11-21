@@ -27,3 +27,15 @@ export async function uploadComposerFile(
   }
   return ComposerUploadAttachmentSchema.parse(await response.json());
 }
+
+/** Authenticated URL, not a public object URL; only raster images are served inline. */
+export function composerUploadUrl(upload: ComposerUploadAttachment): string {
+  return `/api/composer/uploads/${encodeURIComponent(ComposerUploadAttachmentSchema.parse(upload).id)}`;
+}
+
+/** Compact byte label for attachment chips (Doable's composer scale). */
+export function formatComposerBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}

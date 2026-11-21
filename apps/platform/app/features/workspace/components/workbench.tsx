@@ -2,36 +2,51 @@ import {
   ArrowDown01Icon,
   ArrowLeft01Icon,
   ComputerIcon,
+  ComputerTerminal01Icon,
+  GitCompareIcon,
+  GlobeIcon,
   LinkSquare02Icon,
   Refresh01Icon,
   SmartPhone01Icon,
+  SourceCodeIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { parsePatchFiles } from "@pierre/diffs";
 import { CodeView, File, type CodeViewItem } from "@pierre/diffs/react";
 import type { GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useTheme } from "@/components/theme-context";
 import { Button } from "@/components/ui/button";
 import { diffViewOptions, sourceViewOptions } from "@/components/ui/code-view";
-import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { workspaceTreeAppearance } from "@/components/ui/file-tree";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusMark } from "@/components/ui/status-mark";
-import { Tabs, TabsContent, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-import { workbenchQueries } from "../workbench.queries";
+import { initialStageView, stageTabs, useWorkspaceShell, type StageView } from "../shell-context";
+import { workbenchKey, workbenchQueries } from "../workbench.queries";
 
 function PaneEmpty({
   title,
   children,
   failed,
   clean,
+  working,
   retry,
   action,
 }: {
@@ -39,30 +54,34 @@ function PaneEmpty({
   children: ReactNode;
   failed?: boolean;
   clean?: boolean;
+  working?: boolean;
   retry?: { refetch: () => void; isFetching: boolean };
   action?: { label: string; onClick: () => void; disabled?: boolean };
 }) {
   return (
     <Empty size="sm">
-      <EmptyMedia variant="icon">
-        <StatusMark
-          status={failed ? "failed" : clean ? "published" : "not-started"}
-          size="lg"
-          tone="faint"
-          label={title}
-        />
-      </EmptyMedia>
-      <EmptyTitle>{title}</EmptyTitle>
-      <EmptyDescription>{children}</EmptyDescription>
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <StatusMark
+            status={failed ? "failed" : clean ? "published" : working ? "working" : "not-started"}
+            size="lg"
+            label={title}
+          />
+        </EmptyMedia>
+        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyDescription>{children}</EmptyDescription>
+      </EmptyHeader>
       {retry || action ? (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={retry?.isFetching ?? action?.disabled}
-          onClick={retry ? () => retry.refetch() : action?.onClick}
-        >
-          {retry ? "Retry" : action?.label}
-        </Button>
+        <EmptyContent>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={retry?.isFetching ?? action?.disabled}
+            onClick={retry ? () => retry.refetch() : action?.onClick}
+          >
+            {retry ? "Retry" : action?.label}
+          </Button>
+        </EmptyContent>
       ) : null}
     </Empty>
   );
@@ -92,7 +111,24 @@ function SubBar({ className, children }: { className?: string; children: ReactNo
   );
 }
 
-function PreviewPane({ query }: { query: ReturnType<typeof usePreview> }) {
+/** Every pane while the sandbox starts: nothing in it can be read yet. */
+function StartingPane() {
+  return (
+    <PaneEmpty title="Starting workspace" working>
+      Reserving a sandbox and loading the toolchain. The preview connects once the app runs.
+    </PaneEmpty>
+  );
+}
+
+function PreviewPane({
+  query,
+  device,
+  reloads,
+}: {
+  query: ReturnType<typeof usePreview>;
+  device: StageView["device"];
+  reloads: number;
+}) {
   const url = query.data?.url;
   if (!url) {
     if (query.isPending) return <PaneSkeleton />;
@@ -110,70 +146,128 @@ function PreviewPane({ query }: { query: ReturnType<typeof usePreview> }) {
     );
   }
   const address = new URL(url);
-  return <LivePreview key={`${address.origin}${address.pathname}`} url={url} address={address} />;
+  return (
+    <LivePreview
+      key={`${address.origin}${address.pathname}`}
+      url={url}
+      address={address}
+      device={device}
+      reloads={reloads}
+    />
+  );
 }
 
-function LivePreview({ url, address }: { url: string; address: URL }) {
-  const [device, setDevice] = useState<"desktop" | "phone">("desktop");
+function LivePreview({
+  url,
+  address,
+  device,
+  reloads,
+}: {
+  url: string;
+  address: URL;
+  device: StageView["device"];
+  /** Moves when the owner reloads; the frame then loads the newest signed link. */
+  reloads: number;
+}) {
   // Polling renews the access signature, not the document already loaded in the iframe.
-  const [frame, setFrame] = useState({ src: url, reloads: 0 });
+  const [frame, setFrame] = useState({ src: url, reloads });
+  if (frame.reloads !== reloads) setFrame({ src: url, reloads });
   // The separate loopback hostname keeps the preview's scripts away from Doable's cookies.
   const sandbox =
     address.hostname === window.location.hostname
       ? "allow-scripts allow-forms allow-popups"
       : "allow-scripts allow-forms allow-popups allow-same-origin";
   return (
+    <div className="flex min-h-0 flex-1 justify-center bg-surface-sunken p-4.5">
+      <iframe
+        key={frame.reloads}
+        data-slot="preview-frame"
+        title="Live app preview"
+        src={frame.src}
+        sandbox={sandbox}
+        referrerPolicy="no-referrer"
+        className={cn(
+          // Leave the canvas to the app: a white backing hides default dark-scheme text.
+          "w-full self-stretch shadow-preview",
+          device === "phone"
+            ? "max-w-device-phone rounded-device"
+            : "max-w-device-desktop rounded-preview",
+        )}
+      />
+    </div>
+  );
+}
+
+/** The live preview's controls in the stage bar: host, Reload, device width, new tab. */
+function PreviewControls({
+  url,
+  fetching,
+  device,
+  onDeviceChange,
+  onReload,
+}: {
+  url: string;
+  fetching: boolean;
+  device: StageView["device"];
+  onDeviceChange: (device: StageView["device"]) => void;
+  onReload: () => void;
+}) {
+  const host = new URL(url).host;
+  return (
     <>
-      <SubBar className="pl-2">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Reload the preview"
-          onClick={() => setFrame(({ reloads }) => ({ src: url, reloads: reloads + 1 }))}
-        >
-          <HugeiconsIcon icon={Refresh01Icon} strokeWidth={1.75} />
-        </Button>
-        <span className="flex h-7 min-w-0 flex-1 items-center rounded-control bg-surface-sunken px-2.5 font-mono text-2xs text-foreground">
-          <span className="truncate">{address.host}</span>
-        </span>
-        <span className="text-success">Live</span>
-        <ToggleGroup
-          type="single"
-          className="max-md:hidden"
-          value={device}
-          onValueChange={(value) => {
-            if (value === "desktop" || value === "phone") setDevice(value);
-          }}
-        >
-          <ToggleGroupItem value="desktop" aria-label="Desktop width">
-            <HugeiconsIcon icon={ComputerIcon} strokeWidth={1.75} />
-          </ToggleGroupItem>
-          <ToggleGroupItem value="phone" aria-label="Phone width">
-            <HugeiconsIcon icon={SmartPhone01Icon} strokeWidth={1.75} />
-          </ToggleGroupItem>
-        </ToggleGroup>
-        <Button asChild variant="ghost" size="icon-sm">
-          <a href={url} target="_blank" rel="noreferrer" aria-label="Open the preview in a new tab">
-            <HugeiconsIcon icon={LinkSquare02Icon} strokeWidth={1.75} />
-          </a>
-        </Button>
-      </SubBar>
-      <div className="flex min-h-0 flex-1 justify-center bg-surface-sunken p-4.5">
-        <iframe
-          key={frame.reloads}
-          data-slot="preview-frame"
-          title="Live app preview"
-          src={frame.src}
-          sandbox={sandbox}
-          referrerPolicy="no-referrer"
-          className={cn(
-            "w-full self-stretch bg-white shadow-preview",
-            device === "phone"
-              ? "max-w-device-phone rounded-device"
-              : "max-w-device-desktop rounded-preview",
-          )}
-        />
-      </div>
+      <span
+        title={host}
+        className="hidden h-7 min-w-0 items-center gap-1.5 rounded-md bg-surface-sunken px-2.5 font-mono text-xs text-muted-foreground shadow-inset @2xl:inline-flex"
+      >
+        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current text-success" />
+        <span className="sr-only">Live at </span>
+        <span className="truncate">{host}</span>
+      </span>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Reload the preview"
+            disabled={fetching}
+            onClick={onReload}
+          >
+            {fetching ? <Spinner /> : <HugeiconsIcon icon={Refresh01Icon} strokeWidth={1.75} />}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">Reload</TooltipContent>
+      </Tooltip>
+      <ToggleGroup
+        type="single"
+        className="hidden @2xl:flex max-md:hidden"
+        aria-label="Preview width"
+        value={device}
+        onValueChange={(value) => {
+          if (value === "desktop" || value === "phone") onDeviceChange(value);
+        }}
+      >
+        <ToggleGroupItem value="desktop" aria-label="Desktop width">
+          <HugeiconsIcon icon={ComputerIcon} strokeWidth={1.75} />
+        </ToggleGroupItem>
+        <ToggleGroupItem value="phone" aria-label="Phone width">
+          <HugeiconsIcon icon={SmartPhone01Icon} strokeWidth={1.75} />
+        </ToggleGroupItem>
+      </ToggleGroup>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button asChild variant="ghost" size="icon-sm">
+            <a
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Open the preview in a new tab"
+            >
+              <HugeiconsIcon icon={LinkSquare02Icon} strokeWidth={1.75} />
+            </a>
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">Open in a new tab</TooltipContent>
+      </Tooltip>
     </>
   );
 }
@@ -216,9 +310,18 @@ function SandboxTree({
 
 const status = { A: "added", M: "modified", D: "deleted" } as const;
 
-function FilesPane({ projectId, changes }: { projectId: string; changes: GitStatusEntry[] }) {
+function FilesPane({
+  projectId,
+  changes,
+  path,
+  onPathChange: setPath,
+}: {
+  projectId: string;
+  changes: GitStatusEntry[];
+  path: string;
+  onPathChange: (path: string) => void;
+}) {
   const { resolvedTheme } = useTheme();
-  const [path, setPath] = useState("");
   const files = useQuery(workbenchQueries.files(projectId));
   const file = useQuery(workbenchQueries.file(projectId, path !== "", path));
   const paths = useMemo(
@@ -228,12 +331,14 @@ function FilesPane({ projectId, changes }: { projectId: string; changes: GitStat
       ) ?? [],
     [files.data],
   );
-  if (files.isPending) return <PaneSkeleton />;
-  if (files.isError)
-    return (
+  // A failed refetch keeps the tree it already shows.
+  if (!files.data)
+    return files.isError ? (
       <PaneEmpty title="Files unavailable" failed retry={files}>
         The sandbox could not be read.
       </PaneEmpty>
+    ) : (
+      <PaneSkeleton />
     );
   if (!paths.length)
     return (
@@ -281,12 +386,12 @@ function FilesPane({ projectId, changes }: { projectId: string; changes: GitStat
         >
           {!path ? <PaneEmpty title="No file open">Choose a file in the tree.</PaneEmpty> : null}
           {path && file.isPending ? <PaneSkeleton /> : null}
-          {file.isError ? (
+          {file.isError && !file.data ? (
             <PaneEmpty title="Could not read this file" failed retry={file}>
               It may have moved, or it may not be a small text file.
             </PaneEmpty>
           ) : null}
-          {file.data && !file.isError ? (
+          {file.data ? (
             <File
               key={file.data.path}
               file={{ name: file.data.path, contents: file.data.content }}
@@ -301,14 +406,17 @@ function FilesPane({ projectId, changes }: { projectId: string; changes: GitStat
 
 function ChangesPane({
   query,
+  layout,
+  onLayoutChange: setLayout,
   onShowFiles,
 }: {
   query: ReturnType<typeof useChanges>;
+  layout: StageView["layout"];
+  onLayoutChange: (layout: StageView["layout"]) => void;
   onShowFiles: () => void;
 }) {
   const { resolvedTheme } = useTheme();
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
-  const [layout, setLayout] = useState<"unified" | "split">("unified");
   const data = query.data;
   const patches = useMemo(
     () =>
@@ -325,20 +433,21 @@ function ChangesPane({
       ),
     [data],
   );
-  if (query.isError)
-    return (
+  if (!data)
+    return query.isError ? (
       <PaneEmpty title="Changes unavailable" failed retry={query}>
         The sandbox could not compare its files with the last commit.
       </PaneEmpty>
+    ) : (
+      <PaneSkeleton />
     );
-  if (!data) return <PaneSkeleton />;
   const head = data.head.slice(0, 7);
   if (!data.files.length)
     return (
       <PaneEmpty
         title="No uncommitted changes"
         clean
-        action={{ label: "View files", onClick: onShowFiles }}
+        action={{ label: "View code", onClick: onShowFiles }}
       >
         Everything is in commit {head}.
       </PaneEmpty>
@@ -448,12 +557,13 @@ function ChangesPane({
 
 function TerminalPane({ projectId, running }: { projectId: string; running: boolean }) {
   const terminal = useQuery(workbenchQueries.terminal(projectId));
-  if (terminal.isPending) return <PaneSkeleton />;
-  if (terminal.isError)
-    return (
+  if (!terminal.data)
+    return terminal.isError ? (
       <PaneEmpty title="Terminal unavailable" failed retry={terminal}>
         The sandbox output could not be read.
       </PaneEmpty>
+    ) : (
+      <PaneSkeleton />
     );
   const { output, truncated } = terminal.data;
   if (!output)
@@ -498,81 +608,170 @@ function TerminalPane({ projectId, running }: { projectId: string; running: bool
   );
 }
 
-function useChanges(projectId: string) {
-  return useQuery(workbenchQueries.changes(projectId));
+function useChanges(projectId: string, enabled: boolean) {
+  return useQuery(workbenchQueries.changes(projectId, enabled));
 }
 
 function usePreview(projectId: string, enabled: boolean) {
   return useQuery(workbenchQueries.preview(projectId, enabled));
 }
 
+const tabViews = {
+  preview: { label: "Preview", icon: GlobeIcon },
+  files: { label: "Code", icon: SourceCodeIcon },
+  changes: { label: "Changes", icon: GitCompareIcon },
+  terminal: { label: "Terminal", icon: ComputerTerminal01Icon },
+} as const;
+
+function isStageTab(value: string): value is StageView["tab"] {
+  return stageTabs.some((tab) => tab === value);
+}
+
+const paneClass = "flex min-h-0 flex-1 flex-col overflow-auto data-[state=inactive]:hidden";
+
+/**
+ * The stage beside the chat (DESIGN.md "Stage"): a 52px bar with the view tabs, the live
+ * preview's controls and the trailing actions (Ship), then the open view. It is always shown; a
+ * starting sandbox shows why each view is empty.
+ */
 export function Workbench({
   projectId,
-  onBack,
-  previewRequest,
+  workspaceVersion,
+  starting,
+  actions,
 }: {
   projectId: string;
-  onBack?: () => void;
-  previewRequest?: number;
+  /** Moves when a transcript step may have changed the sandbox (`workbenchVersion`). */
+  workspaceVersion: string;
+  /** The sandbox is starting, so none of its views can be read yet. */
+  starting: boolean;
+  /** The bar's trailing actions. */
+  actions?: ReactNode;
 }) {
-  const [tab, setTab] = useState("preview");
-  const [lastPreviewRequest, setLastPreviewRequest] = useState(previewRequest);
+  const { stageViews, setStageView } = useWorkspaceShell();
+  const view = stageViews[projectId] ?? initialStageView;
+  const updateView = (patch: Partial<StageView>) =>
+    setStageView(projectId, (current) => ({ ...current, ...patch }));
   const previewTrigger = useRef<HTMLButtonElement>(null);
-  if (lastPreviewRequest !== previewRequest) {
-    setLastPreviewRequest(previewRequest);
-    if (previewRequest !== undefined) setTab("preview");
-  }
   useEffect(() => {
-    if (previewRequest !== undefined) previewTrigger.current?.focus();
-  }, [previewRequest]);
-  const preview = usePreview(projectId, tab === "preview" || tab === "terminal");
-  const changes = useChanges(projectId);
+    // The request count outlives this stage, so a remount does not steal focus again.
+    if (view.previewRequest === view.focusedRequest) return;
+    previewTrigger.current?.focus();
+    setStageView(projectId, (current) => ({ ...current, focusedRequest: current.previewRequest }));
+  }, [projectId, setStageView, view.previewRequest, view.focusedRequest]);
+  const client = useQueryClient();
+  const seenVersion = useRef(workspaceVersion);
+  useEffect(() => {
+    // Mounting reads fresh data; later transcript steps invalidate instead of polling.
+    if (seenVersion.current === workspaceVersion) return;
+    seenVersion.current = workspaceVersion;
+    void client.invalidateQueries({ queryKey: workbenchKey(projectId) });
+  }, [client, projectId, workspaceVersion]);
+  const [reloads, setReloads] = useState(0);
+  const tab = view.tab;
+  const preview = usePreview(projectId, !starting && (tab === "preview" || tab === "terminal"));
+  const changes = useChanges(projectId, !starting);
   const changedFiles = changes.data?.files;
   const gitStatus = useMemo(
     () => changedFiles?.map((file) => ({ path: file.path, status: status[file.status] })) ?? [],
     [changedFiles],
   );
+  const url = preview.data?.url;
   return (
     <Tabs
       value={tab}
-      onValueChange={setTab}
-      aria-label="Workbench"
-      className="h-full min-w-0 flex-1"
+      onValueChange={(value) => {
+        if (isStageTab(value)) updateView({ tab: value });
+      }}
+      aria-label="Stage"
+      className="h-full min-h-0 min-w-0 flex-1 gap-0"
     >
-      <div className="flex min-h-bar min-w-0 flex-none items-center gap-1 border-b px-2.5 py-1">
-        {onBack ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Back to the conversation"
-            className="md:hidden"
-            onClick={onBack}
-          >
-            <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} />
-          </Button>
-        ) : null}
-        <TabsList variant="workspace" aria-label="Workbench views">
-          <TabsTrigger ref={previewTrigger} value="preview">
-            Preview
-          </TabsTrigger>
-          <TabsTrigger value="files">Files</TabsTrigger>
-          <TabsTrigger value="changes">
-            Changes{changedFiles?.length ? <TabsCount>{changedFiles.length}</TabsCount> : null}
-          </TabsTrigger>
-          <TabsTrigger value="terminal">Terminal</TabsTrigger>
+      <div className="@container flex h-(--header-height) min-w-0 flex-none items-center gap-1.5 border-b px-2.5">
+        <TabsList
+          variant="workspace"
+          sizing="content"
+          aria-label="Stage views"
+          className="min-w-0 justify-start overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {stageTabs.map((value) => {
+            const { label, icon } = tabViews[value];
+            const count = value === "changes" ? (changedFiles?.length ?? 0) : 0;
+            const name = count
+              ? `${label}, ${count} changed ${count === 1 ? "file" : "files"}`
+              : label;
+            return (
+              <Tooltip key={value}>
+                <TooltipTrigger asChild>
+                  <TabsTrigger
+                    ref={value === "preview" ? previewTrigger : undefined}
+                    value={value}
+                    aria-label={name}
+                    className="shrink-0"
+                  >
+                    <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden="true" />
+                    <span className="hidden @xl:inline">{label}</span>
+                    {count > 0 ? (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {count > 99 ? "99+" : count}
+                      </span>
+                    ) : null}
+                  </TabsTrigger>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="@xl:hidden">
+                  {name}
+                </TooltipContent>
+              </Tooltip>
+            );
+          })}
         </TabsList>
+        <span className="min-w-0 flex-1" />
+        {tab === "preview" && url && !starting ? (
+          <PreviewControls
+            url={url}
+            fetching={preview.isFetching}
+            device={view.device}
+            onDeviceChange={(device) => updateView({ device })}
+            onReload={() => {
+              setReloads((count) => count + 1);
+              void preview.refetch();
+            }}
+          />
+        ) : null}
+        {actions}
       </div>
-      <TabsContent forceMount value="preview">
-        <PreviewPane key={projectId} query={preview} />
+      <TabsContent forceMount value="preview" className={paneClass}>
+        {starting ? (
+          <StartingPane />
+        ) : (
+          <PreviewPane key={projectId} query={preview} device={view.device} reloads={reloads} />
+        )}
       </TabsContent>
-      <TabsContent value="files">
-        <FilesPane projectId={projectId} changes={gitStatus} />
+      <TabsContent value="files" className={paneClass}>
+        {starting ? (
+          <StartingPane />
+        ) : (
+          <FilesPane
+            projectId={projectId}
+            changes={gitStatus}
+            path={view.path}
+            onPathChange={(path) => updateView({ path })}
+          />
+        )}
       </TabsContent>
-      <TabsContent value="changes">
-        <ChangesPane query={changes} onShowFiles={() => setTab("files")} />
+      <TabsContent value="changes" className={paneClass}>
+        {starting ? (
+          <StartingPane />
+        ) : (
+          <ChangesPane
+            query={changes}
+            layout={view.layout}
+            onLayoutChange={(layout) => updateView({ layout })}
+            onShowFiles={() => updateView({ tab: "files" })}
+          />
+        )}
       </TabsContent>
-      <TabsContent value="terminal">
-        <TerminalPane projectId={projectId} running={!!preview.data?.url} />
+      <TabsContent value="terminal" className={paneClass}>
+        {starting ? <StartingPane /> : <TerminalPane projectId={projectId} running={!!url} />}
       </TabsContent>
     </Tabs>
   );

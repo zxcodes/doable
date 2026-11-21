@@ -8,10 +8,13 @@
     "apps/platform": {
       "ignoreBinaries": ["codex"],
       "entry": [
+        "app/client.tsx",
         "app/router.tsx",
         "app/routeTree.gen.ts",
         "app/routes/**/*.{ts,tsx}",
-        "app/**/*.test.ts"
+        "app/**/*.test.ts",
+        // In-progress preview sharing; trigger removed until its server route exists.
+        "app/features/workspace/components/preview-sharing-dialog.tsx"
       ],
       "project": ["app/**/*.{ts,tsx,css}"]
     }

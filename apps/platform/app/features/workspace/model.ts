@@ -22,6 +22,7 @@ export type ThreadSummary = {
   title: string;
   status: ProjectStatus;
   updatedAt: string;
+  agent: ProjectView["agent"];
 };
 
 export type ProjectView = {

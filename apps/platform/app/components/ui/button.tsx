@@ -44,7 +44,6 @@ const buttonVariants = cva(
         xs: "h-6 max-md:min-h-11 gap-1 rounded-md px-2.5 text-xs has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-3",
         sm: "h-8 max-md:min-h-11 gap-1 px-3 text-ui has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
         lg: "h-10 max-md:min-h-11 gap-1.5 px-4 has-data-[icon=inline-end]:pr-3 has-data-[icon=inline-start]:pl-3",
-        gate: "mt-5 h-10 min-h-11 w-full gap-2 px-4",
         icon: "size-9 max-md:size-11",
         "icon-xs": "size-6 max-md:size-11 rounded-md [&_svg:not([class*='size-'])]:size-3",
         "icon-sm": "size-8 max-md:size-11",

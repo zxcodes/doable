@@ -14,10 +14,10 @@ const opening = z.object({
   from: z.object({ left: z.number(), top: z.number() }).optional(),
 });
 
-export function useSendPrompt() {
+/** Delivers a new thread's first message once its sandbox answers. */
+function useDeliverOpening() {
   const queryClient = useQueryClient();
-  const router = useRouter();
-  const deliver = useMutation({
+  return useMutation({
     mutationKey: openingKey,
     retry: false,
     mutationFn: async ({ projectId, submission }: z.infer<typeof opening>) => {
@@ -32,6 +32,12 @@ export function useSendPrompt() {
       });
     },
   });
+}
+
+export function useSendPrompt() {
+  const queryClient = useQueryClient();
+  const router = useRouter();
+  const deliver = useDeliverOpening();
   return useMutation({
     retry: false,
     mutationFn: async ({
@@ -39,7 +45,7 @@ export function useSendPrompt() {
       from,
       warmId,
     }: Omit<z.infer<typeof opening>, "projectId"> & { warmId?: string }) => {
-      const title = (submission.prompt || submission.attachments?.[0]?.name || "New thread").slice(
+      const title = (submission.prompt || submission.attachments?.[0]?.name || "New app").slice(
         0,
         80,
       );
@@ -60,7 +66,13 @@ export function useSendPrompt() {
       const list = projectsQueryOptions().queryKey;
       void queryClient.cancelQueries({ queryKey: list, exact: true }).then(() => {
         queryClient.setQueryData<ThreadSummary[]>(list, (projects) => [
-          { id: projectId, title, status: "starting", updatedAt: new Date().toISOString() },
+          {
+            id: projectId,
+            title,
+            status: "starting",
+            updatedAt: new Date().toISOString(),
+            agent: project.agent,
+          },
           ...(projects ?? []).filter((thread) => thread.id !== projectId),
         ]);
       });
@@ -72,8 +84,13 @@ export function useSendPrompt() {
   });
 }
 
+/**
+ * The thread's first message while it is being delivered or after it failed, with Retry: the
+ * same submission runs again under the same key, so the bubble follows the newest attempt.
+ */
 export function useOpeningMessage(projectId: string) {
-  return useMutationState({
+  const deliver = useDeliverOpening();
+  const latest = useMutationState({
     filters: {
       mutationKey: openingKey,
       exact: true,
@@ -86,4 +103,12 @@ export function useOpeningMessage(projectId: string) {
       return { ...variables, error };
     },
   }).at(-1);
+  if (!latest) return undefined;
+  const { projectId: id, submission, error } = latest;
+  return {
+    ...latest,
+    // The composer has already moved into place; a retry does not animate it again.
+    retry:
+      error && !deliver.isPending ? () => deliver.mutate({ projectId: id, submission }) : undefined,
+  };
 }

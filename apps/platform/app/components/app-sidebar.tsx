@@ -1,18 +1,42 @@
 import { Add01Icon, Search01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState, type ComponentProps, type KeyboardEvent } from "react";
 
+import { BrandMark } from "@/components/brand-mark";
 import { NavUser } from "@/components/nav-user";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
-import { StatusMark } from "@/components/ui/status-mark";
-import { threadStatus, type ThreadSummary } from "@/features/workspace/model";
-import { cn } from "@/lib/utils";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupCount,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProjectChevron,
+  SidebarProjectHeader,
+  SidebarProjectLabel,
+  SidebarSeparator,
+  SidebarStatusRing,
+  SidebarThreadLink,
+  SidebarThreadRow,
+  SidebarThreadText,
+  SidebarThreadTime,
+  SidebarThreadTitle,
+  SidebarThreadTrailing,
+  SidebarTrigger,
+} from "@/components/ui/sidebar";
+import { useSidebar } from "@/components/ui/sidebar-context";
+import { Skeleton } from "@/components/ui/skeleton";
+import { threadStatus, type ProjectStatus, type ThreadSummary } from "@/features/workspace/model";
 
 const DAY = 24 * 60 * 60 * 1000;
-const weekday = new Intl.DateTimeFormat("en", { weekday: "short" });
-const dayMonth = new Intl.DateTimeFormat("en", { day: "numeric", month: "short" });
 
 function dayGroup(updatedAt: string, now: number) {
   const startOfToday = new Date(now).setHours(0, 0, 0, 0);
@@ -23,45 +47,181 @@ function dayGroup(updatedAt: string, now: number) {
   return "Older";
 }
 
-function age(thread: ThreadSummary, now: number) {
-  if (thread.status === "working") return "now";
-  const group = dayGroup(thread.updatedAt, now);
-  const time = Date.parse(thread.updatedAt);
-  if (group === "Today") {
-    const minutes = Math.floor((now - time) / 60_000);
-    if (minutes < 1) return "now";
-    return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h`;
-  }
-  return (group === "Older" ? dayMonth : weekday).format(time);
+/** Compact relative timestamp for thread rows — "now", "4m", "2h", "3d", else the date. */
+function relativeTime(iso: string, now: number) {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return "";
+  const delta = now - then;
+  if (delta < 60_000) return "now";
+  if (delta < 3_600_000) return `${Math.floor(delta / 60_000)}m`;
+  if (delta < 86_400_000) return `${Math.floor(delta / 3_600_000)}h`;
+  if (delta < 7 * 86_400_000) return `${Math.floor(delta / 86_400_000)}d`;
+  return new Date(then).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-const rowClass =
-  "relative flex min-h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-ui text-sidebar-foreground outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring max-md:gap-2.5 md:min-h-8";
-const currentRowClass = "bg-plate shadow-plate hover:bg-plate";
+const statusRing = {
+  "not-started": "not_started",
+  starting: "working",
+  working: "working",
+  ready: "ready",
+  stopped: "ready",
+  failed: "failed",
+  limited: "limited",
+} as const satisfies Record<ProjectStatus, ComponentProps<typeof SidebarStatusRing>["state"]>;
 
-/**
- * One row per thread, newest first, grouped by day.
- */
-export function AppSidebar({
+/** A failed list load: its toast offers Retry; the empty list says apps are unavailable. */
+export type SidebarError = {
+  message: string;
+  onRetry: () => void;
+};
+
+function RelativeThreadTime({ iso }: { iso: string }) {
+  // The clock is an input, not a re-render trigger: the React Compiler caches the label by
+  // its inputs, so a tick the label never reads would leave "now" on screen for hours.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  return (
+    <SidebarThreadTime
+      dateTime={iso}
+      title={new Date(iso).toLocaleString()}
+      // Server and client can compute the label across a minute boundary.
+      suppressHydrationWarning
+    >
+      {relativeTime(iso, now)}
+    </SidebarThreadTime>
+  );
+}
+
+function ThreadRow({ thread, active }: { thread: ThreadSummary; active: boolean }) {
+  const { setOpenMobile } = useSidebar();
+  const status = threadStatus[thread.status].label;
+  return (
+    <SidebarMenuItem>
+      <SidebarThreadRow isActive={active}>
+        <SidebarThreadLink asChild>
+          <Link
+            to="/p/$projectId"
+            params={{ projectId: thread.id }}
+            data-task-link={thread.id}
+            aria-current={active ? "page" : undefined}
+            aria-label={`${thread.title} — ${status}`}
+            title={`${thread.title}\n${status}`}
+            onClick={() => setOpenMobile(false)}
+          >
+            <SidebarStatusRing state={statusRing[thread.status]} aria-label={status} />
+            <SidebarThreadText>
+              <SidebarThreadTitle>{thread.title}</SidebarThreadTitle>
+            </SidebarThreadText>
+          </Link>
+        </SidebarThreadLink>
+        <SidebarThreadTrailing>
+          <RelativeThreadTime iso={thread.updatedAt} />
+        </SidebarThreadTrailing>
+      </SidebarThreadRow>
+    </SidebarMenuItem>
+  );
+}
+
+function ThreadDayGroup({
+  label,
   threads,
   currentId,
-  draft,
-  owner,
+}: {
+  label: string;
+  threads: ThreadSummary[];
+  currentId?: string;
+}) {
+  const [open, setOpen] = useState(true);
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <SidebarGroup variant="project">
+        <SidebarProjectHeader>
+          <SidebarProjectLabel asChild>
+            <CollapsibleTrigger
+              aria-label={`${label}, ${threads.length} ${threads.length === 1 ? "app" : "apps"}`}
+            >
+              <span className="truncate">{label}</span>
+              <SidebarGroupCount>{threads.length}</SidebarGroupCount>
+              <SidebarProjectChevron />
+            </CollapsibleTrigger>
+          </SidebarProjectLabel>
+        </SidebarProjectHeader>
+        <CollapsibleContent>
+          <SidebarMenu aria-label={label} className="gap-0.5">
+            {threads.map((thread) => (
+              <ThreadRow key={thread.id} thread={thread} active={thread.id === currentId} />
+            ))}
+          </SidebarMenu>
+        </CollapsibleContent>
+      </SidebarGroup>
+    </Collapsible>
+  );
+}
+
+function ThreadListSkeleton() {
+  return (
+    <div role="status" aria-label="Loading apps" className="flex flex-col gap-0.5 px-2">
+      <div className="flex h-8 items-center gap-2 px-2">
+        <Skeleton className="size-4 shrink-0 rounded-sm" />
+        <Skeleton className="h-3 w-24" />
+      </div>
+      {["w-3/4", "w-2/3", "w-1/2", "w-3/5"].map((width) => (
+        <div key={width} className="flex h-8 items-center gap-2 px-2">
+          <Skeleton className="size-3.5 shrink-0 rounded-full" />
+          <div className={width}>
+            <Skeleton className="h-3 w-full" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ThreadListMessage({ children }: { children: string }) {
+  return (
+    <Empty size="xs">
+      <EmptyHeader>
+        <EmptyDescription>{children}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  );
+}
+
+function adjacentThreadLink(event: KeyboardEvent<HTMLElement>) {
+  if (event.defaultPrevented) return null;
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return null;
+  const target = event.target;
+  if (!(target instanceof HTMLAnchorElement) || !target.dataset.taskLink) return null;
+  const links = Array.from(
+    event.currentTarget.querySelectorAll<HTMLAnchorElement>("a[data-task-link]"),
+  );
+  const next = links[links.indexOf(target) + (event.key === "ArrowDown" ? 1 : -1)];
+  if (!next?.dataset.taskLink) return null;
+  event.preventDefault();
+  next.focus();
+  return next.dataset.taskLink;
+}
+
+function ThreadList({
+  threads,
+  loading,
+  error,
+  query,
+  currentId,
   now,
-  onNavigate,
 }: {
   threads: ThreadSummary[];
-  /** The open thread, if any. */
+  loading: boolean;
+  error: SidebarError | null;
+  query: string | null;
   currentId?: string;
-  /** A new, unsent thread is open. */
-  draft: boolean;
-  owner: { name: string; image: string | null };
-  /** The clock rows are grouped and aged against. */
   now: number;
-  /** Closes the phone sheet after a row is chosen. */
-  onNavigate?: () => void;
 }) {
-  const [query, setQuery] = useState<string | null>(null);
+  const navigate = useNavigate();
   const visible =
     query === null
       ? threads
@@ -72,91 +232,146 @@ export function AppSidebar({
     groups.set(group, [...(groups.get(group) ?? []), thread]);
   }
 
+  let content;
+  if (loading) content = <ThreadListSkeleton />;
+  else if (!threads.length && error)
+    content = <ThreadListMessage>Apps unavailable</ThreadListMessage>;
+  else if (query !== null && threads.length && !visible.length)
+    content = <ThreadListMessage>No apps match.</ThreadListMessage>;
+  else
+    content = [...groups].map(([group, rows]) => (
+      <ThreadDayGroup key={group} label={group} threads={rows} currentId={currentId} />
+    ));
   return (
-    <nav
-      aria-label="Threads"
-      className="flex h-full min-h-0 w-full flex-col text-sidebar-foreground"
-    >
-      <div className="flex h-bar flex-none items-center gap-2.25 px-4 text-wordmark font-semibold">
-        <StatusMark status="published" size="brand" tone="ink" surface="canvas" label="Doable" />
-        Doable
-      </div>
-      <div className="flex flex-none gap-1.5 px-3 pt-1 pb-2.5">
-        <Button asChild variant="outline" size="sm" className="flex-1">
-          <Link to="/" onClick={onNavigate}>
-            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} />
-            New thread
-          </Link>
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Search threads"
-          aria-pressed={query !== null}
-          onClick={() => setQuery(query === null ? "" : null)}
-        >
+    <SidebarGroup variant="scroll">
+      <nav
+        aria-label="Apps by day"
+        className="flex flex-col gap-1 pb-2"
+        onKeyDown={(event) => {
+          const projectId = adjacentThreadLink(event);
+          if (projectId) void navigate({ to: "/p/$projectId", params: { projectId } });
+        }}
+      >
+        {content}
+      </nav>
+    </SidebarGroup>
+  );
+}
+
+/** Stable, so React focuses the field once when search opens rather than on every render. */
+const focusOnMount = (node: HTMLInputElement | null) => node?.focus();
+
+function ThreadSearch({
+  query,
+  onQueryChange,
+}: {
+  query: string;
+  onQueryChange: (query: string | null) => void;
+}) {
+  return (
+    <div className="pt-1 pb-2">
+      <InputGroup size="touch">
+        <InputGroupAddon>
           <HugeiconsIcon icon={Search01Icon} strokeWidth={1.75} />
-        </Button>
-      </div>
-      {query === null ? null : (
-        <div className="flex-none px-3 pb-2">
-          <input
-            aria-label="Search threads"
-            placeholder="Search threads"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="h-8 w-full rounded-control bg-plate px-2.5 text-ui shadow-panel outline-none placeholder:text-faint focus-visible:ring-2 focus-visible:ring-ring"
-          />
+        </InputGroupAddon>
+        <InputGroupInput
+          ref={focusOnMount}
+          type="search"
+          aria-label="Search apps"
+          placeholder="Search apps"
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") onQueryChange(null);
+          }}
+        />
+      </InputGroup>
+    </div>
+  );
+}
+
+/**
+ * The app sidebar (DESIGN.md "App sidebar"): brand, search and the sidebar toggle on top, then
+ * New app, apps (threads internally) grouped by day, and the account menu at the bottom.
+ */
+export function AppSidebar({
+  threads,
+  loading,
+  error,
+  currentId,
+  owner,
+  now,
+  ...props
+}: Omit<ComponentProps<typeof Sidebar>, "children"> & {
+  threads: ThreadSummary[];
+  /** The thread list has not loaded yet. */
+  loading: boolean;
+  error: SidebarError | null;
+  /** The open thread, if any. */
+  currentId?: string;
+  owner: ComponentProps<typeof NavUser>["user"];
+  /** The clock rows are grouped by day against. */
+  now: number;
+}) {
+  const { setOpenMobile } = useSidebar();
+  const [query, setQuery] = useState<string | null>(null);
+
+  return (
+    <Sidebar collapsible="offcanvas" {...props}>
+      <SidebarHeader className="p-0">
+        <div className="flex h-(--header-height) shrink-0 items-center gap-0.5">
+          <Link
+            to="/"
+            aria-label="Doable home"
+            onClick={() => setOpenMobile(false)}
+            className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-ui font-semibold outline-hidden transition-colors duration-150 ease-out hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset motion-reduce:transition-none md:h-8"
+          >
+            <BrandMark />
+            <span className="truncate">Doable</span>
+          </Link>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Search apps"
+            aria-pressed={query !== null}
+            title="Search apps"
+            onClick={() => setQuery(query === null ? "" : null)}
+          >
+            <HugeiconsIcon icon={Search01Icon} strokeWidth={1.75} />
+          </Button>
+          <SidebarTrigger />
         </div>
-      )}
-      <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
-        {draft ? (
-          <div aria-current="page" className={cn(rowClass, currentRowClass, "mt-1.5")}>
-            <StatusMark status="not-started" tone="faint" surface="plate" />
-            <span className="min-w-0 flex-1 truncate">New thread</span>
-          </div>
-        ) : null}
-        {[...groups].map(([group, rows]) => (
-          <section key={group} aria-label={group}>
-            <h2 className="px-2 pt-3.5 pb-1 text-xs font-normal text-faint">{group}</h2>
-            {rows.map((thread) => {
-              const current = thread.id === currentId;
-              return (
-                <Link
-                  key={thread.id}
-                  to="/p/$projectId"
-                  params={{ projectId: thread.id }}
-                  onClick={onNavigate}
-                  aria-current={current ? "page" : undefined}
-                  aria-label={`${thread.title} — ${threadStatus[thread.status].label}`}
-                  title={`${thread.title}\n${threadStatus[thread.status].label}`}
-                  className={cn(rowClass, current && currentRowClass)}
-                >
-                  <StatusMark
-                    {...threadStatus[thread.status]}
-                    tone={thread.status === "working" || current ? "ink" : "faint"}
-                    surface={current ? "plate" : "canvas"}
-                  />
-                  <span className="min-w-0 flex-1 truncate max-md:text-sm">{thread.title}</span>
-                  <span
-                    aria-hidden
-                    className="shrink-0 text-xs font-normal text-faint tabular-nums"
-                  >
-                    {age(thread, now)}
-                  </span>
+      </SidebarHeader>
+
+      <SidebarContent className="gap-0 overflow-hidden">
+        <SidebarGroup variant="navigation">
+          <SidebarMenu className="gap-0.5">
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild variant="navigation" size="nav">
+                <Link to="/" onClick={() => setOpenMobile(false)}>
+                  <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} />
+                  <span>New app</span>
                 </Link>
-              );
-            })}
-          </section>
-        ))}
-        {query !== null && !visible.length ? (
-          <p className="px-2 pt-3.5 text-xs text-faint">No threads match.</p>
-        ) : null}
-      </div>
-      <div className="flex flex-none flex-col gap-1 pb-1">
-        <Separator />
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroup>
+        {query === null ? null : <ThreadSearch query={query} onQueryChange={setQuery} />}
+        <ThreadList
+          threads={threads}
+          loading={loading}
+          error={error}
+          query={query}
+          currentId={currentId}
+          now={now}
+        />
+      </SidebarContent>
+
+      <SidebarFooter className="gap-1 p-0">
+        <SidebarSeparator className="mx-0" />
         <NavUser user={owner} />
-      </div>
-    </nav>
+      </SidebarFooter>
+    </Sidebar>
   );
 }

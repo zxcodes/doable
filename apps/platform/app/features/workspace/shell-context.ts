@@ -1,14 +1,32 @@
 import { createContext, useContext } from "react";
 
-import type { ThreadSummary } from "./model";
+export const stageTabs = ["preview", "files", "changes", "terminal"] as const;
+
+/** What the stage shows for a thread; kept for the session while the owner moves between apps. */
+export type StageView = {
+  tab: (typeof stageTabs)[number];
+  /** The file open in Code; empty shows the tree alone. */
+  path: string;
+  layout: "unified" | "split";
+  /** The preview frame's width. */
+  device: "desktop" | "phone";
+  /** Counts requests to open the preview; the stage focuses Preview once for each. */
+  previewRequest: number;
+  focusedRequest: number;
+};
+
+export const initialStageView: StageView = {
+  tab: "preview",
+  path: "",
+  layout: "unified",
+  device: "desktop",
+  previewRequest: 0,
+  focusedRequest: 0,
+};
 
 export const ShellContext = createContext<{
-  openThreads: () => void;
-  tabs: ThreadSummary[];
-  currentId?: string;
-  closeTab: (id: string) => void;
-  docks: Readonly<Record<string, boolean>>;
-  setDock: (id: string, open: boolean) => void;
+  stageViews: Readonly<Record<string, StageView>>;
+  setStageView: (id: string, update: (view: StageView) => StageView) => void;
 } | null>(null);
 
 export function useWorkspaceShell() {

@@ -14,7 +14,7 @@ function Tabs({
       data-slot="tabs"
       orientation={orientation}
       data-orientation={orientation}
-      className={cn("group/tabs flex min-h-0 data-horizontal:flex-col", className)}
+      className={cn("group/tabs flex gap-2 data-horizontal:flex-col", className)}
       {...props}
     />
   );
@@ -70,7 +70,7 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
         "group-data-[variant=line]/tabs-list:aria-selected:bg-transparent group-data-[variant=line]/tabs-list:aria-selected:shadow-none",
         "aria-selected:bg-thumb aria-selected:text-foreground aria-selected:shadow-thumb",
         "group-data-[sizing=content]/tabs-list:flex-none",
-        "after:absolute after:hidden after:rounded-full after:bg-foreground after:opacity-0 after:transition-opacity group-data-[variant=line]/tabs-list:after:block group-data-horizontal/tabs:after:inset-x-0 group-data-horizontal/tabs:after:bottom-[-5px] group-data-horizontal/tabs:after:h-0.5 group-data-vertical/tabs:after:inset-y-0 group-data-vertical/tabs:after:-right-1 group-data-vertical/tabs:after:w-0.5 group-data-[variant=line]/tabs-list:aria-selected:after:opacity-100",
+        "after:absolute after:hidden after:rounded-full after:bg-brand after:opacity-0 after:transition-opacity group-data-[variant=line]/tabs-list:after:block group-data-horizontal/tabs:after:inset-x-0 group-data-horizontal/tabs:after:bottom-[-5px] group-data-horizontal/tabs:after:h-0.5 group-data-vertical/tabs:after:inset-y-0 group-data-vertical/tabs:after:-right-1 group-data-vertical/tabs:after:w-0.5 group-data-[variant=line]/tabs-list:aria-selected:after:opacity-100",
         "group-data-[variant=workspace]/tabs-list:h-7 group-data-[variant=workspace]/tabs-list:px-2 group-data-[variant=workspace]/tabs-list:after:hidden",
         className,
       )}
@@ -83,23 +83,10 @@ function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPr
   return (
     <TabsPrimitive.Content
       data-slot="tabs-content"
-      className={cn(
-        "flex min-h-0 flex-1 flex-col overflow-auto text-sm outline-none data-[state=inactive]:hidden",
-        className,
-      )}
+      className={cn("flex-1 text-sm outline-none", className)}
       {...props}
     />
   );
 }
 
-export { Tabs, TabsList, TabsTrigger, TabsContent, TabsCount };
-/** A count beside a tab label. */
-function TabsCount({ className, ...props }: React.ComponentProps<"span">) {
-  return (
-    <span
-      data-slot="tabs-count"
-      className={cn("text-2xs font-medium text-faint tabular-nums", className)}
-      {...props}
-    />
-  );
-}
+export { Tabs, TabsList, TabsTrigger, TabsContent };

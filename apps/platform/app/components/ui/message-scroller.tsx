@@ -1,6 +1,11 @@
+"use client";
+
+import { ArrowDown02Icon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import { MessageScroller as MessageScrollerPrimitive } from "@shadcn/react/message-scroller";
 import * as React from "react";
 
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 function MessageScrollerProvider(
@@ -50,9 +55,7 @@ function MessageScrollerContent({
     <MessageScrollerPrimitive.Content
       data-slot="message-scroller-content"
       className={cn(
-        virtualized
-          ? "relative w-full"
-          : "flex h-max min-h-full flex-col gap-8.5 px-3.5 pt-4.5 pb-2 md:px-5.5 md:pt-6.5",
+        virtualized ? "relative w-full" : "flex h-max min-h-full flex-col gap-4",
         className,
       )}
       {...props}
@@ -81,10 +84,48 @@ function MessageScrollerItem({
   );
 }
 
+function MessageScrollerButton({
+  direction = "end",
+  className,
+  children,
+  render,
+  variant = "secondary",
+  size = "icon-sm",
+  ...props
+}: React.ComponentProps<typeof MessageScrollerPrimitive.Button> &
+  Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
+  return (
+    <MessageScrollerPrimitive.Button
+      data-slot="message-scroller-button"
+      data-direction={direction}
+      data-variant={variant}
+      data-size={size}
+      direction={direction}
+      className={cn(
+        // Floats over the transcript (the Root is `relative`) and never reserves layout space.
+        "absolute inset-x-0 z-10 mx-auto shadow-float data-[active=false]:pointer-events-none data-[active=false]:opacity-0 data-[direction=end]:bottom-3 data-[direction=start]:top-3 data-[direction=start]:[&_svg]:rotate-180",
+        className,
+      )}
+      render={render ?? <Button variant={variant} size={size} />}
+      {...props}
+    >
+      {children ?? (
+        <>
+          <HugeiconsIcon icon={ArrowDown02Icon} strokeWidth={1.75} />
+          <span className="sr-only">
+            {direction === "end" ? "Scroll to end" : "Scroll to start"}
+          </span>
+        </>
+      )}
+    </MessageScrollerPrimitive.Button>
+  );
+}
+
 export {
   MessageScrollerProvider,
   MessageScroller,
   MessageScrollerViewport,
   MessageScrollerContent,
   MessageScrollerItem,
+  MessageScrollerButton,
 };

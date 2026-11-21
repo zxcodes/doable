@@ -11,6 +11,7 @@ function ItemGroup({
 }: React.ComponentProps<"div"> & { variant?: "default" | "surface" | "tray" }) {
   return (
     <div
+      role="list"
       data-slot="item-group"
       // A tray is a surface list tucked against the top of the surface below it (the
       // composer's queue), so its rows share the surface row treatment.
@@ -75,6 +76,36 @@ function Item({
   );
 }
 
+const itemMediaVariants = cva(
+  "flex shrink-0 items-center justify-center self-center group-has-data-[slot=item-description]/item:self-start group-has-data-[slot=item-description]/item:mt-0.5 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  {
+    variants: {
+      variant: {
+        default: "text-muted-foreground [&_svg:not([class*='size-'])]:size-4",
+        icon: "size-8 rounded-md bg-surface-sunken text-foreground [&_svg:not([class*='size-'])]:size-4",
+        avatar: "size-8 overflow-hidden rounded-full",
+      },
+    },
+    defaultVariants: { variant: "default" },
+  },
+);
+
+/** Leading mark of a row: icon, provider/harness mark or avatar. */
+function ItemMedia({
+  className,
+  variant = "default",
+  ...props
+}: React.ComponentProps<"div"> & VariantProps<typeof itemMediaVariants>) {
+  return (
+    <div
+      data-slot="item-media"
+      data-variant={variant}
+      className={cn(itemMediaVariants({ variant, className }))}
+      {...props}
+    />
+  );
+}
+
 function ItemContent({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -101,23 +132,10 @@ function ItemTitle({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function ItemDescription({ className, ...props }: React.ComponentProps<"p">) {
-  return (
-    <p
-      data-slot="item-description"
-      className={cn(
-        "line-clamp-2 text-left text-sm font-normal text-muted-foreground in-data-[density=compact]:text-xs [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
 function ItemActions({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div data-slot="item-actions" className={cn("flex items-center gap-2", className)} {...props} />
   );
 }
 
-export { Item, ItemContent, ItemActions, ItemGroup, ItemTitle, ItemDescription };
+export { Item, ItemContent, ItemActions, ItemGroup, ItemMedia, ItemTitle };

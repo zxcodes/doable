@@ -14,7 +14,6 @@ import { colorThemes as colorThemeOptions } from "@/components/theme-config";
 import { useTheme } from "@/components/theme-context";
 import { ThemeSwatch } from "@/components/theme-provider";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,6 +23,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
@@ -41,7 +41,12 @@ const themeOptions = [
   { value: "system", label: "System", icon: ComputerIcon },
 ] as const;
 
-export function NavUser({ user }: { user: { name: string; image: string | null } }) {
+export function NavUser({
+  user,
+}: {
+  /** `email` is the trigger's second line when the session carries it. */
+  user: { name: string; email?: string | null; image: string | null };
+}) {
   const { preference, setPreference, colorTheme, setColorTheme } = useTheme();
   const displayName = user.name;
   const avatarFallbackDelay = user.image ? 600 : undefined;
@@ -59,111 +64,119 @@ export function NavUser({ user }: { user: { name: string; image: string | null }
   });
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="lg"
-          className="w-full"
-          aria-label={`Account menu for ${displayName}`}
-        >
-          <Avatar size="sm">
-            <AvatarImage src={user.image ?? undefined} alt="" />
-            <AvatarFallback delayMs={avatarFallbackDelay}>
-              {getInitials(displayName)}
-            </AvatarFallback>
-          </Avatar>
-          <span className="min-w-0 flex-1 truncate text-left text-ui font-medium text-foreground">
-            {displayName}
-          </span>
-          <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={1.75} data-icon="inline-end" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        className="w-(--radix-dropdown-menu-trigger-width) min-w-56"
-        side="top"
-        align="end"
-        sideOffset={4}
-      >
-        <DropdownMenuLabel>
-          <Avatar size="sm">
-            <AvatarImage src={user.image ?? undefined} alt="" />
-            <AvatarFallback delayMs={avatarFallbackDelay}>
-              {getInitials(displayName)}
-            </AvatarFallback>
-          </Avatar>
-          <span className="truncate text-ui font-medium text-foreground">{displayName}</span>
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <div className="flex items-center justify-between gap-2">
-          <DropdownMenuLabel>
-            <HugeiconsIcon icon={Sun03Icon} strokeWidth={1.75} />
-            Mode
-          </DropdownMenuLabel>
-          <ToggleGroup
-            type="single"
-            variant="segmented"
-            size="theme"
-            value={preference}
-            aria-label="Mode"
-            onValueChange={(value) => {
-              const option = themeOptions.find((item) => item.value === value);
-              if (option) setPreference(option.value);
-            }}
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <SidebarMenuButton size="lg">
+              <Avatar size="sm">
+                {/* The name is visible beside it, so the picture is decorative. */}
+                <AvatarImage src={user.image ?? undefined} alt="" />
+                <AvatarFallback delayMs={avatarFallbackDelay}>
+                  {getInitials(displayName)}
+                </AvatarFallback>
+              </Avatar>
+              <div className="grid min-w-0 flex-1 text-left text-sm leading-tight">
+                <span className="truncate text-ui font-medium text-foreground">{displayName}</span>
+                {user.email ? (
+                  <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+                ) : null}
+              </div>
+              <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={1.75} className="ml-auto" />
+            </SidebarMenuButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            className="w-(--radix-dropdown-menu-trigger-width) min-w-56"
+            side="top"
+            align="end"
+            sideOffset={4}
           >
-            {themeOptions.map((option) => (
-              <ToggleGroupItem
-                key={option.value}
-                value={option.value}
-                aria-label={`${option.label} mode`}
+            <DropdownMenuLabel>
+              <Avatar size="sm">
+                <AvatarImage src={user.image ?? undefined} alt="" />
+                <AvatarFallback delayMs={avatarFallbackDelay}>
+                  {getInitials(displayName)}
+                </AvatarFallback>
+              </Avatar>
+              <span className="grid min-w-0 leading-tight">
+                <span className="truncate text-ui font-medium text-foreground">{displayName}</span>
+                {user.email && user.email !== displayName ? (
+                  <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+                ) : null}
+              </span>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <div className="flex items-center justify-between gap-2">
+              <DropdownMenuLabel>
+                <HugeiconsIcon icon={Sun03Icon} strokeWidth={1.75} />
+                Mode
+              </DropdownMenuLabel>
+              <ToggleGroup
+                type="single"
+                variant="segmented"
+                size="theme"
+                value={preference}
+                aria-label="Mode"
+                onValueChange={(value) => {
+                  const option = themeOptions.find((item) => item.value === value);
+                  if (option) setPreference(option.value);
+                }}
               >
-                <HugeiconsIcon icon={option.icon} strokeWidth={1.75} />
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <DropdownMenuLabel>
-            <HugeiconsIcon icon={PaintBoardIcon} strokeWidth={1.75} />
-            Theme
-          </DropdownMenuLabel>
-          <ToggleGroup
-            type="single"
-            variant="segmented"
-            size="theme"
-            className="max-md:grid max-md:w-full max-md:grid-cols-6"
-            value={colorTheme}
-            aria-label="Theme"
-            onValueChange={(value) => {
-              const option = colorThemeOptions.find((item) => item.value === value);
-              if (option) setColorTheme(option.value);
-            }}
-          >
-            {colorThemeOptions.map((option) => (
-              <ToggleGroupItem
-                key={option.value}
-                value={option.value}
-                aria-label={`${option.label} theme`}
-                title={option.label}
-                className="max-md:min-w-0"
+                {themeOptions.map((option) => (
+                  <ToggleGroupItem
+                    key={option.value}
+                    value={option.value}
+                    aria-label={`${option.label} mode`}
+                  >
+                    <HugeiconsIcon icon={option.icon} strokeWidth={1.75} />
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <DropdownMenuLabel>
+                <HugeiconsIcon icon={PaintBoardIcon} strokeWidth={1.75} />
+                Theme
+              </DropdownMenuLabel>
+              <ToggleGroup
+                type="single"
+                variant="segmented"
+                size="theme"
+                className="max-md:grid max-md:w-full max-md:grid-cols-7"
+                value={colorTheme}
+                aria-label="Theme"
+                onValueChange={(value) => {
+                  const option = colorThemeOptions.find((item) => item.value === value);
+                  if (option) setColorTheme(option.value);
+                }}
               >
-                <ThemeSwatch colorTheme={option.value} />
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </div>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuItem onSelect={() => signOut.mutate()} disabled={signOut.isPending}>
-            {signOut.isPending ? (
-              <Spinner />
-            ) : (
-              <HugeiconsIcon icon={Logout03Icon} strokeWidth={1.75} />
-            )}
-            Sign out
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+                {colorThemeOptions.map((option) => (
+                  <ToggleGroupItem
+                    key={option.value}
+                    value={option.value}
+                    aria-label={`${option.label} theme`}
+                    title={option.label}
+                    className="max-md:min-w-0"
+                  >
+                    <ThemeSwatch colorTheme={option.value} />
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </div>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuItem onSelect={() => signOut.mutate()} disabled={signOut.isPending}>
+                {signOut.isPending ? (
+                  <Spinner />
+                ) : (
+                  <HugeiconsIcon icon={Logout03Icon} strokeWidth={1.75} />
+                )}
+                Sign out
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SidebarMenuItem>
+    </SidebarMenu>
   );
 }

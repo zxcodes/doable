@@ -168,6 +168,17 @@ export default defineConfig({
         "shadcn/require-static-classes": "off",
       },
     },
+    {
+      // shadcn's InputGroup addon focuses its input on click, a mouse convenience; the input
+      // itself owns keyboard focus.
+      files: ["apps/platform/app/components/ui/input-group.tsx"],
+      rules: { "react-doctor/click-events-have-key-events": "off" },
+    },
+    {
+      // shadcn's ItemGroup is a role="list" div (upstream markup shared by every Item).
+      files: ["apps/platform/app/components/ui/item.tsx"],
+      rules: { "react-doctor/prefer-tag-over-role": "off" },
+    },
   ],
   ignorePatterns: [
     ".amp/**",

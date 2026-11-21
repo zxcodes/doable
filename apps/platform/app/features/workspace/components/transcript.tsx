@@ -1,16 +1,37 @@
-import { ArrowRight01Icon, Attachment01Icon, GithubIcon } from "@hugeicons/core-free-icons";
+import {
+  AlertCircleIcon,
+  CheckmarkCircle02Icon,
+  ChevronDown,
+  CircleIcon,
+  GithubIcon,
+  InformationCircleIcon,
+  RefreshIcon,
+  StopCircleIcon,
+} from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useEffect, useState } from "react";
-import Markdown, { type Components } from "react-markdown";
+import { useQuery } from "@tanstack/react-query";
+import { useParams } from "@tanstack/react-router";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 
-import { Attachment, AttachmentMedia } from "@/components/ui/attachment";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { CodeBlock, CodeBlockContent, CodeBlockHeader } from "@/components/ui/code-block";
-import { CopyButton } from "@/components/ui/copy-button";
-import { Message, MessageActions, MessageContent } from "@/components/ui/message";
+import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Marker, MarkerContent } from "@/components/ui/marker";
+import { Message, MessageContent } from "@/components/ui/message";
 import {
   MessageScroller,
+  MessageScrollerButton,
   MessageScrollerContent,
   MessageScrollerItem,
   MessageScrollerProvider,
@@ -20,68 +41,44 @@ import { Shimmer } from "@/components/ui/shimmer";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusMark } from "@/components/ui/status-mark";
-import {
-  ToolStep,
-  ToolStepMeta,
-  ToolStepTitle,
-  TraceCollapsible,
-  TraceCollapsibleContent,
-  TraceCollapsibleTrigger,
-} from "@/components/ui/trace";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-import type { ChatTurn, ComposerSubmission } from "../chat";
+import {
+  chatStartPhases,
+  useChatStartup,
+  type ChatStartPhase,
+  type ChatStartup,
+  type ChatTurn,
+  type ComposerSubmission,
+} from "../chat";
 import type { ProjectView } from "../model";
+import { projectQueryOptions } from "../queries";
 import { transcriptPlan, type TranscriptPlan } from "../transcript-plan";
 import {
-  formatSeconds,
+  formatDuration,
+  isToolActivity,
   questionPrompts,
-  stepLabel,
-  stepsSummary,
-  turnSteps,
-  type TurnStep,
+  type ToolActivityItem,
 } from "../turn-steps";
+import { workbenchQueries } from "../workbench.queries";
 import { ExposedApps } from "./exposed-apps";
-import { CodeFence } from "./markdown-blocks";
+import { MarkdownText } from "./markdown";
+import { MessageActionMenu } from "./message-actions";
+import { MessageDeliveryNote } from "./message-delivery-note";
+import { OwnerAttachments } from "./owner-attachments";
 import { PlanChecklist } from "./plan-checklist";
 import { QuestionForm } from "./question-form";
+import { ToolActivityGroupView, TurnWorkingFor } from "./tool-activity";
+import { TranscriptCard } from "./transcript-card";
 
-const STARTER_IDEAS = [
-  "A pre-order page for a bakery's Saturday bake",
-  "A ladder for our chess club that updates after each match",
-  "A calculator that splits rent by room size",
-];
 const column = "mx-auto w-full max-w-column";
 
-export function TranscriptStart({ onIdea }: { onIdea: (idea: string) => void }) {
+/** A thread with nothing in it yet reads as the new-thread greeting. */
+export function TranscriptStart() {
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto px-3.5 pt-4.5 pb-2 md:px-5.5 md:pt-6.5">
-      <div className={`${column} my-auto flex flex-col pb-12`}>
-        <h3 className="text-2xl font-semibold">What should we build?</h3>
-        <p className="mt-2.5 max-w-[46ch] text-sm text-muted-foreground">
-          Describe an app. The agent writes it, runs it in its own sandbox and shows it to you while
-          it works.
-        </p>
-        <ul className="mt-6.5 border-t">
-          {STARTER_IDEAS.map((idea) => (
-            <li key={idea} className="border-b">
-              <button
-                type="button"
-                className="flex min-h-11 w-full cursor-pointer items-center gap-2.5 px-0.5 py-2 text-left outline-none hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => onIdea(idea)}
-              >
-                <HugeiconsIcon
-                  icon={ArrowRight01Icon}
-                  strokeWidth={1.75}
-                  aria-hidden
-                  className="size-4 text-faint"
-                />
-                {idea}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto px-6 py-4 text-center">
+      <h2 className="text-2xl font-semibold tracking-tight">What are we building?</h2>
     </div>
   );
 }
@@ -100,153 +97,279 @@ export function TranscriptSkeleton() {
   );
 }
 
-const markdownComponents: Components = {
-  pre({ node }) {
-    const code = node?.children[0];
-    if (code?.type !== "element" || code.tagName !== "code") return null;
-    const language = String(code.properties.className ?? "").match(/\blanguage-(\S+)/)?.[1];
-    const source = code.children
-      .map((child) => (child.type === "text" ? child.value : ""))
-      .join("");
-    return <CodeFence code={source.replace(/\n$/, "")} language={language ?? "plaintext"} />;
-  },
-};
+type OwnerSegment = { start: number } & (
+  | { kind: "text"; text: string }
+  | { kind: "code"; language: string; code: string }
+);
 
-function Prose({ text }: { text: string }) {
-  return (
-    <div className="flex max-w-[62ch] min-w-0 flex-col gap-3 text-base leading-relaxed wrap-anywhere [&_a]:underline [&_ol]:list-decimal [&_ol]:pl-6 [&_pre]:overflow-auto [&_ul]:list-disc [&_ul]:pl-6">
-      <Markdown skipHtml disallowedElements={["img"]} components={markdownComponents}>
-        {text}
-      </Markdown>
-    </div>
-  );
+const FENCE = /^```([^\n`]*)\n([\s\S]*?)\n?```[ \t]*$/gmu;
+
+/** Fenced blocks read as code; the rest stays prose exactly as typed. */
+function ownerSegments(text: string): OwnerSegment[] {
+  const segments: OwnerSegment[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(FENCE)) {
+    const before = text.slice(cursor, match.index).replace(/\n$/, "");
+    if (before.trim()) segments.push({ start: cursor, kind: "text", text: before });
+    segments.push({
+      start: match.index,
+      kind: "code",
+      language: match[1]?.trim() || "plaintext",
+      code: match[2] ?? "",
+    });
+    cursor = match.index + match[0].length;
+  }
+  const rest = text.slice(cursor).replace(/^\n/, "");
+  if (rest.trim()) segments.push({ start: cursor, kind: "text", text: rest });
+  return segments.length ? segments : [{ start: 0, kind: "text", text }];
 }
 
-function StepRow({ step, expanded }: { step: TurnStep; expanded?: boolean }) {
-  const lines = step.diff?.split("\n") ?? [];
-  const added = lines.filter((line) => line.startsWith("+")).length;
-  const removed = lines.filter((line) => line.startsWith("-")).length;
+/** Owner prose stays literal: line breaks kept, fences as code blocks. */
+function OwnerText({ text }: { text: string }) {
   return (
-    <ToolStep>
-      <StatusMark
-        status={step.status}
-        size="sm"
-        tone={step.status === "working" ? "ink" : "faint"}
-      />
-      <ToolStepTitle>
-        <span className={cn(step.status === "failed" && "text-destructive")}>
-          {stepLabel(step)} <code>{step.target}</code>
-        </span>
-      </ToolStepTitle>
-      {added > 0 ? <span className="font-mono text-2xs text-success">+{added}</span> : null}
-      {removed > 0 ? <span className="font-mono text-2xs text-destructive">−{removed}</span> : null}
-      {step.exitCode ? (
-        <span className="text-xs text-destructive">exit {step.exitCode}</span>
-      ) : null}
-      <ToolStepMeta>
-        {step.durationMs !== undefined ? formatSeconds(step.durationMs) : ""}
-      </ToolStepMeta>
-      {expanded !== undefined ? (
-        <HugeiconsIcon
-          icon={ArrowRight01Icon}
-          strokeWidth={1.75}
-          aria-hidden
-          className={cn("size-3 shrink-0 text-faint", expanded && "rotate-90")}
-        />
-      ) : null}
-    </ToolStep>
-  );
-}
-
-function Step({ step }: { step: TurnStep }) {
-  const [open, setOpen] = useState(false);
-  const detail = step.diff || step.output;
-  if (!detail) return <StepRow step={step} />;
-  return (
-    <TraceCollapsible open={open} onOpenChange={setOpen}>
-      <button
-        type="button"
-        aria-expanded={open}
-        className="w-full cursor-pointer text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={() => setOpen(!open)}
-      >
-        <StepRow step={step} expanded={open} />
-      </button>
-      {open ? (
-        <CodeBlock size="sm" className="my-1.5">
-          <CodeBlockHeader
-            label={step.diff ? "Diff" : step.status === "working" ? "Output so far" : "Output"}
-            code={detail}
-          />
-          <CodeBlockContent wrap className="max-h-52">
-            {detail}
-          </CodeBlockContent>
-        </CodeBlock>
-      ) : null}
-    </TraceCollapsible>
-  );
-}
-
-function ToolGroup({ steps, live }: { steps: TurnStep[]; live: boolean }) {
-  const [override, setOverride] = useState<{ open: boolean; live: boolean }>();
-  const running = steps.find((step) => step.status === "working");
-  const failed = steps.filter((step) => step.status === "failed").length;
-  return (
-    <TraceCollapsible
-      open={override?.live === live ? override.open : live}
-      onOpenChange={(open) => setOverride({ open, live })}
-    >
-      <TraceCollapsibleTrigger>
-        {running && live ? (
-          <Shimmer>
-            {stepLabel(running)} {running.target}
-          </Shimmer>
+    <div className="flex min-w-0 flex-col gap-2">
+      {ownerSegments(text).map((segment) => {
+        // A segment's position in the message is its stable identity.
+        const key = segment.start;
+        return segment.kind === "text" ? (
+          <p key={key} className="whitespace-pre-wrap wrap-anywhere">
+            {segment.text}
+          </p>
         ) : (
-          stepsSummary(steps)
-        )}
-        {failed ? <span className="text-destructive"> · {failed} failed</span> : null}
-      </TraceCollapsibleTrigger>
-      <TraceCollapsibleContent>
-        {steps.map((step) => (
-          <Step key={step.id} step={step} />
-        ))}
-      </TraceCollapsibleContent>
-    </TraceCollapsible>
-  );
-}
-
-function Working({ since }: { since: string }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const seconds = Math.floor(Math.max(0, now - Date.parse(since)) / 1000);
-  const elapsed = seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
-  return (
-    <div className="flex items-center gap-2 text-ui text-muted-foreground">
-      {seconds >= 10 ? (
-        <Shimmer>{`Working for ${elapsed}`}</Shimmer>
-      ) : (
-        <span
-          role="status"
-          aria-label="Working"
-          className="size-2 rounded-full bg-muted-foreground motion-safe:animate-pulse"
-        />
-      )}
+          <CodeBlock key={key} size="sm">
+            <CodeBlockContent
+              wrap
+              language={segment.language}
+              code={segment.code}
+              className="max-h-80"
+            />
+          </CodeBlock>
+        );
+      })}
     </div>
   );
 }
+
+function OwnerMessage({
+  prompt,
+  attachments,
+  createdAt,
+  deliveryState,
+}: ComposerSubmission & {
+  /** Set once the message is in the journal; its actions are offered only then. */
+  createdAt?: string;
+  deliveryState?: ReactNode;
+}) {
+  return (
+    <Message align="end">
+      <MessageContent>
+        {attachments?.length ? <OwnerAttachments attachments={attachments} /> : null}
+        {prompt ? (
+          <Bubble variant="secondary">
+            <BubbleContent>
+              <OwnerText text={prompt} />
+            </BubbleContent>
+          </Bubble>
+        ) : null}
+        {createdAt && prompt ? (
+          <MessageActionMenu createdAt={createdAt} copyValue={prompt} copyLabel="Copy message" />
+        ) : null}
+        {deliveryState}
+      </MessageContent>
+    </Message>
+  );
+}
+
+/** `18s`, only from what the transcript measured for the turn. */
+function TurnMetaText({ turn }: { turn: ChatTurn }) {
+  if (!turn.endedAt) return null;
+  const duration = Date.parse(turn.endedAt) - Date.parse(turn.startedAt);
+  if (!Number.isFinite(duration) || duration < 0) return null;
+  return (
+    <span className="flex items-center gap-1.5 font-normal tabular-nums">
+      <span aria-hidden="true">·</span>
+      <span title="Turn duration">{formatDuration(duration)}</span>
+    </span>
+  );
+}
+
+function AssistantMessage({
+  item,
+  meta,
+  onOpenPreview,
+  previewOrigin,
+}: {
+  item: Extract<ChatTurn["items"][number], { kind: "assistant_message" }>;
+  meta?: ReactNode;
+  onOpenPreview?: () => void;
+  previewOrigin?: string;
+}) {
+  return (
+    <Message>
+      <MessageContent>
+        <Bubble variant="ghost">
+          <BubbleContent>
+            <MarkdownText
+              text={item.text}
+              previewOrigin={previewOrigin}
+              onOpenPreview={onOpenPreview}
+            />
+          </BubbleContent>
+        </Bubble>
+        {!item.streaming && item.text.trim() ? (
+          <MessageActionMenu
+            createdAt={item.createdAt}
+            meta={meta}
+            copyValue={item.text}
+            copyLabel="Copy response"
+          />
+        ) : null}
+      </MessageContent>
+    </Message>
+  );
+}
+
+/** Summarize only the first line; disclosure keeps the complete diagnostic. */
+function TranscriptNotice({
+  notice,
+  action,
+  icon,
+  tone,
+}: {
+  notice: string;
+  /** One recovery action, shown before Details. */
+  action?: ReactNode;
+  icon: ComponentProps<typeof HugeiconsIcon>["icon"];
+  tone: "neutral" | "warning" | "danger";
+}) {
+  const firstLine = notice.trim().split(/\r?\n/u)[0] ?? notice;
+  const characters = Array.from(firstLine);
+  const summary = characters.length > 200 ? `${characters.slice(0, 200).join("")}…` : firstLine;
+  const disclosed = summary !== notice.trim() ? notice : undefined;
+  const marker = (
+    <Marker variant="notice" tone={tone}>
+      <HugeiconsIcon icon={icon} strokeWidth={1.75} className="shrink-0" aria-hidden />
+      <MarkerContent>
+        {tone === "warning" ? <span className="sr-only">Warning: </span> : null}
+        {disclosed === undefined ? notice : summary}
+      </MarkerContent>
+    </Marker>
+  );
+  if (!disclosed && !action) return marker;
+  return (
+    <Collapsible className="flex min-w-0 flex-col gap-1">
+      {marker}
+      <div className="flex flex-wrap items-center gap-1">
+        {action}
+        {disclosed ? (
+          <CollapsibleTrigger asChild>
+            <Button variant="ghost" size="xs">
+              <HugeiconsIcon icon={ChevronDown} strokeWidth={1.75} data-icon="inline-start" />
+              Details
+            </Button>
+          </CollapsibleTrigger>
+        ) : null}
+      </div>
+      {disclosed ? (
+        <CollapsibleContent>
+          <CodeBlock size="sm">
+            <CodeBlockContent wrap language="plaintext" code={disclosed} className="max-h-64" />
+          </CodeBlock>
+        </CollapsibleContent>
+      ) : null}
+    </Collapsible>
+  );
+}
+
+/** Retry names why it is unavailable in its tooltip, like the message actions. */
+function RetryTurnButton({
+  onRetry,
+  disabledReason,
+}: {
+  onRetry: () => void;
+  disabledReason?: string;
+}) {
+  const button = (
+    <Button variant="ghost" size="xs" disabled={Boolean(disabledReason)} onClick={onRetry}>
+      <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} data-icon="inline-start" />
+      Retry
+    </Button>
+  );
+  if (!disabledReason) return button;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent side="bottom">{disabledReason}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+const boundaries = {
+  failed: {
+    label: "Turn failed",
+    mark: AlertCircleIcon,
+    tone: "danger",
+    icon: AlertCircleIcon,
+    fallback: "The agent could not finish this turn.",
+  },
+  stopped: {
+    label: "Interrupted",
+    mark: StopCircleIcon,
+    tone: "neutral",
+    icon: InformationCircleIcon,
+    fallback: "Interrupted",
+  },
+} as const;
+
+/** A stopped or failed turn ends on a separator, then its notice and Retry. */
+function TurnBoundary({
+  outcome,
+  onRetryTurn,
+}: {
+  outcome: NonNullable<ChatTurn["outcome"]>;
+  onRetryTurn?: () => void;
+}) {
+  if (outcome.status !== "stopped" && outcome.status !== "failed") return null;
+  const boundary = boundaries[outcome.status];
+  const error = outcome.status === "failed" ? outcome.text.trim() : "";
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <Marker variant="separator" tone={boundary.tone} role="separator">
+        <MarkerContent className="flex items-center gap-1.5">
+          <HugeiconsIcon icon={boundary.mark} strokeWidth={1.75} aria-hidden />
+          {boundary.label}
+        </MarkerContent>
+      </Marker>
+      {error || onRetryTurn ? (
+        <TranscriptNotice
+          notice={error || boundary.fallback}
+          tone={boundary.tone}
+          icon={boundary.icon}
+          action={onRetryTurn ? <RetryTurnButton onRetry={onRetryTurn} /> : undefined}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+type TurnChunk =
+  | {
+      type: "prose";
+      id: string;
+      item: Extract<ChatTurn["items"][number], { kind: "assistant_message" }>;
+    }
+  | { type: "tools"; id: string; steps: ToolActivityItem[]; endedAt?: string }
+  | { type: "plan"; id: string; plan: TranscriptPlan }
+  | { type: "question"; id: string; prompts: NonNullable<ReturnType<typeof questionPrompts>> };
 
 function turnChunks(turn: ChatTurn) {
-  const chunks: (
-    | { type: "prose"; id: string; text: string }
-    | { type: "tools"; id: string; steps: TurnStep[] }
-    | { type: "plan"; id: string; plan: TranscriptPlan }
-    | { type: "question"; id: string; prompts: NonNullable<ReturnType<typeof questionPrompts>> }
-  )[] = [];
-  let checklist: Extract<(typeof chunks)[number], { type: "plan" }> | undefined;
+  const chunks: TurnChunk[] = [];
+  let checklist: Extract<TurnChunk, { type: "plan" }> | undefined;
   for (const item of turn.items) {
+    const previous = chunks.at(-1);
+    // A run of tool work ends where the turn's next recorded item begins.
+    if (previous?.type === "tools" && !previous.endedAt && !isToolActivity(item))
+      previous.endedAt = item.createdAt;
     const plan = transcriptPlan(item);
     if (plan) {
       if (checklist) checklist.plan = plan;
@@ -258,23 +381,21 @@ function turnChunks(turn: ChatTurn) {
     }
     const prompts = questionPrompts(item);
     if (prompts) {
+      if (previous?.type === "tools" && !previous.endedAt) previous.endedAt = item.createdAt;
       chunks.push({ type: "question", id: item.id, prompts });
       continue;
     }
     if (item.kind === "assistant_message") {
-      if (item.text.trim()) chunks.push({ type: "prose", id: item.id, text: item.text });
-    } else {
-      const steps = turnSteps([item], turn.durations);
-      if (!steps.length) continue;
-      const previous = chunks.at(-1);
-      if (previous?.type === "tools") previous.steps.push(...steps);
-      else chunks.push({ type: "tools", id: item.id, steps });
+      if (item.text.trim()) chunks.push({ type: "prose", id: item.id, item });
+    } else if (isToolActivity(item)) {
+      if (previous?.type === "tools" && !previous.endedAt) previous.steps.push(item);
+      else chunks.push({ type: "tools", id: item.id, steps: [item] });
     }
   }
+  const last = chunks.at(-1);
+  if (last?.type === "tools" && !last.endedAt) last.endedAt = turn.endedAt;
   return chunks;
 }
-
-const formatReset = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 // Tool text locates the card. It never supplies the GitHub URL or proves a push.
 const pushCommand =
@@ -298,36 +419,28 @@ function findPush(turns: ChatTurn[], repository?: string, sha?: string) {
   return push;
 }
 
+/** The verified public repository: GitHub mark, owner/name to GitHub, the pushed commit. */
 function RepositoryCard({ repository, sha }: { repository: string; sha: string }) {
-  const url = `https://github.com/${repository}`;
   return (
-    <div className="flex min-w-0 items-start gap-2.5 rounded-control bg-card px-3 py-2.5 shadow-panel">
-      <HugeiconsIcon icon={GithubIcon} strokeWidth={1.75} className="mt-0.5 size-4 shrink-0" />
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <a
-            className="font-mono text-xs font-semibold wrap-anywhere hover:underline"
-            href={url}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {repository}
-          </a>
-          <span className="text-2xs text-muted-foreground">Public</span>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Pushed to GitHub ·{" "}
-          <a
-            className="font-mono hover:underline"
-            href={`${url}/commit/${sha}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {sha.slice(0, 7)}
-          </a>
-        </p>
-      </div>
-    </div>
+    <TranscriptCard
+      mark={<HugeiconsIcon icon={GithubIcon} strokeWidth={1.75} className="size-4 shrink-0" />}
+      title={repository}
+      titleLink={
+        <a href={`https://github.com/${repository}`} target="_blank" rel="noreferrer">
+          {repository}
+        </a>
+      }
+      detail={`Public · Pushed ${sha.slice(0, 7)}`}
+    />
+  );
+}
+
+/** Nothing of the reply has arrived yet: the latest output is the owner's own message. */
+function awaitingFirstOutput(turn: ChatTurn) {
+  let latest: ChatTurn["items"][number] | undefined;
+  for (const item of turn.items) if (item.kind !== "user_message") latest = item;
+  return (
+    !latest || (latest.kind === "assistant_message" && latest.streaming && !latest.text.trim())
   );
 }
 
@@ -336,23 +449,37 @@ function TurnContent({
   retry,
   push,
   onAnswer,
+  onOpenPreview,
+  previewOrigin,
 }: {
   turn: ChatTurn;
   retry?: () => void;
   push?: { commandId: string; repository: string; sha: string };
   onAnswer?: (answer: string) => void;
+  onOpenPreview?: () => void;
+  previewOrigin?: string;
 }) {
   const chunks = turnChunks(turn);
   const outcome = turn.outcome;
   let lastQuestionId: string | undefined;
-  for (const chunk of chunks) if (chunk.type === "question") lastQuestionId = chunk.id;
-  const reply = chunks
-    .flatMap((chunk) => (chunk.type === "prose" ? [chunk.text] : []))
-    .join("\n\n");
+  let lastProseId: string | undefined;
+  for (const chunk of chunks) {
+    if (chunk.type === "question") lastQuestionId = chunk.id;
+    if (chunk.type === "prose") lastProseId = chunk.id;
+  }
   return (
     <div className="mt-4.5 flex min-w-0 flex-col gap-3">
-      {chunks.map((chunk, index) => {
-        if (chunk.type === "prose") return <Prose key={chunk.id} text={chunk.text} />;
+      {chunks.map((chunk) => {
+        if (chunk.type === "prose")
+          return (
+            <AssistantMessage
+              key={chunk.id}
+              item={chunk.item}
+              meta={outcome && chunk.id === lastProseId ? <TurnMetaText turn={turn} /> : undefined}
+              onOpenPreview={onOpenPreview}
+              previewOrigin={previewOrigin}
+            />
+          );
         if (chunk.type === "plan")
           return chunk.plan.steps.length ? (
             <PlanChecklist key={chunk.id} plan={chunk.plan} />
@@ -369,90 +496,140 @@ function TurnContent({
           );
         return (
           <div key={chunk.id} className="flex min-w-0 flex-col gap-2">
-            <ToolGroup
-              steps={chunk.steps}
-              live={
-                !outcome &&
-                (index === chunks.length - 1 ||
-                  chunk.steps.some((step) => step.status === "failed"))
-              }
-            />
+            <ToolActivityGroupView items={chunk.steps} endedAt={chunk.endedAt} />
             {push && chunk.steps.some((step) => step.id === push.commandId) ? (
               <RepositoryCard repository={push.repository} sha={push.sha} />
             ) : null}
           </div>
         );
       })}
-      {!outcome ? <Working since={turn.startedAt} /> : null}
-      {outcome && reply ? (
-        <Message>
-          <MessageActions>
-            <CopyButton value={reply} label="Copy reply" tooltip />
-          </MessageActions>
-        </Message>
-      ) : null}
-      {outcome?.status === "stopped" ? (
-        <p className="text-ui text-muted-foreground">
-          You stopped the agent. The edits it made are still in the sandbox.
-        </p>
-      ) : null}
-      {outcome?.status === "failed" ? (
-        <div role="alert" className="flex items-center gap-2 text-ui text-destructive">
-          <StatusMark status="failed" size="sm" />
-          <p className="min-w-0 flex-1 wrap-anywhere">{outcome.text}</p>
-          {retry ? (
-            <Button type="button" variant="outline" size="xs" onClick={retry}>
-              Try again
-            </Button>
-          ) : null}
+      {!outcome ? (
+        <div className="flex h-6 w-full items-center justify-start gap-2.5">
+          {awaitingFirstOutput(turn) ? <Spinner variant="dot" aria-label="Agent working" /> : null}
+          <TurnWorkingFor since={turn.startedAt} />
         </div>
       ) : null}
+      {outcome ? <TurnBoundary outcome={outcome} onRetryTurn={retry} /> : null}
     </div>
   );
 }
 
 export type Delivery = ComposerSubmission &
-  ({ state: "sending" } | { state: "failed"; error: string });
+  (
+    | { state: "sending" }
+    | {
+        state: "failed";
+        error: string;
+        /** The sandbox refused it, so it never ran; otherwise it may have arrived. */
+        refused?: boolean;
+        retry?: () => void;
+        /** Absent where nothing local holds the message (the new-thread page). */
+        discard?: () => void;
+      }
+    | { state: "unconfirmed"; error: string; retry?: () => void }
+  );
 
-function OwnerMessage({ prompt, attachments }: ComposerSubmission) {
+/**
+ * A send this page still owns that the sandbox did not confirm or refused, on the message's own
+ * bubble. Nothing resends automatically: Retry sends it again, Discard asks first, Edit message
+ * puts the text back in the composer.
+ */
+function FailedSendState({
+  delivery,
+  onEditMessage,
+}: {
+  delivery: Extract<Delivery, { state: "failed" }>;
+  onEditMessage?: (prompt: string) => void;
+}) {
+  const [discarding, setDiscarding] = useState(false);
+  const { refused = false, discard } = delivery;
+  const discardButton = discard ? (
+    <Button size="xs" variant="ghost" onClick={() => setDiscarding(true)}>
+      Discard
+    </Button>
+  ) : null;
   return (
-    <Message align="end">
-      <MessageContent>
-        {attachments?.length ? (
-          <div
-            className="flex max-w-full flex-wrap justify-end gap-2"
-            aria-label="Sent attachments"
+    <>
+      {refused ? (
+        <MessageDeliveryNote label="Not sent" detail={delivery.error}>
+          {onEditMessage ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                onEditMessage(delivery.prompt);
+                discard?.();
+              }}
+            >
+              Edit message
+            </Button>
+          ) : null}
+          {discardButton}
+        </MessageDeliveryNote>
+      ) : (
+        <MessageDeliveryNote label="Delivery unconfirmed" detail={delivery.error}>
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={!delivery.retry}
+            onClick={() => delivery.retry?.()}
           >
-            {attachments.map((file) => (
-              <Attachment key={file.id} size="xs">
-                <AttachmentMedia>
-                  <HugeiconsIcon icon={Attachment01Icon} strokeWidth={1.75} />
-                </AttachmentMedia>
-                <span
-                  data-slot="attachment-content"
-                  className="max-w-48 truncate"
-                  title={file.name}
-                >
-                  {file.name}
-                </span>
-              </Attachment>
-            ))}
-          </div>
-        ) : null}
-        {prompt ? (
-          <>
-            <Bubble align="end">
-              <BubbleContent>{prompt}</BubbleContent>
-            </Bubble>
-            <MessageActions>
-              <CopyButton value={prompt} label="Copy message" tooltip />
-            </MessageActions>
-          </>
-        ) : null}
-      </MessageContent>
-    </Message>
+            Retry
+          </Button>
+          {discardButton}
+        </MessageDeliveryNote>
+      )}
+      <AlertDialog open={discarding} onOpenChange={setDiscarding}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard this saved message?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {refused
+                ? "This removes the message that was not sent, with its attachments. Your current draft stays."
+                : "This removes only the local recovery copy, not your current draft. If the server already accepted the message, it will still run and appear in the thread."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep message</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                setDiscarding(false);
+                discard?.();
+              }}
+            >
+              Discard
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }
+
+function DeliveryState({
+  delivery,
+  onEditMessage,
+}: {
+  delivery: Delivery;
+  onEditMessage?: (prompt: string) => void;
+}) {
+  if (delivery.state === "failed")
+    return <FailedSendState delivery={delivery} onEditMessage={onEditMessage} />;
+  if (delivery.state === "unconfirmed")
+    return (
+      <MessageDeliveryNote label="Creation unconfirmed" detail={delivery.error}>
+        {delivery.retry ? (
+          <Button size="xs" variant="ghost" onClick={delivery.retry}>
+            Retry
+          </Button>
+        ) : null}
+      </MessageDeliveryNote>
+    );
+  return null;
+}
+
+const formatReset = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 function ProviderLimitNotice({ until }: { until: string }) {
   return (
@@ -469,6 +646,147 @@ function ProviderLimitNotice({ until }: { until: string }) {
   );
 }
 
+const startSteps = {
+  reserving: "Reserving a sandbox",
+  loading: "Loading the toolchain",
+  starting: "Starting",
+} satisfies Record<ChatStartPhase, string>;
+
+/** The current step's turning ring; reduced motion leaves it still. */
+const currentRing: ComponentProps<typeof HugeiconsIcon>["icon"] = [
+  [
+    "circle",
+    { key: "ring", cx: 12, cy: 12, r: 9, stroke: "currentColor", strokeDasharray: "3.5 3" },
+  ],
+];
+
+const wholeSeconds = (ms: number) => formatDuration(Math.max(0, Math.floor(ms / 1000)) * 1000);
+
+/** A clock for live elapsed time; it ticks only while `active`. */
+function useSecondClock(active: boolean) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+/**
+ * The sandbox start as the readiness probe reported it. A step is done only once the server
+ * reported a later phase (or readiness); a server that names no phase keeps the single label.
+ */
+function WorkspaceStarting({ sending }: { sending: boolean }) {
+  const projectId = useParams({ strict: false, select: (params) => params.projectId });
+  const startup = useChatStartup(projectId);
+  const agent = useQuery({
+    ...projectQueryOptions(projectId ?? ""),
+    enabled: false,
+    select: (project) => project?.agent,
+  }).data;
+  if (!startup || !chatStartPhases.some((phase) => startup.seen[phase] !== undefined))
+    return (
+      <div className={`${column} flex h-6 items-center justify-start gap-2.5`}>
+        <Spinner variant="dot" aria-label="Starting workspace" />
+        <Shimmer data-workspace-starting>Starting workspace</Shimmer>
+      </div>
+    );
+  return (
+    <StartingChecklist
+      startup={startup}
+      agentName={agent === "codex" ? "Codex" : "Claude"}
+      sending={sending}
+    />
+  );
+}
+
+function StartingChecklist({
+  startup,
+  agentName,
+  sending,
+}: {
+  startup: ChatStartup;
+  agentName: string;
+  sending: boolean;
+}) {
+  const current = startup.ready
+    ? chatStartPhases.length
+    : startup.phase
+      ? chatStartPhases.indexOf(startup.phase)
+      : -1;
+  const now = useSecondClock(current < chatStartPhases.length);
+  const label = (phase: ChatStartPhase) =>
+    phase === "starting" ? `${startSteps.starting} ${agentName}` : startSteps[phase];
+  const currentPhase = chatStartPhases[current];
+  return (
+    <div className={`${column} flex flex-col gap-2`}>
+      <div
+        role="status"
+        aria-label={currentPhase ? `Starting workspace: ${label(currentPhase)}` : "Workspace ready"}
+        className="flex flex-col gap-1.5 rounded-panel bg-surface-sunken px-3.5 py-3 shadow-inset"
+      >
+        {chatStartPhases.map((phase, index) => {
+          const since = startup.seen[phase];
+          const next = startup.seen[chatStartPhases[index + 1] ?? "ready"];
+          const state = index < current ? "done" : index === current ? "current" : "todo";
+          return (
+            <div
+              key={phase}
+              data-state={state}
+              className={cn(
+                "flex items-center gap-2.5 text-ui",
+                state === "todo" && "text-faint-foreground",
+              )}
+            >
+              {state === "done" ? (
+                <HugeiconsIcon
+                  icon={CheckmarkCircle02Icon}
+                  strokeWidth={1.75}
+                  className="size-3.5 shrink-0 text-success"
+                  aria-hidden
+                />
+              ) : state === "current" ? (
+                <HugeiconsIcon
+                  icon={currentRing}
+                  strokeWidth={1.75}
+                  className="size-3.5 shrink-0 text-brand motion-safe:animate-[spin_3.5s_linear_infinite]"
+                  aria-hidden
+                />
+              ) : (
+                <HugeiconsIcon
+                  icon={CircleIcon}
+                  strokeWidth={1.75}
+                  className="size-3.5 shrink-0 opacity-50"
+                  aria-hidden
+                />
+              )}
+              {state === "current" ? (
+                <Shimmer data-workspace-starting>{label(phase)}</Shimmer>
+              ) : (
+                <span>{label(phase)}</span>
+              )}
+              {state === "done" && since !== undefined && next !== undefined ? (
+                <span className="ml-auto text-xs text-faint-foreground tabular-nums">
+                  {wholeSeconds(next - since)}
+                </span>
+              ) : state === "current" && since !== undefined ? (
+                <span aria-hidden className="ml-auto text-xs text-faint-foreground tabular-nums">
+                  {wholeSeconds(now - since)}
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        New apps take about half a minute to start.
+        {sending ? " Your message sends as soon as the sandbox is ready." : null}
+      </p>
+    </div>
+  );
+}
+
 export function Transcript({
   turns,
   preview,
@@ -479,6 +797,7 @@ export function Transcript({
   starting,
   onRetry,
   onAnswer,
+  onEditMessage,
   error,
 }: {
   turns: ChatTurn[];
@@ -490,82 +809,93 @@ export function Transcript({
   starting?: boolean;
   onRetry?: (input: ComposerSubmission) => void;
   onAnswer?: (input: ComposerSubmission) => void;
+  /** Puts a message that was not sent back in the composer. */
+  onEditMessage?: (prompt: string) => void;
   error?: string;
 }) {
   const push = findPush(turns, repository, repositorySha);
+  // The cached preview link, read without fetching: links to its origin open in Preview.
+  const previewLink = useQuery({
+    ...workbenchQueries.preview(preview?.projectId ?? "", false),
+  });
+  const previewUrl = preview ? previewLink.data?.url : null;
+  const previewOrigin = previewUrl ? new URL(previewUrl).origin : undefined;
+  const latest = turns.at(-1);
+  const waiting = !!delivery && delivery.state === "sending" && (!latest || !!latest.outcome);
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <MessageScroller>
         <MessageScrollerViewport aria-label="Transcript">
-          <MessageScrollerContent>
-            {turns.map((turn, index) => {
-              const last = index === turns.length - 1;
-              return (
-                <MessageScrollerItem
-                  key={turn.id}
-                  messageId={turn.id}
-                  scrollAnchor={last && !delivery}
-                >
-                  <article className={column}>
-                    <OwnerMessage {...turn} />
-                    <TurnContent
-                      turn={turn}
-                      onAnswer={
-                        last && onAnswer
-                          ? (prompt) => onAnswer({ prompt, model: turn.model, effort: turn.effort })
-                          : undefined
-                      }
-                      retry={
-                        last && onRetry
-                          ? () => {
-                              const { prompt, model, effort, attachments } = turn;
-                              onRetry({ prompt, model, effort, attachments });
-                            }
-                          : undefined
-                      }
-                      push={push?.turnId === turn.id ? push : undefined}
-                    />
-                    {preview && turn.exposedApps?.length ? (
-                      <ExposedApps
-                        apps={turn.exposedApps}
-                        projectId={preview.projectId}
-                        onPreview={preview.open}
+          <div className="px-3.5 pt-4.5 pb-2 md:px-5.5 md:pt-6.5">
+            <MessageScrollerContent>
+              {turns.map((turn, index) => {
+                const last = index === turns.length - 1;
+                return (
+                  <MessageScrollerItem
+                    key={turn.id}
+                    messageId={turn.id}
+                    scrollAnchor={last && !delivery}
+                  >
+                    {/* Turns sit farther apart than the rows within them. */}
+                    <article className={cn(column, index > 0 && "pt-4.5")}>
+                      <OwnerMessage {...turn} createdAt={turn.startedAt} />
+                      <TurnContent
+                        turn={turn}
+                        onOpenPreview={preview?.open}
+                        previewOrigin={previewOrigin}
+                        onAnswer={
+                          last && onAnswer
+                            ? (prompt) =>
+                                onAnswer({ prompt, model: turn.model, effort: turn.effort })
+                            : undefined
+                        }
+                        retry={
+                          last && onRetry && turn.outcome?.status === "failed"
+                            ? () => {
+                                const { prompt, model, effort, attachments } = turn;
+                                onRetry({ prompt, model, effort, attachments });
+                              }
+                            : undefined
+                        }
+                        push={push?.turnId === turn.id ? push : undefined}
                       />
+                      {preview && turn.exposedApps?.length ? (
+                        <ExposedApps apps={turn.exposedApps} onPreview={preview.open} />
+                      ) : null}
+                    </article>
+                  </MessageScrollerItem>
+                );
+              })}
+              {delivery ? (
+                <MessageScrollerItem messageId="delivery" scrollAnchor>
+                  <article
+                    className={cn(column, turns.length > 0 && "pt-4.5", "flex flex-col gap-3")}
+                  >
+                    <OwnerMessage
+                      {...delivery}
+                      deliveryState={
+                        <DeliveryState delivery={delivery} onEditMessage={onEditMessage} />
+                      }
+                    />
+                    {waiting && !starting ? (
+                      <div className="flex h-6 w-full items-center justify-start gap-2.5">
+                        <Spinner variant="dot" aria-label="Agent working" />
+                      </div>
                     ) : null}
                   </article>
                 </MessageScrollerItem>
-              );
-            })}
-            {delivery ? (
-              <MessageScrollerItem messageId="delivery" scrollAnchor>
-                <article className={`${column} flex flex-col gap-1.5`}>
-                  <OwnerMessage {...delivery} />
-                  {delivery.state === "failed" ? (
-                    <p role="alert" className="self-end text-right text-xs text-destructive">
-                      {delivery.error}
-                    </p>
-                  ) : !starting ? (
-                    <span className="self-end text-xs">
-                      <Shimmer>Sending</Shimmer>
-                    </span>
-                  ) : null}
-                </article>
-              </MessageScrollerItem>
-            ) : null}
-            {starting ? (
-              <div className={`${column} flex h-6 items-center justify-start gap-2.5`}>
-                <Spinner variant="dot" aria-label="Starting workspace" />
-                <Shimmer data-workspace-starting>Starting workspace</Shimmer>
-              </div>
-            ) : null}
-            {error ? (
-              <p role="alert" className={`${column} text-ui text-destructive`}>
-                {error}
-              </p>
-            ) : null}
-            {limit ? <ProviderLimitNotice until={limit.until} /> : null}
-          </MessageScrollerContent>
+              ) : null}
+              {starting ? <WorkspaceStarting sending={!!delivery} /> : null}
+              {error ? (
+                <div className={column}>
+                  <TranscriptNotice notice={error} tone="danger" icon={AlertCircleIcon} />
+                </div>
+              ) : null}
+              {limit ? <ProviderLimitNotice until={limit.until} /> : null}
+            </MessageScrollerContent>
+          </div>
         </MessageScrollerViewport>
+        <MessageScrollerButton aria-label="Scroll to latest" />
       </MessageScroller>
     </MessageScrollerProvider>
   );

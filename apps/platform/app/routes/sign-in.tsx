@@ -1,11 +1,16 @@
 import { GithubIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect, useHydrated } from "@tanstack/react-router";
 import { z } from "zod";
 
+import { BrandMark } from "@/components/brand-mark";
+import { MAIN_CONTENT_ID } from "@/components/main-content";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { StatusMark } from "@/components/ui/status-mark";
+import { Spinner } from "@/components/ui/spinner";
+import { LoginBranding } from "@/features/auth/login-branding";
 import { sessionQueryOptions } from "@/features/workspace/queries";
 
 const redirectSchema = z.object({ url: z.url() });
@@ -15,24 +20,12 @@ export const Route = createFileRoute("/sign-in")({
     const session = await context.queryClient.ensureQueryData(sessionQueryOptions());
     if (session?.enabled) throw redirect({ to: "/" });
   },
+  head: () => ({ meta: [{ title: "Sign in — Doable" }] }),
   component: SignIn,
 });
 
-function GateCard({ children }: { children: React.ReactNode }) {
-  return (
-    <main className="grid min-h-dvh place-items-center bg-background p-6 text-foreground">
-      <div className="flex w-full max-w-100 flex-col rounded-panel bg-panel p-7 shadow-panel">
-        <div className="mb-7 flex items-center gap-2.25 text-wordmark font-semibold">
-          <StatusMark status="published" size="brand" tone="ink" label="Doable" />
-          Doable
-        </div>
-        {children}
-      </div>
-    </main>
-  );
-}
-
 function SignIn() {
+  const hydrated = useHydrated();
   const queryClient = useQueryClient();
   const session = useQuery(sessionQueryOptions()).data;
   const signIn = useMutation({
@@ -57,58 +50,81 @@ function SignIn() {
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: sessionQueryOptions().queryKey }),
   });
-  const error = signIn.error ?? signOut.error;
-
-  if (session)
-    return (
-      <GateCard>
-        <div className="mb-4 flex items-center gap-2 text-ui text-muted-foreground">
-          <span
-            aria-hidden
-            className="grid size-5 flex-none place-items-center rounded-full bg-surface-sunken text-2xs font-semibold text-foreground"
-          >
-            {session.name.charAt(0).toUpperCase()}
-          </span>
-          Signed in as <span className="font-mono text-code">{session.name}</span>
-        </div>
-        <h1 className="text-gate font-semibold">This account isn't enabled yet</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Doable is a private demo. Ask the owner to add your GitHub account, then reload this page.
-        </p>
-        <Button
-          variant="outline"
-          size="gate"
-          disabled={signOut.isPending}
-          onClick={() => signOut.mutate()}
-        >
-          Sign out
-        </Button>
-        {error ? (
-          <p role="alert" className="mt-3 text-xs text-destructive">
-            {error.message}
-          </p>
-        ) : null}
-      </GateCard>
-    );
+  const errorMessage = (session ? signOut.error : signIn.error)?.message;
 
   return (
-    <GateCard>
-      <h1 className="text-gate font-semibold">Welcome to Doable</h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        Sign in or create an account with GitHub.
-      </p>
-      <Button size="gate" disabled={signIn.isPending} onClick={() => signIn.mutate()}>
-        <HugeiconsIcon icon={GithubIcon} strokeWidth={1.75} />
-        Continue with GitHub
-      </Button>
-      <p className="mt-3 text-xs text-muted-foreground">
-        Doable can create public repositories on your GitHub account when you ask it to.
-      </p>
-      {error ? (
-        <p role="alert" className="mt-3 text-xs text-destructive">
-          {error.message}
-        </p>
-      ) : null}
-    </GateCard>
+    <main
+      id={MAIN_CONTENT_ID}
+      data-slot="auth-layout"
+      className="flex h-dvh flex-col overflow-hidden bg-background text-foreground lg:grid lg:grid-cols-2 lg:p-3"
+    >
+      <section
+        className="flex min-h-0 min-w-0 flex-1 flex-col items-center overflow-y-auto px-6 py-8 md:px-10 lg:p-12"
+        aria-labelledby="login-title"
+      >
+        <div className="my-auto flex w-full max-w-sm shrink-0 flex-col gap-8">
+          <Link
+            to="/"
+            className="flex w-fit items-center gap-2.5 rounded-md text-base font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <BrandMark />
+            Doable
+          </Link>
+          <header className="flex flex-col gap-2">
+            <h1 id="login-title" className="text-3xl font-medium tracking-tight">
+              {session ? "This account isn't enabled yet" : "Welcome to Doable"}
+            </h1>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              {session
+                ? "Doable is a private demo. Ask the owner to add your GitHub account, then reload this page."
+                : "Sign in or create an account with GitHub. Doable can create public repositories on your GitHub account when you ask it to."}
+            </p>
+          </header>
+          <div className="flex flex-col gap-4">
+            {session ? (
+              <>
+                <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+                  <Avatar size="sm">
+                    <AvatarImage src={session.image ?? undefined} alt="" />
+                    <AvatarFallback>{session.name.charAt(0).toUpperCase()}</AvatarFallback>
+                  </Avatar>
+                  <span className="min-w-0 truncate">
+                    Signed in as <span className="font-medium text-foreground">{session.name}</span>
+                  </span>
+                </div>
+                <Button
+                  variant="outline"
+                  disabled={!hydrated || signOut.isPending}
+                  onClick={() => signOut.mutate()}
+                >
+                  {signOut.isPending ? <Spinner data-icon="inline-start" /> : null}
+                  Sign out
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="outline"
+                disabled={!hydrated || signIn.isPending}
+                onClick={() => signIn.mutate()}
+                aria-label="Continue with GitHub"
+              >
+                {signIn.isPending ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <HugeiconsIcon icon={GithubIcon} data-icon="inline-start" strokeWidth={1.75} />
+                )}
+                GitHub
+              </Button>
+            )}
+            {errorMessage ? (
+              <Alert variant="destructive">
+                <AlertDescription>{errorMessage}</AlertDescription>
+              </Alert>
+            ) : null}
+          </div>
+        </div>
+      </section>
+      <LoginBranding />
+    </main>
   );
 }

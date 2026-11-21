@@ -1,33 +1,23 @@
-import {
-  Add01Icon,
-  Alert02Icon,
-  Cancel01Icon,
-  GithubIcon,
-  LayoutRightIcon,
-  Menu01Icon,
-} from "@hugeicons/core-free-icons";
+import { BubbleChatIcon, GlobeIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Link } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { usePanelRef } from "react-resizable-panels";
 
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 
 import type { ChatTurn, ComposerSubmission } from "../chat";
-import { threadStatus, type ProjectStatus, type ProjectView } from "../model";
+import { useOnline } from "../connection-state";
+import type { ProjectStatus, ProjectView } from "../model";
 import { useWorkspaceShell } from "../shell-context";
+import { workbenchVersion } from "../workbench.queries";
+import { AppHeader } from "./app-header";
 import { Composer } from "./composer";
-import { NewTaskBackdrop } from "./new-task-backdrop";
+import { ConnectionGlyph } from "./connection-glyph";
+import { RecentApps } from "./recent-apps";
 import { TaskMenu } from "./task-menu";
+import { TaskShip } from "./task-ship";
 import { Transcript, TranscriptSkeleton, TranscriptStart, type Delivery } from "./transcript";
 import { Workbench } from "./workbench";
 
@@ -46,9 +36,22 @@ function shipAction(
   phase: ProjectStatus | undefined,
 ) {
   const send = props.onSend;
-  if (!send || (latest && !latest.outcome) || props.queued != null || phase === "limited") return;
-  return (prompt: string) =>
-    send({ prompt, model: latest?.model, effort: latest?.effort }, () => {});
+  // Ship sends a message, so it waits for the same things a message does.
+  const reason =
+    phase === "limited"
+      ? "Available when the provider limit resets"
+      : latest && !latest.outcome
+        ? "Available when the agent finishes this turn"
+        : props.queued != null
+          ? "Available when the queue is empty"
+          : !send
+            ? "Available once the conversation is connected"
+            : undefined;
+  if (reason || !send) return { reason };
+  return {
+    send: (prompt: string, onSent: () => void) =>
+      send({ prompt, model: latest?.model, effort: latest?.effort }, onSent),
+  };
 }
 
 const desktopQuery = "(min-width: 48rem)";
@@ -61,12 +64,15 @@ const desktopSnapshot = () => window.matchMedia(desktopQuery).matches;
 const serverDesktopSnapshot = () => false;
 
 type WorkspaceViewProps = {
-  /** Null on the new-thread page. */
+  /** Null on the new-app page. */
   project: ProjectView | null;
   turns?: ChatTurn[];
   /** The transcript and workbench are still loading. */
   loading: boolean;
+  /** The transcript shows the start-up progress. */
   starting?: boolean;
+  /** The sandbox itself is starting, so the stage cannot read it yet. */
+  sandboxStarting?: boolean;
   composerFrom?: { left: number; top: number };
   onLaunch?: (input: ComposerSubmission, from?: { left: number; top: number }) => void;
   onDraftChange?: (draft: string) => void;
@@ -77,148 +83,12 @@ type WorkspaceViewProps = {
   connection?: "loading" | "connected" | "reconnecting" | "unavailable";
   onSend?: (input: ComposerSubmission, onSuccess: () => void) => void;
   onStop?: () => void;
+  /** A stop or send is in flight (the thread page's mutation owns it). */
+  stopping?: boolean;
+  submitting?: boolean;
   onEdit?: (prompt: string, onSuccess: () => void) => void;
   onRemove?: () => void;
 };
-
-function ThreadTabs({ project, phase }: { project: ProjectView | null; phase?: ProjectStatus }) {
-  const { tabs, currentId, closeTab } = useWorkspaceShell();
-  const visible =
-    project && !tabs.some((tab) => tab.id === project.id)
-      ? [...tabs, { ...project, updatedAt: "" }]
-      : tabs;
-  return (
-    <nav aria-label="Open threads" className="flex min-w-0 flex-1 items-center gap-1">
-      <div className="scroll-fade-x flex min-w-0 items-center gap-1 overflow-x-auto p-1">
-        {visible.map((tab) => {
-          const active = tab.id === currentId;
-          const label = `${tab.title} — ${threadStatus[active && phase ? phase : tab.status].label}`;
-          return (
-            <div
-              key={tab.id}
-              className={cn(
-                "group/tab flex h-8 max-w-48 shrink-0 items-center rounded-lg px-1 text-muted-foreground hover:bg-foreground/5 max-md:h-11",
-                active && "bg-thumb text-foreground shadow-thumb hover:bg-thumb",
-              )}
-            >
-              <Link
-                to="/p/$projectId"
-                params={{ projectId: tab.id }}
-                aria-current={active ? "page" : undefined}
-                aria-label={label}
-                title={label}
-                className="min-w-0 truncate rounded-md px-2 py-1 text-ui font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                {tab.title}
-              </Link>
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
-                aria-label={`Close ${tab.title}`}
-                className={cn(
-                  !active &&
-                    "opacity-0 group-hover/tab:opacity-100 group-focus-within/tab:opacity-100 [@media(hover:none)]:opacity-100",
-                )}
-                onClick={() => closeTab(tab.id)}
-              >
-                <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
-              </Button>
-            </div>
-          );
-        })}
-      </div>
-      <Button asChild size="icon-sm" variant="ghost">
-        <Link to="/" aria-label="New thread">
-          <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} />
-        </Link>
-      </Button>
-    </nav>
-  );
-}
-
-function ThreadBar({
-  project,
-  phase,
-  connection,
-  dockOpen,
-  onToggleDock,
-  onShowDock,
-  onShip,
-}: {
-  project: ProjectView | null;
-  phase?: ProjectStatus;
-  connection: WorkspaceViewProps["connection"];
-  dockOpen: boolean;
-  onToggleDock: () => void;
-  onShowDock: () => void;
-  onShip?: (prompt: string) => void;
-}) {
-  const { openThreads } = useWorkspaceShell();
-  return (
-    <header className="flex h-bar min-w-0 flex-none items-center gap-2 border-b pr-2 pl-2 md:pl-4.5">
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Threads"
-        className="md:hidden"
-        onClick={openThreads}
-      >
-        <HugeiconsIcon icon={Menu01Icon} strokeWidth={1.75} />
-      </Button>
-      <ThreadTabs project={project} phase={phase} />
-      {connection === "reconnecting" || connection === "unavailable" ? (
-        <ConnectionNotice reconnecting={connection === "reconnecting"} />
-      ) : null}
-      {project?.repository ? (
-        <Button asChild variant="ghost" size="xs" className="min-w-0 flex-[0_8_auto] max-md:hidden">
-          <a href={`https://github.com/${project.repository}`} target="_blank" rel="noreferrer">
-            <HugeiconsIcon icon={GithubIcon} strokeWidth={1.75} />
-            <span className="truncate font-mono text-code">{project.repository.split("/")[1]}</span>
-          </a>
-        </Button>
-      ) : null}
-      {project ? (
-        <Button variant="outline" size="xs" className="md:hidden" onClick={onShowDock}>
-          Preview
-        </Button>
-      ) : null}
-      {project ? <TaskMenu repository={project.repository} onShip={onShip} /> : null}
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Show or hide the workbench"
-        aria-pressed={dockOpen}
-        className={project ? "max-md:hidden" : "hidden"}
-        onClick={onToggleDock}
-      >
-        <HugeiconsIcon icon={LayoutRightIcon} strokeWidth={1.75} />
-      </Button>
-    </header>
-  );
-}
-
-function ConnectionNotice({ reconnecting }: { reconnecting: boolean }) {
-  const label = reconnecting ? "Reconnecting" : "Conversation unavailable";
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={label}>
-          <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        <DropdownMenuGroup>
-          <DropdownMenuItem disabled>
-            {reconnecting
-              ? "Reconnecting to the conversation."
-              : "This conversation is unavailable."}
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
 
 function ThreadTranscript({
   project,
@@ -229,11 +99,11 @@ function ThreadTranscript({
   error,
   queued,
   onSend,
-  onIdea,
+  onEditMessage,
   onPreview,
-}: WorkspaceViewProps & { onIdea: (idea: string) => void; onPreview?: () => void }) {
+}: WorkspaceViewProps & { onEditMessage: (prompt: string) => void; onPreview?: () => void }) {
   if (loading && !starting && !delivery) return <TranscriptSkeleton />;
-  if (!turns.length && !delivery && !error && !starting) return <TranscriptStart onIdea={onIdea} />;
+  if (!turns.length && !delivery && !error && !starting) return <TranscriptStart />;
   return (
     <Transcript
       turns={turns}
@@ -246,6 +116,7 @@ function ThreadTranscript({
       error={error}
       onRetry={onSend && queued == null ? (input) => onSend(input, () => {}) : undefined}
       onAnswer={onSend && queued == null ? (input) => onSend(input, () => {}) : undefined}
+      onEditMessage={onEditMessage}
     />
   );
 }
@@ -273,21 +144,27 @@ function useComposerPlacement(composerFrom: WorkspaceViewProps["composerFrom"]) 
 
 function WorkspaceComposer({
   props,
-  ideaDraft,
+  restoredDraft,
   latest,
+  placement,
 }: {
   props: WorkspaceViewProps;
-  ideaDraft: string | null;
+  /** Where the composer sits, so a starter prompt can focus it. */
+  placement: ReturnType<typeof useComposerPlacement>;
+  /** A message that was not sent, put back by Edit message. */
+  restoredDraft: { text: string; key: number } | null;
   latest: ChatTurn | undefined;
 }) {
   const { project, onLaunch } = props;
-  const placement = useComposerPlacement(props.composerFrom);
   return (
     <div ref={placement} className="shrink-0">
       <Composer
-        key={ideaDraft ?? ""}
-        initialDraft={ideaDraft ?? ""}
-        placeholder={project ? "Message the agent." : "Describe the app you want."}
+        key={restoredDraft?.key ?? 0}
+        initialDraft={restoredDraft?.text ?? ""}
+        agent={project?.agent}
+        stopping={props.stopping}
+        submitting={props.submitting}
+        placeholder={project ? "Ask for a change." : "Describe the app you want."}
         busy={!!latest && !latest.outcome}
         currentModel={latest?.model ?? props.delivery?.model}
         currentEffort={latest?.effort ?? props.delivery?.effort}
@@ -297,7 +174,13 @@ function WorkspaceComposer({
         onSend={
           onLaunch
             ? (input) => onLaunch(input, placement.current?.getBoundingClientRect())
-            : props.onSend
+            : props.onSend &&
+              ((input, clear) => {
+                // The message leaves the composer at once; a failed send keeps it on its own
+                // bubble with Retry, Edit message and Discard.
+                props.onSend?.(input, () => {});
+                clear();
+              })
         }
         onStop={props.onStop}
         onEdit={props.onEdit}
@@ -307,114 +190,224 @@ function WorkspaceComposer({
   );
 }
 
-/** The inset panel: conversation on the left, workbench on the right. */
-export function WorkspaceView(props: WorkspaceViewProps) {
-  const { project } = props;
-  const [pane, setPane] = useState<"chat" | "dock">("chat");
-  const dock = useDock(project?.id);
-  const [previewRequest, requestPreview] = useState<number>();
-  function openPreview() {
-    dock.expand();
-    if (!dock.desktop) setPane("dock");
-    requestPreview((request) => (request ?? 0) + 1);
+/** A draft put into the composer from outside it: Edit message or a starter prompt. */
+function useRestoredDraft() {
+  const [restoredDraft, setRestoredDraft] = useState<{ text: string; key: number } | null>(null);
+  const restore = (text: string) =>
+    setRestoredDraft((current) => ({ text, key: (current?.key ?? 0) + 1 }));
+  return [restoredDraft, restore] as const;
+}
+
+const starters = [
+  {
+    label: "Landing page for a café",
+    prompt:
+      "A landing page for a local café: a hero with the opening hours, a short menu with prices, a photo gallery and a map with the address.",
+  },
+  {
+    label: "Habit tracker",
+    prompt:
+      "A habit tracker: add habits, tick them off each day, and see the current streak and a monthly calendar for each one. Keep the data in the browser.",
+  },
+  {
+    label: "Pixel game",
+    prompt:
+      "A small pixel-art arcade game: tap or press Space to jump over obstacles, with a score counter and the best score saved in the browser.",
+  },
+  {
+    label: "Event RSVP form",
+    prompt:
+      "An RSVP page for an event: the date, place and details at the top, a form for name, number of guests and dietary needs, and a confirmation after submitting.",
+  },
+  {
+    label: "Personal portfolio",
+    prompt:
+      "A personal portfolio: a short intro, a grid of projects with images and links, an about section and a contact form.",
+  },
+] as const;
+
+/** The new-app page (DESIGN.md "New app"): a centred hero with no stage. */
+function NewAppView(props: WorkspaceViewProps) {
+  const [restoredDraft, restoreDraft] = useRestoredDraft();
+  const placement = useComposerPlacement(props.composerFrom);
+  const composer = (
+    <WorkspaceComposer
+      props={props}
+      restoredDraft={restoredDraft}
+      latest={undefined}
+      placement={placement}
+    />
+  );
+  function pickStarter(prompt: string) {
+    restoreDraft(prompt);
+    // The composer remounts with the draft; put the caret after it.
+    requestAnimationFrame(() => {
+      const field = placement.current?.querySelector("textarea");
+      field?.focus();
+      field?.setSelectionRange(field.value.length, field.value.length);
+    });
   }
-  const [ideaDraft, setIdeaDraft] = useState<string | null>(null);
-  const latest = props.turns?.at(-1);
-  const phase = journalPhase(latest, project);
-  const composer = <WorkspaceComposer props={props} ideaDraft={ideaDraft} latest={latest} />;
-  const conversation = (
-    <section
-      aria-label="Conversation"
-      className={cn("flex min-h-0 min-w-0 flex-1 flex-col", pane === "dock" && "max-md:hidden")}
-    >
-      <ThreadBar
-        project={project}
-        phase={phase}
-        connection={props.connection}
-        dockOpen={dock.open}
-        onToggleDock={dock.toggle}
-        onShowDock={() => setPane("dock")}
-        onShip={shipAction(props, latest, phase)}
-      />
-      {!project && !props.loading ? (
-        <NewTaskBackdrop
-          opening={props.delivery && <ThreadTranscript {...props} onIdea={setIdeaDraft} />}
-        >
-          {composer}
-        </NewTaskBackdrop>
-      ) : (
+  return (
+    <section aria-label="New app" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <AppHeader />
+      {props.delivery ? (
         <>
-          <ThreadTranscript {...props} onIdea={setIdeaDraft} onPreview={openPreview} />
+          <ThreadTranscript {...props} onEditMessage={restoreDraft} />
           {composer}
         </>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-column flex-1 flex-col justify-center gap-5 py-6">
+            <h1 className="sr-only">New app</h1>
+            <div className="flex flex-col gap-2 px-5 text-center">
+              <h2 className="text-3xl font-medium tracking-tight">What are we building?</h2>
+              <p className="text-sm text-muted-foreground">
+                Describe an app. Claude builds it in its own sandbox and you watch it in Preview.
+              </p>
+            </div>
+            {composer}
+            <div
+              role="group"
+              aria-label="Starter prompts"
+              className="flex flex-wrap justify-center gap-2 px-2.5 md:px-5.5"
+            >
+              {starters.map((starter) => (
+                <Button
+                  key={starter.label}
+                  variant="outline"
+                  size="sm"
+                  onClick={() => pickStarter(starter.prompt)}
+                >
+                  {starter.label}
+                </Button>
+              ))}
+            </div>
+            <RecentApps />
+          </div>
+        </div>
       )}
     </section>
   );
-  if (!project) return conversation;
-  const workbench = (
-    <aside
-      aria-label="Workbench"
+}
+
+/** The app page (DESIGN.md "Studio"): the chat column, then the always-visible stage. */
+function AppStudio({ project, ...props }: WorkspaceViewProps & { project: ProjectView }) {
+  const [pane, setPane] = useState<"chat" | "stage">("chat");
+  const desktop = useSyncExternalStore(subscribeToDesktop, desktopSnapshot, serverDesktopSnapshot);
+  const { setStageView } = useWorkspaceShell();
+  const online = useOnline();
+  const [restoredDraft, restoreDraft] = useRestoredDraft();
+  const placement = useComposerPlacement(props.composerFrom);
+  const latest = props.turns?.at(-1);
+  const phase = journalPhase(latest, project);
+  const viewProps = { ...props, project };
+  const ship = shipAction(viewProps, latest, phase);
+  function openPreview() {
+    setPane("stage");
+    setStageView(project.id, (view) => ({
+      ...view,
+      tab: "preview",
+      previewRequest: view.previewRequest + 1,
+    }));
+  }
+  const chat = (
+    <section
+      aria-label="Conversation"
       className={cn(
-        "flex min-h-0 min-w-0 flex-1 flex-col",
-        pane === "chat" && "max-md:hidden",
-        !dock.open && "md:hidden",
+        "flex min-h-0 min-w-0 flex-col",
+        desktop ? "h-full flex-1" : "md:w-105 md:max-w-1/2 md:min-w-80 md:flex-none md:border-r",
+        pane === "chat" ? "max-md:flex-1" : "max-md:flex-none",
       )}
     >
-      {dock.open || pane === "dock" ? (
+      <AppHeader title={project.title} status={phase}>
+        <ConnectionGlyph online={online} streamLost={props.connection === "reconnecting"} />
+        <TaskMenu repository={project.repository} />
+      </AppHeader>
+      <div className="flex justify-center pt-2 md:hidden">
+        <ToggleGroup
+          type="single"
+          aria-label="Show"
+          value={pane}
+          onValueChange={(value) => {
+            if (value === "chat" || value === "stage") setPane(value);
+          }}
+        >
+          <ToggleGroupItem value="chat" size="sm">
+            <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={1.75} data-icon="inline-start" />
+            Chat
+          </ToggleGroupItem>
+          <ToggleGroupItem value="stage" size="sm">
+            <HugeiconsIcon icon={GlobeIcon} strokeWidth={1.75} data-icon="inline-start" />
+            Preview
+          </ToggleGroupItem>
+        </ToggleGroup>
+      </div>
+      <div className={cn("flex min-h-0 flex-1 flex-col", pane === "stage" && "max-md:hidden")}>
+        <ThreadTranscript {...viewProps} onEditMessage={restoreDraft} onPreview={openPreview} />
+        <WorkspaceComposer
+          props={viewProps}
+          restoredDraft={restoredDraft}
+          latest={latest}
+          placement={placement}
+        />
+      </div>
+    </section>
+  );
+  const stage = (
+    <aside
+      aria-label="Stage"
+      className={cn(
+        "flex h-full min-h-0 min-w-0 flex-1 flex-col",
+        pane === "chat" && "max-md:hidden",
+      )}
+    >
+      {/* Phones mount the stage only while it is shown, so its reads do not poll unseen. */}
+      {desktop || pane === "stage" ? (
         <Workbench
-          key={project.id}
           projectId={project.id}
-          previewRequest={previewRequest}
-          onBack={() => setPane("chat")}
+          workspaceVersion={workbenchVersion(props.turns ?? [])}
+          starting={props.sandboxStarting ?? false}
+          actions={
+            <TaskShip
+              projectId={project.id}
+              repository={project.repository}
+              onSend={ship.send}
+              disabledReason={ship.reason}
+            />
+          }
         />
       ) : null}
     </aside>
   );
-  if (dock.desktop) {
+  if (desktop)
     return (
       <ResizablePanelGroup orientation="horizontal">
-        <ResizablePanel id="conversation" defaultSize="44%" minSize="36%" className="flex h-full">
-          {conversation}
-        </ResizablePanel>
-        <ResizableHandle aria-label="Resize workbench" className={cn(!dock.open && "hidden")} />
         <ResizablePanel
-          id="workbench"
-          panelRef={dock.panel}
-          defaultSize={dock.open ? "56%" : "0%"}
-          minSize="32%"
-          collapsible
+          id="chat"
+          defaultSize={420}
+          minSize={320}
+          maxSize="50%"
+          groupResizeBehavior="preserve-pixel-size"
           className="flex h-full"
-          onResize={(size) => dock.resize(size.asPercentage > 0)}
         >
-          {workbench}
+          {chat}
+        </ResizablePanel>
+        <ResizableHandle aria-label="Resize the chat" />
+        <ResizablePanel id="stage" minSize={320} className="flex h-full">
+          {stage}
         </ResizablePanel>
       </ResizablePanelGroup>
     );
-  }
   return (
-    <>
-      {conversation}
-      {workbench}
-    </>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+      {chat}
+      {stage}
+    </div>
   );
 }
 
-function useDock(id: string | undefined) {
-  const { docks, setDock } = useWorkspaceShell();
-  const open = id ? (docks[id] ?? false) : false;
-  const panel = usePanelRef();
-  const desktop = useSyncExternalStore(subscribeToDesktop, desktopSnapshot, serverDesktopSnapshot);
-  return {
-    open,
-    panel,
-    desktop,
-    expand: () => panel.current?.expand(),
-    toggle: () => {
-      if (open) panel.current?.collapse();
-      else panel.current?.expand();
-    },
-    resize: (next: boolean) => {
-      if (id) setDock(id, next);
-    },
-  };
+/** The inset panel: the new-app hero, or an app's chat column and stage. */
+export function WorkspaceView(props: WorkspaceViewProps) {
+  if (!props.project) return <NewAppView {...props} />;
+  return <AppStudio {...props} project={props.project} />;
 }
