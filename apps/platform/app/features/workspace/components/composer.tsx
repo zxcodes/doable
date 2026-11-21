@@ -1,54 +1,152 @@
 import {
-  ArrowDown01Icon,
   ArrowUp02Icon,
   Attachment01Icon,
+  Cancel01Icon,
   StopIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
 
-import { activeConnection } from "../model";
+type QueueProps = {
+  queued?: string | null;
+  queueError?: string;
+  onEdit?: (prompt: string, onSuccess: () => void) => void;
+  onRemove?: () => void;
+};
 
-/**
- * One sunken surface: the field above, a bar below (DESIGN.md "Composer"). Nothing sits around it.
- */
+function queueEditorKey(
+  event: KeyboardEvent<HTMLTextAreaElement>,
+  save: () => void,
+  cancel: () => void,
+) {
+  if (event.nativeEvent.isComposing) return;
+  if (event.key === "Escape") cancel();
+  else if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    save();
+  }
+}
+
+function QueueTray({ queued, queueError, onEdit, onRemove }: QueueProps) {
+  const [edit, setEdit] = useState<{ original: string; text: string }>();
+  const stale = edit && edit.original !== queued;
+  function save() {
+    if (edit?.text.trim() && !stale) onEdit?.(edit.text.trim(), () => setEdit(undefined));
+  }
+  return queued || edit ? (
+    <div className="mx-2 mt-2 rounded-control bg-panel py-1.75 pr-1.5 pl-3 text-ui shadow-hairline">
+      <p className="text-2xs text-faint">
+        {queued
+          ? "Queued. The agent reads it when this turn ends."
+          : "This message is no longer queued."}
+      </p>
+      {edit ? (
+        <QueueEditor
+          text={edit.text}
+          stale={!!stale}
+          save={onEdit ? save : undefined}
+          onChange={(text) => setEdit({ ...edit, text })}
+          cancel={() => setEdit(undefined)}
+        />
+      ) : queued ? (
+        <div className="flex items-center gap-1">
+          <span className="min-w-0 flex-1 truncate" title={queued}>
+            {queued}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="chip"
+            disabled={!onEdit}
+            onClick={() => setEdit({ original: queued, text: queued })}
+          >
+            Edit
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Remove the queued message"
+            disabled={!onRemove}
+            onClick={onRemove}
+          >
+            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
+          </Button>
+        </div>
+      ) : null}
+      {queueError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {queueError}
+        </p>
+      ) : null}
+    </div>
+  ) : null;
+}
+
+function QueueEditor({
+  text,
+  stale,
+  save,
+  onChange,
+  cancel,
+}: {
+  text: string;
+  stale: boolean;
+  save?: () => void;
+  onChange: (text: string) => void;
+  cancel: () => void;
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    field.current?.focus();
+  }, []);
+  return (
+    <>
+      <Textarea
+        aria-label="Edit queued message"
+        value={text}
+        ref={field}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => queueEditorKey(event, () => save?.(), cancel)}
+      />
+      {stale ? (
+        <p className="text-xs text-muted-foreground">Your unsaved edit is kept here to copy.</p>
+      ) : null}
+      <div className="flex gap-1">
+        <Button type="button" size="chip" disabled={!save || stale || !text.trim()} onClick={save}>
+          Save
+        </Button>
+        <Button type="button" size="chip" variant="ghost" onClick={cancel}>
+          Cancel
+        </Button>
+      </div>
+    </>
+  );
+}
+
 export function Composer({
   initialDraft = "",
   placeholder,
   busy,
   onSend,
   onStop,
-}: {
-  /** A starter idea the owner picked; the composer remounts when it changes. */
+  ...queue
+}: QueueProps & {
   initialDraft?: string;
   placeholder: string;
-  /** A turn is running: the send button becomes Stop. */
   busy: boolean;
-  /** Absent while sending is unavailable. The draft clears at once; delivery shows on the message. */
-  onSend?: (prompt: string) => void;
-  /** Absent while stopping a turn is unavailable. */
+  onSend?: (prompt: string, onSuccess: () => void) => void;
   onStop?: () => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
-
+  const canSend = !!onSend && !!draft.trim() && !queue.queued;
   function send() {
-    const prompt = draft.trim();
-    if (!onSend || busy || !prompt) return;
-    onSend(prompt);
-    setDraft("");
+    if (!canSend) return;
+    onSend(draft.trim(), () => setDraft((current) => (current === draft ? "" : current)));
   }
-
   return (
     <div className="flex-none px-2.5 pt-2 pb-2.5 md:px-5.5 md:pb-4.5">
       <form
@@ -58,10 +156,11 @@ export function Composer({
           send();
         }}
       >
+        <QueueTray {...queue} />
         <Textarea
           variant="composer"
-          aria-label="Prompt"
-          placeholder={`${placeholder} Enter sends, Shift+Enter adds a line.`}
+          aria-label="Message"
+          placeholder={`${busy ? "Message the agent. It reads this when the turn ends." : placeholder} Enter sends, Shift+Enter adds a line.`}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -82,36 +181,33 @@ export function Composer({
           >
             <HugeiconsIcon icon={Attachment01Icon} strokeWidth={1.75} />
           </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="chip">
-                {activeConnection.harness}
-                <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuLabel>Connection</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={activeConnection.harness}>
-                <DropdownMenuRadioItem value={activeConnection.harness}>
-                  {activeConnection.harness} · Subscription
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <span className="text-xs text-muted-foreground">Claude Code · your subscription</span>
           <span className="flex-1" />
           {busy ? (
-            <Button
-              type="button"
-              size="icon"
-              aria-label="Stop"
-              disabled={!onStop}
-              title={onStop ? undefined : "Stopping a turn is not available yet"}
-              onClick={onStop}
-            >
-              <HugeiconsIcon icon={StopIcon} strokeWidth={1.75} />
-            </Button>
+            <>
+              {canSend ? (
+                <Button type="submit" variant="ghost" size="chip">
+                  Queue
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="icon"
+                aria-label="Stop the agent"
+                disabled={!onStop}
+                onClick={onStop}
+              >
+                <HugeiconsIcon icon={StopIcon} strokeWidth={1.75} />
+              </Button>
+            </>
           ) : (
-            <Button type="submit" variant="signal" size="icon" aria-label="Send" disabled={!onSend}>
+            <Button
+              type="submit"
+              variant="signal"
+              size="icon"
+              aria-label="Send"
+              disabled={!canSend}
+            >
               <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={1.75} />
             </Button>
           )}

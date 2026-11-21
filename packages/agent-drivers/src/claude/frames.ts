@@ -14,6 +14,15 @@ export const EnvelopeSchema = z.looseObject({
   type: z.string().min(1).max(100),
 });
 
+/** Claude Code reports rejected subscription windows separately from the result. */
+export const RateLimitFrameSchema = z.looseObject({
+  type: z.literal("rate_limit_event"),
+  rate_limit_info: z.looseObject({
+    status: z.literal("rejected"),
+    resetsAt: z.number().int().nonnegative().max(253402300799).optional(),
+  }),
+});
+
 // ---- shared bits ----
 
 /** Inner blocks inside a tool_result `content` array (text blocks carry the output text). */
@@ -84,6 +93,7 @@ export const UserFrameSchema = z.looseObject({
   parent_tool_use_id: ID.nullable().optional(),
   isReplay: z.boolean().optional(),
   isSynthetic: z.boolean().optional(),
+  tool_use_result: JsonValueSchema.optional().catch(undefined),
 });
 
 /** Whole-pipeline cumulative counts; unlike result.usage these include native subagents. */

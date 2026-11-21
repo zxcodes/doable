@@ -1,4 +1,5 @@
 import type { TranscriptItem } from "@doable/protocol/transcript";
+import { z } from "zod";
 
 import type { ProjectStatus } from "./model";
 
@@ -6,10 +7,13 @@ import type { ProjectStatus } from "./model";
 export type TurnStep = {
   id: string;
   status: ProjectStatus;
-  verb: "Added" | "Edited" | "Deleted" | "Renamed" | "Ran" | "Used";
+  verb: "Added" | "Edited" | "Deleted" | "Renamed" | "Ran" | "Used" | "Read";
   /** A path, command or tool name, set in mono. */
   target: string;
   durationMs?: number;
+  output?: string | null;
+  diff?: string | null;
+  exitCode?: number | null;
 };
 
 const changeVerb = {
@@ -26,20 +30,29 @@ const presentVerb = {
   Renamed: "Renaming",
   Ran: "Running",
   Used: "Using",
+  Read: "Reading",
 } as const;
 
 /** The row's verb, in the present while the step runs: "Editing src/OrderSummary.jsx". */
 export function stepLabel(step: TurnStep) {
+  if (step.status === "not-started") return "Stopped";
   return step.status === "working" ? presentVerb[step.verb] : step.verb;
 }
 
 function stepStatus(status: string): ProjectStatus {
-  if (status === "failed" || status === "declined") return "failed";
+  if (status === "declined") return "not-started";
+  if (status === "failed") return "failed";
   if (status === "running" || status === "proposed") return "working";
   return "published";
 }
 
-export function turnSteps(items: TranscriptItem[]): TurnStep[] {
+const toolTarget = z.object({
+  file_path: z.string().optional(),
+  path: z.string().optional(),
+  pattern: z.string().optional(),
+});
+
+export function turnSteps(items: TranscriptItem[], durations: Record<string, number>): TurnStep[] {
   return items.flatMap((item): TurnStep[] => {
     switch (item.kind) {
       case "file_change":
@@ -47,7 +60,9 @@ export function turnSteps(items: TranscriptItem[]): TurnStep[] {
           id: `${item.id}:${index}`,
           status: stepStatus(item.status),
           verb: changeVerb[change.kind],
-          target: change.path,
+          target: change.path.replace(/^\/mnt\/workspace\/chat\/app\//u, ""),
+          diff: change.diff,
+          durationMs: durations[item.id],
         }));
       case "command":
         return [
@@ -57,65 +72,48 @@ export function turnSteps(items: TranscriptItem[]): TurnStep[] {
             verb: "Ran",
             target: item.command,
             durationMs: item.durationMs ?? undefined,
+            output: item.output,
+            exitCode: item.exitCode,
           },
         ];
-      case "tool_call":
-        return [{ id: item.id, status: stepStatus(item.status), verb: "Used", target: item.tool }];
+      case "tool_call": {
+        const input = toolTarget.safeParse(item.input).data;
+        const target = input?.file_path ?? input?.path ?? input?.pattern ?? item.tool;
+        return [
+          {
+            id: item.id,
+            status: stepStatus(item.status),
+            verb: item.tool === "Read" ? "Read" : "Used",
+            target: target.replace(/^\/mnt\/workspace\/chat\/app\//u, ""),
+            durationMs: durations[item.id],
+            output: z.string().safeParse(item.output).data,
+          },
+        ];
+      }
       default:
         return [];
     }
   });
 }
 
-/** The assistant's prose for a turn, one entry per message. */
-export function turnProse(items: TranscriptItem[]): { id: string; text: string }[] {
-  return items.flatMap((item) =>
-    item.kind === "assistant_message" && item.text.trim()
-      ? [{ id: item.id, text: item.text.trim() }]
-      : [],
-  );
-}
-
 function count(n: number, one: string, many: string) {
   return n === 1 ? one : many.replace("#", String(n));
 }
 
-const isBuild = (step: TurnStep) => step.verb === "Ran" && /\bbuild\b/u.test(step.target);
-
-/** "Edited 2 files, added 1 and ran the build". */
+/** "Ran 1 command, edited 2 files, added 1". */
 export function stepsSummary(steps: TurnStep[]): string {
   const of = (verb: TurnStep["verb"]) => steps.filter((step) => step.verb === verb).length;
-  const builds = steps.filter(isBuild).length;
-  const commands = of("Ran") - builds;
+  const commands = of("Ran");
   const parts: string[] = [];
+  if (commands) parts.push(count(commands, "ran 1 command", "ran # commands"));
   if (of("Edited")) parts.push(count(of("Edited"), "edited 1 file", "edited # files"));
   if (of("Added")) parts.push(`added ${of("Added")}`);
   if (of("Deleted")) parts.push(`deleted ${of("Deleted")}`);
   if (of("Renamed")) parts.push(`renamed ${of("Renamed")}`);
-  if (commands) parts.push(count(commands, "ran 1 command", "ran # commands"));
-  if (builds)
-    parts.push(
-      builds === 1
-        ? "ran the build"
-        : builds === 2
-          ? "ran the build twice"
-          : `ran the build ${builds} times`,
-    );
   if (of("Used")) parts.push(count(of("Used"), "used 1 tool", "used # tools"));
-  const last = parts.pop();
-  if (!last) return "No file changes";
-  const text = parts.length ? `${parts.join(", ")} and ${last}` : last;
+  if (!parts.length && of("Read")) parts.push(count(of("Read"), "read 1 file", "read # files"));
+  const text = parts.join(", ");
   return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-/** What the running step is doing, for the shimmering tool line. */
-export function activeLabel(steps: TurnStep[]): string {
-  let running: TurnStep | undefined;
-  for (const step of steps) if (step.status === "working") running = step;
-  if (!running) return "Thinking";
-  if (running.verb === "Ran") return isBuild(running) ? "Running the build" : "Running a command";
-  if (running.verb === "Used") return "Using a tool";
-  return "Editing files";
 }
 
 export function formatSeconds(ms: number) {

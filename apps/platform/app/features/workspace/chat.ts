@@ -1,0 +1,178 @@
+import { createClaudeTranscript } from "@doable/agent-drivers/claude-adapter";
+import type { TranscriptItem } from "@doable/protocol/transcript";
+import {
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
+import { useEffect } from "react";
+import { z } from "zod";
+
+const base = { index: z.int().positive(), at: z.iso.datetime() };
+const record = z.discriminatedUnion("kind", [
+  z.object({ ...base, kind: z.literal("message"), data: z.object({ prompt: z.string() }) }),
+  z.object({ ...base, kind: z.literal("queue"), data: z.string().nullable() }),
+  z.object({ ...base, kind: z.literal("frame"), data: z.json() }),
+  z.object({
+    ...base,
+    kind: z.literal("end"),
+    data: z.object({ failed: z.boolean().optional(), error: z.string().optional() }),
+  }),
+]);
+
+export type ChatTurn = {
+  id: string;
+  prompt: string;
+  startedAt: string;
+  items: TranscriptItem[];
+  durations: Record<string, number>;
+  outcome?:
+    | { status: "ready" | "stopped" }
+    | { status: "failed" | "limited"; text: string; resetsAt?: number };
+};
+
+type ChatSnapshot = {
+  connection: "loading" | "connected" | "reconnecting" | "unavailable";
+  turns: ChatTurn[];
+  queued: string | null;
+};
+
+export type ChatAction =
+  | { action: "send" | "edit"; prompt: string }
+  | { action: "remove" | "stop" };
+
+const chatUrl = (projectId: string) => `/api/projects/${projectId}/chat`;
+
+export async function postChatAction(projectId: string, action: ChatAction) {
+  const body = JSON.stringify(action);
+  if (new TextEncoder().encode(body).byteLength > 16_000) throw new Error("Message is too long.");
+  const response = await fetch(chatUrl(projectId), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+  if (response.status === 204) return;
+  if (response.status === 409)
+    throw new Error("The conversation changed. Check the latest state and try again.");
+  throw new Error("The sandbox did not confirm this action.");
+}
+
+const initial: ChatSnapshot = { connection: "loading", turns: [], queued: null };
+
+function subscribeChat(client: QueryClient, projectId: string) {
+  const key = ["project-chat", projectId];
+  let cursor = 0;
+  let current = initial;
+  let turn: ChatTurn | undefined;
+  let adapter: ReturnType<typeof createClaudeTranscript> | undefined;
+  const items = new Map<string, TranscriptItem>();
+  const durations = new Map<string, number>();
+  let publishFrame = 0;
+  let source: EventSource | undefined;
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function publish() {
+    if (publishFrame) return;
+    publishFrame = requestAnimationFrame(() => {
+      publishFrame = 0;
+      client.setQueryData(key, current);
+    });
+  }
+
+  function apply(event: z.infer<typeof record>) {
+    if (event.index <= cursor) return;
+    cursor = event.index;
+    if (event.kind === "queue") {
+      current = { ...current, queued: event.data };
+    } else if (event.kind === "message") {
+      const id = String(event.index);
+      turn = { id, prompt: event.data.prompt, startedAt: event.at, items: [], durations: {} };
+      adapter = createClaudeTranscript({ turnId: id, startedAt: event.at });
+      items.clear();
+      durations.clear();
+      current = { ...current, turns: [...current.turns, turn] };
+    } else if (turn && adapter && !turn.outcome) {
+      const updates =
+        event.kind === "frame" ? adapter.ingest(event.data, event.at) : adapter.finish();
+      if (!updates.length && event.kind === "frame") return;
+      for (const item of updates) {
+        if (
+          item.kind !== "assistant_message" &&
+          item.kind !== "user_message" &&
+          (item.status === "applied" || item.status === "completed" || item.status === "failed") &&
+          !durations.has(item.id)
+        ) {
+          durations.set(item.id, Math.max(0, Date.parse(event.at) - Date.parse(item.createdAt)));
+        }
+        items.set(item.id, item);
+      }
+      turn = { ...turn, items: [...items.values()], durations: Object.fromEntries(durations) };
+      if (event.kind === "end") {
+        const { error, failed } = event.data;
+        turn.outcome = adapter.interrupted
+          ? { status: "stopped" }
+          : adapter.limited && failed
+            ? {
+                status: "limited",
+                text: "Claude usage limit reached.",
+                resetsAt: adapter.resetsAt,
+              }
+            : error || failed
+              ? {
+                  status: "failed",
+                  text: error ?? adapter.error ?? "Claude ended the turn with an error.",
+                }
+              : { status: "ready" };
+      }
+      current = { ...current, turns: [...current.turns.slice(0, -1), turn] };
+    }
+    if (current.connection === "connected") publish();
+  }
+
+  function follow() {
+    const stream = new EventSource(`${chatUrl(projectId)}?after=${cursor}`);
+    source = stream;
+    stream.addEventListener("ready", () => {
+      current = { ...current, connection: "connected" };
+      publish();
+    });
+    stream.addEventListener("message", (event: MessageEvent<string>) => {
+      const parsed = record.safeParse(JSON.parse(event.data));
+      if (parsed.success) apply(parsed.data);
+    });
+    stream.addEventListener("error", () => {
+      const closed = stream.readyState === EventSource.CLOSED;
+      stream.close();
+      current = { ...current, connection: closed ? "unavailable" : "reconnecting" };
+      publish();
+      // Resume reads at the last journal index. Reconnecting never repeats a POST.
+      if (!closed) reconnectTimer = setTimeout(follow, 1500);
+    });
+  }
+
+  client.setQueryData(key, initial);
+  follow();
+  return () => {
+    source?.close();
+    cancelAnimationFrame(publishFrame);
+    clearTimeout(reconnectTimer);
+  };
+}
+
+export function useProjectChat(projectId: string) {
+  const client = useQueryClient();
+  const { data: snapshot } = useQuery({
+    queryKey: ["project-chat", projectId],
+    queryFn: skipToken,
+    initialData: initial,
+  });
+  const action = useMutation({
+    mutationFn: (input: ChatAction) => postChatAction(projectId, input),
+    retry: false,
+  });
+
+  useEffect(() => subscribeChat(client, projectId), [client, projectId]);
+  return { ...snapshot, action };
+}

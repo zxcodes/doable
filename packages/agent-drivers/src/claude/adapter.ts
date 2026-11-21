@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   AssistantFrameSchema,
   EnvelopeSchema,
+  RateLimitFrameSchema,
   ResultFrameSchema,
   StreamEventFrameSchema,
   UserFrameSchema,
@@ -54,6 +55,33 @@ const CommandTextSchema = z.string();
 
 const EXIT_CODE = /^Exit code (\d+)/;
 const TOOL_USE_ERROR = /^<tool_use_error>([\s\S]*)<\/tool_use_error>$/u;
+const INTERRUPT_MARKER = /^\[Request interrupted by user(?: for tool use)?\]$/u;
+const TOOL_REJECTED = "The user doesn't want to proceed with this tool use.";
+const WriteResultSchema = z.looseObject({
+  type: z.enum(["create", "update"]),
+  originalFile: z.string().nullish(),
+});
+const PatchSchema = z.looseObject({
+  structuredPatch: z.array(
+    z.object({
+      oldStart: z.number(),
+      oldLines: z.number(),
+      newStart: z.number(),
+      newLines: z.number(),
+      lines: z.array(z.string()),
+    }),
+  ),
+});
+
+function filePatch(content: string, marker: "+" | "-") {
+  return content
+    ? content
+        .replace(/\n$/u, "")
+        .split("\n")
+        .map((line) => marker + line)
+        .join("\n")
+    : "";
+}
 
 /** One instance per Doable turn; supply the durable turn ID and its ISO start timestamp. */
 export function createClaudeTranscript(options: { turnId: string; startedAt: string }) {
@@ -62,33 +90,56 @@ export function createClaudeTranscript(options: { turnId: string; startedAt: str
 
 class ClaudeTranscript {
   private readonly items = new Map<string, TranscriptItem>();
+  private readonly streamTools = new Map<number, { id: string; json: string }>();
+  private readonly writes = new Map<string, string>();
   private streamMsgId: string | null = null;
   private streamBlockIndex: number | null = null;
+  interrupted = false;
+  limited = false;
+  resetsAt: number | undefined;
+  error: string | undefined;
 
   constructor(
     private readonly turnId: string,
     private readonly startedAt: string,
   ) {}
 
-  ingest(frame: JsonValue): TranscriptItem[] {
+  ingest(frame: JsonValue, at = this.startedAt): TranscriptItem[] {
     const envelope = EnvelopeSchema.safeParse(frame);
     if (!envelope.success) return [];
     switch (envelope.data.type) {
       case "assistant":
-        return this.onAssistant(frame);
+        return this.onAssistant(frame, at);
       case "stream_event":
-        return this.onStreamEvent(frame);
+        return this.onStreamEvent(frame, at);
       case "user": {
         const parsed = UserFrameSchema.safeParse(frame);
         if (!parsed.success || parsed.data.parent_tool_use_id) return [];
         // The web app owns the authored prompt. User envelopes only settle tools here.
         return (parsed.data.message.content ?? []).flatMap((block) =>
-          block.type === "tool_result" ? this.mapToolResult(block) : [],
+          block.type === "tool_result"
+            ? this.mapToolResult(block, parsed.data.tool_use_result, at)
+            : [],
         );
       }
-      case "result":
-        // A Claude result ends this invocation, not the surrounding build/publish turn.
-        return ResultFrameSchema.safeParse(frame).success ? this.finish() : [];
+      case "rate_limit_event": {
+        const limit = RateLimitFrameSchema.safeParse(frame);
+        if (limit.success) {
+          this.limited = true;
+          this.resetsAt = limit.data.rate_limit_info.resetsAt;
+        }
+        return [];
+      }
+      case "result": {
+        const result = ResultFrameSchema.safeParse(frame);
+        if (!result.success) return [];
+        const { terminal_reason: reason, result: text, errors, is_error: failed } = result.data;
+        this.interrupted = reason === "aborted_streaming" || reason === "aborted_tools";
+        if (failed && !this.interrupted) {
+          this.error = (text || errors?.join("; ") || this.error)?.slice(0, 4000);
+        }
+        return this.finish();
+      }
       default:
         return [];
     }
@@ -98,28 +149,42 @@ class ClaudeTranscript {
   finish(): TranscriptItem[] {
     this.streamMsgId = null;
     this.streamBlockIndex = null;
+    this.streamTools.clear();
     const updates: TranscriptItem[] = [];
     for (const item of this.items.values()) {
       if (item.kind === "assistant_message" && item.streaming) {
         updates.push(...this.upsert({ ...item, streaming: false }));
+      } else if (item.kind === "tool_call" && item.status === "running") {
+        updates.push(...this.upsert({ ...item, status: "failed" }));
       } else if (
-        ((item.kind === "tool_call" || item.kind === "command") && item.status === "running") ||
+        (item.kind === "command" && item.status === "running") ||
         (item.kind === "file_change" && item.status === "proposed")
       ) {
-        updates.push(...this.upsert({ ...item, status: "failed" }));
+        updates.push(
+          ...this.upsert({
+            ...item,
+            status: this.interrupted ? "declined" : "failed",
+          }),
+        );
       }
     }
     return updates;
   }
 
-  private onAssistant(frame: JsonValue): TranscriptItem[] {
+  private onAssistant(frame: JsonValue, at: string): TranscriptItem[] {
     const parsed = AssistantFrameSchema.safeParse(frame);
     if (!parsed.success || parsed.data.parent_tool_use_id) return [];
+    if (parsed.data.is_api_error_message || parsed.data.error) {
+      this.error =
+        parsed.data.message.content?.find((block) => block.type === "text")?.text ??
+        parsed.data.error;
+      return [];
+    }
     const { message, uuid } = parsed.data;
     const msgId = message.id ?? uuid;
     const content = message.content ?? [];
     return content.flatMap((block, index) => {
-      if (block.type === "tool_use") return this.mapToolUse(block);
+      if (block.type === "tool_use") return this.mapToolUse(block, at);
       // Thinking and unknown blocks are not public transcript content.
       if (block.type !== "text" || block.text === undefined || !msgId) return [];
       // With partial messages Claude emits one completed block, not a full message.
@@ -128,7 +193,7 @@ class ClaudeTranscript {
           ? (this.streamBlockIndex ?? index)
           : index;
       return this.upsert({
-        ...this.base(`text:${msgId}:${blockIndex}`),
+        ...this.base(`text:${msgId}:${blockIndex}`, at),
         kind: "assistant_message",
         nativeMessageId: uuid?.slice(0, 256),
         text: block.text,
@@ -137,7 +202,7 @@ class ClaudeTranscript {
     });
   }
 
-  private onStreamEvent(frame: JsonValue): TranscriptItem[] {
+  private onStreamEvent(frame: JsonValue, at: string): TranscriptItem[] {
     const parsed = StreamEventFrameSchema.safeParse(frame);
     if (!parsed.success || parsed.data.parent_tool_use_id) return [];
     const { event } = parsed.data;
@@ -159,7 +224,7 @@ class ClaudeTranscript {
       this.streamBlockIndex = event.index;
       if (event.content_block?.type === "text") {
         return this.upsert({
-          ...this.base(id),
+          ...this.base(id, at),
           kind: "assistant_message",
           text: "",
           streaming: true,
@@ -170,8 +235,9 @@ class ClaudeTranscript {
         event.content_block.id &&
         event.content_block.name
       ) {
+        this.streamTools.set(event.index, { id: event.content_block.id, json: "" });
         return this.upsert({
-          ...this.base(event.content_block.id),
+          ...this.base(event.content_block.id, at),
           kind: "tool_call",
           tool: event.content_block.name,
           status: "running",
@@ -179,6 +245,14 @@ class ClaudeTranscript {
           output: null,
         });
       }
+    }
+    if (event.type === "content_block_stop") this.streamTools.delete(event.index);
+    if (event.delta?.type === "input_json_delta" && event.delta.partial_json !== undefined) {
+      const tool = this.streamTools.get(event.index);
+      const entry = tool && this.items.get(tool.id);
+      if (!tool || entry?.kind !== "tool_call") return [];
+      tool.json = tail(tool.json + event.delta.partial_json, TOOL_IO_MAX);
+      return this.upsert({ ...entry, input: tool.json });
     }
     const prior = this.items.get(id);
     if (prior?.kind !== "assistant_message" || !prior.streaming) return [];
@@ -193,14 +267,14 @@ class ClaudeTranscript {
     return [];
   }
 
-  private mapToolUse(block: WireContentBlock): TranscriptItem[] {
+  private mapToolUse(block: WireContentBlock, at: string): TranscriptItem[] {
     const id = block.id;
     const name = block.name;
     if (!id || !name) return [];
     const input = block.input;
     if (name === "Bash") {
       return this.upsert({
-        ...this.base(id),
+        ...this.base(id, at),
         kind: "command",
         command: CommandTextSchema.safeParse(input?.command).data ?? "",
         cwd: null,
@@ -212,17 +286,18 @@ class ClaudeTranscript {
     }
     const path = FilePathSchema.safeParse(input?.file_path ?? input?.notebook_path);
     if (FILE_TOOLS.has(name) && path.success) {
+      const content = z.string().safeParse(input?.content);
+      if (name === "Write" && content.success) this.writes.set(id, content.data);
       return this.upsert({
-        ...this.base(id),
+        ...this.base(id, at),
         kind: "file_change",
         status: "proposed",
-        // Claude reports no diff and does not distinguish create-vs-modify at this layer;
-        // "update" is the honest middle ground (documented limitation).
+        // A Write can create or overwrite; wait for the tool result before classifying it.
         changes: [{ path: path.data, kind: "update", diff: null }],
       });
     }
     return this.upsert({
-      ...this.base(id),
+      ...this.base(id, at),
       kind: "tool_call",
       tool: name,
       status: "running",
@@ -231,11 +306,17 @@ class ClaudeTranscript {
     });
   }
 
-  private mapToolResult(block: WireContentBlock): TranscriptItem[] {
+  private mapToolResult(
+    block: WireContentBlock,
+    result: JsonValue | undefined,
+    at: string,
+  ): TranscriptItem[] {
     const prior = block.tool_use_id ? this.items.get(block.tool_use_id) : undefined;
     if (!prior) return [];
     const failed = block.is_error === true;
     const raw = textFromContent(block.content);
+    const interrupted =
+      failed && (INTERRUPT_MARKER.test(raw.trim()) || raw.startsWith(TOOL_REJECTED));
     // Claude wraps its own tool failures ("No such tool available", "File does not exist")
     // in <tool_use_error>; the message inside is what the owner should read.
     const unwrapped = failed ? TOOL_USE_ERROR.exec(raw.trim())?.[1]?.trim() : undefined;
@@ -244,17 +325,47 @@ class ClaudeTranscript {
       case "command":
         return this.upsert({
           ...prior,
-          status: failed ? "failed" : "completed",
+          status: interrupted ? "declined" : failed ? "failed" : "completed",
           // Verified on 2.1.296 (fixture bash-exit): a non-zero exit is an error result whose
           // text starts "Exit code N"; any other result is a zero exit.
           exitCode: failed ? Number(EXIT_CODE.exec(raw.trim())?.[1] ?? Number.NaN) || null : 0,
           output: text,
+          durationMs: Math.max(0, Date.parse(at) - Date.parse(prior.createdAt)),
         });
-      case "file_change":
+      case "file_change": {
+        const original = this.writes.get(prior.id);
+        this.writes.delete(prior.id);
+        const write = WriteResultSchema.safeParse(result).data;
+        const patch = PatchSchema.safeParse(result).data;
+        const diff =
+          patch?.structuredPatch
+            .map((hunk) =>
+              [
+                `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
+                ...hunk.lines,
+              ].join("\n"),
+            )
+            .join("\n") ||
+          (write &&
+          original !== undefined &&
+          (write.type === "create" ||
+            (write.originalFile !== null && write.originalFile !== undefined))
+            ? [filePatch(write.originalFile ?? "", "-"), filePatch(original, "+")]
+                .filter(Boolean)
+                .join("\n")
+            : null);
         return this.upsert({
           ...prior,
-          status: failed ? "failed" : "applied",
+          status: interrupted ? "declined" : failed ? "failed" : "applied",
+          changes: failed
+            ? prior.changes
+            : prior.changes.map((change) => ({
+                ...change,
+                kind: write?.type === "create" ? "add" : change.kind,
+                diff: diff ? tail(diff, TOOL_IO_MAX) : null,
+              })),
         });
+      }
       case "tool_call":
         return this.upsert({
           ...prior,
@@ -266,12 +377,12 @@ class ClaudeTranscript {
     }
   }
 
-  private base(id: string) {
+  private base(id: string, at: string) {
     return {
       id,
       executionId: this.turnId,
       revision: 0,
-      createdAt: this.startedAt,
+      createdAt: at,
       turn: { turnId: this.turnId },
     };
   }
@@ -280,6 +391,7 @@ class ClaudeTranscript {
     const current = this.items.get(item.id);
     const next = TranscriptItemSchema.safeParse({
       ...item,
+      createdAt: current?.createdAt ?? item.createdAt,
       revision: (current?.revision ?? -1) + 1,
     });
     if (!next.success) return [];

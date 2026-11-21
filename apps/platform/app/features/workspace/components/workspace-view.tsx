@@ -5,7 +5,7 @@ import {
   MoreHorizontalIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { usePanelRef } from "react-resizable-panels";
 
 import { Button } from "@/components/ui/button";
@@ -20,23 +20,26 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { StatusMark } from "@/components/ui/status-mark";
 import { cn } from "@/lib/utils";
 
-import type { ProjectView, TurnView, WorkspacePhase } from "../model";
+import type { ChatTurn } from "../chat";
+import type { ProjectView } from "../model";
 import { useOpenThreads } from "../shell-context";
 import { Composer } from "./composer";
 import { Transcript, TranscriptSkeleton, TranscriptStart, type Delivery } from "./transcript";
-import { Workbench, type WorkbenchProps } from "./workbench";
+import { Workbench } from "./workbench";
 
 const statusWord = {
-  published: "Published",
+  ready: "Ready",
   working: "Working",
-  waking: "Waking",
+  stopped: "Stopped",
+  limited: "Limit reached",
   failed: "Failed",
 } as const;
 
 const markStatus = {
-  published: "published",
+  ready: "published",
   working: "working",
-  waking: "working",
+  stopped: "not-started",
+  limited: "failed",
   failed: "failed",
 } as const;
 
@@ -49,35 +52,40 @@ function subscribeToDesktop(notify: () => void) {
 const desktopSnapshot = () => window.matchMedia(desktopQuery).matches;
 const serverDesktopSnapshot = () => false;
 
-export type WorkspaceViewProps = {
+type WorkspaceViewProps = {
   /** Null on the new-thread page. */
   project: ProjectView | null;
-  turns: TurnView[];
-  phase: WorkspacePhase;
+  turns?: ChatTurn[];
   /** The transcript and workbench are still loading. */
   loading: boolean;
-  workbench: Omit<WorkbenchProps, "phase" | "loading" | "onBack">;
   delivery?: Delivery;
-  onSend?: (prompt: string) => void;
+  queued?: string | null;
+  queueError?: string;
+  error?: string;
+  connection?: "loading" | "connected" | "reconnecting" | "unavailable";
+  onSend?: (prompt: string, onSuccess: () => void) => void;
   onStop?: () => void;
-  onRetry?: (turn: TurnView) => void;
+  onEdit?: (prompt: string, onSuccess: () => void) => void;
+  onRemove?: () => void;
 };
 
 function ThreadBar({
   project,
   phase,
+  connection,
   dockOpen,
   onToggleDock,
   onShowDock,
 }: {
   project: ProjectView | null;
-  phase: WorkspacePhase;
+  phase?: keyof typeof statusWord;
+  connection: WorkspaceViewProps["connection"];
   dockOpen: boolean;
   onToggleDock: () => void;
   onShowDock: () => void;
 }) {
   const openThreads = useOpenThreads();
-  const status = phase === "empty" ? null : phase;
+  const status = phase;
   return (
     <header className="flex h-bar min-w-0 flex-none items-center gap-2 border-b pr-2 pl-2 md:pl-4.5">
       <Button
@@ -96,6 +104,11 @@ function ThreadBar({
         <span className="inline-flex flex-none items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
           <StatusMark status={markStatus[status]} size="sm" tone="muted" />
           {statusWord[status]}
+        </span>
+      ) : null}
+      {connection === "reconnecting" ? (
+        <span role="status" className="truncate text-xs text-muted-foreground">
+          Reconnecting
         </span>
       ) : null}
       <span className="flex-1" />
@@ -155,38 +168,41 @@ function ThreadBar({
   );
 }
 
+function ThreadTranscript({
+  turns = [],
+  loading,
+  delivery,
+  error,
+  queued,
+  onSend,
+  onIdea,
+}: WorkspaceViewProps & { onIdea: (idea: string) => void }) {
+  if (loading) return <TranscriptSkeleton />;
+  if (!turns.length && !delivery && !error) return <TranscriptStart onIdea={onIdea} />;
+  return (
+    <Transcript
+      turns={turns}
+      delivery={delivery}
+      error={error}
+      onRetry={onSend && !queued ? (prompt) => onSend(prompt, () => {}) : undefined}
+    />
+  );
+}
+
 /**
  * The inset panel (DESIGN.md "Shell"): conversation on the left, the workbench on the right,
  * split by a hairline. On phones one of the two fills the panel.
  */
 export function WorkspaceView(props: WorkspaceViewProps) {
-  const { project, turns, phase, loading } = props;
+  const { project } = props;
   const [pane, setPane] = useState<"chat" | "dock">("chat");
   const [dockOpen, setDockOpen] = useState(true);
   const dockPanel = usePanelRef();
   const desktop = useSyncExternalStore(subscribeToDesktop, desktopSnapshot, serverDesktopSnapshot);
   const [ideaDraft, setIdeaDraft] = useState<string | null>(null);
-  const busy = phase === "working" || phase === "waking";
-
-  let body: ReactNode;
-  if (loading) body = <TranscriptSkeleton />;
-  else if (!turns.length && !props.delivery)
-    body = <TranscriptStart onIdea={(idea) => setIdeaDraft(idea)} />;
-  else
-    body = (
-      <Transcript
-        turns={turns}
-        phase={phase}
-        repository={project?.repository}
-        delivery={props.delivery}
-        onRetry={props.onRetry}
-        onShowLog={() => {
-          props.workbench.onTab("logs");
-          setDockOpen(true);
-          setPane("dock");
-        }}
-      />
-    );
+  const latest = props.turns?.at(-1);
+  const busy = !!latest && !latest.outcome;
+  const phase = latest ? (latest.outcome?.status ?? "working") : undefined;
 
   const conversation = (
     <section
@@ -196,6 +212,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       <ThreadBar
         project={project}
         phase={phase}
+        connection={props.connection}
         dockOpen={dockOpen}
         onToggleDock={() => {
           if (dockOpen) dockPanel.current?.collapse();
@@ -203,14 +220,18 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         }}
         onShowDock={() => setPane("dock")}
       />
-      {body}
+      <ThreadTranscript {...props} onIdea={setIdeaDraft} />
       <Composer
         key={ideaDraft ?? ""}
         initialDraft={ideaDraft ?? ""}
-        placeholder={project ? "Describe a change." : "Describe the app you want."}
+        placeholder={project ? "Message the agent." : "Describe the app you want."}
         busy={busy}
+        queued={props.queued}
+        queueError={props.queueError}
         onSend={props.onSend}
         onStop={props.onStop}
+        onEdit={props.onEdit}
+        onRemove={props.onRemove}
       />
     </section>
   );
@@ -223,14 +244,12 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         !dockOpen && "md:hidden",
       )}
     >
-      <Workbench
-        {...props.workbench}
-        phase={phase}
-        loading={loading}
-        onBack={() => setPane("chat")}
-      />
+      {project ? (
+        <Workbench key={project.id} projectId={project.id} onBack={() => setPane("chat")} />
+      ) : null}
     </aside>
   );
+  if (!project) return conversation;
   if (desktop) {
     return (
       <ResizablePanelGroup orientation="horizontal">

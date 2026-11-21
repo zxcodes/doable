@@ -1,5 +1,6 @@
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
 
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -12,14 +13,6 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
-import {
-  Outcome,
-  OutcomeActions,
-  OutcomeDetail,
-  OutcomeError,
-  OutcomeMeta,
-  OutcomeTitle,
-} from "@/components/ui/outcome";
 import { Shimmer } from "@/components/ui/shimmer";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusMark } from "@/components/ui/status-mark";
@@ -31,34 +24,26 @@ import {
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
 } from "@/components/ui/trace";
+import { cn } from "@/lib/utils";
 
-import type { TurnView, WorkspacePhase } from "../model";
-import {
-  activeLabel,
-  formatSeconds,
-  stepLabel,
-  stepsSummary,
-  turnProse,
-  turnSteps,
-} from "../turn-steps";
+import type { ChatTurn } from "../chat";
+import { formatSeconds, stepLabel, stepsSummary, turnSteps, type TurnStep } from "../turn-steps";
 
 const STARTER_IDEAS = [
   "A pre-order page for a bakery's Saturday bake",
   "A ladder for our chess club that updates after each match",
   "A calculator that splits rent by room size",
 ];
-
 const column = "mx-auto w-full max-w-column";
 
-/** The new-thread start: a heading, one line of help and three ideas. */
 export function TranscriptStart({ onIdea }: { onIdea: (idea: string) => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto px-3.5 pt-4.5 pb-2 md:px-5.5 md:pt-6.5">
       <div className={`${column} my-auto flex flex-col pb-12`}>
         <h3 className="text-display font-semibold">What should we build?</h3>
         <p className="mt-2.5 max-w-[46ch] text-sm text-muted-foreground">
-          Describe an app in a sentence or two. Doable writes it, builds it, pushes it to your
-          GitHub and gives you a link you can open.
+          Describe an app. The agent writes it, runs it in its own sandbox and shows it to you while
+          it works.
         </p>
         <ul className="mt-6.5 border-t">
           {STARTER_IDEAS.map((idea) => (
@@ -108,204 +93,256 @@ function Prose({ text }: { text: string }) {
   );
 }
 
-function TurnSteps({ turn, live }: { turn: TurnView; live: boolean }) {
-  const steps = turnSteps(turn.items);
-  if (!steps.length && !live) return null;
+function StepRow({ step, expanded }: { step: TurnStep; expanded?: boolean }) {
+  const lines = step.diff?.split("\n") ?? [];
+  const added = lines.filter((line) => line.startsWith("+")).length;
+  const removed = lines.filter((line) => line.startsWith("-")).length;
   return (
-    <TraceCollapsible defaultOpen={live}>
-      <TraceCollapsibleTrigger>
-        {live ? <Shimmer>{activeLabel(steps)}</Shimmer> : stepsSummary(steps)}
-      </TraceCollapsibleTrigger>
-      {steps.length ? (
-        <TraceCollapsibleContent>
-          {steps.map((step) => (
-            <ToolStep key={step.id}>
-              <StatusMark
-                status={step.status}
-                size="sm"
-                tone={step.status === "working" ? "ink" : "faint"}
-              />
-              <ToolStepTitle>
-                {stepLabel(step)} <code>{step.target}</code>
-              </ToolStepTitle>
-              <ToolStepMeta>
-                {step.durationMs === undefined ? "" : formatSeconds(step.durationMs)}
-              </ToolStepMeta>
-            </ToolStep>
-          ))}
-        </TraceCollapsibleContent>
+    <ToolStep>
+      <StatusMark
+        status={step.status}
+        size="sm"
+        tone={step.status === "working" ? "ink" : "faint"}
+      />
+      <ToolStepTitle>
+        <span className={cn(step.status === "failed" && "text-destructive")}>
+          {stepLabel(step)} <code>{step.target}</code>
+        </span>
+      </ToolStepTitle>
+      {added > 0 ? <span className="font-mono text-2xs text-success">+{added}</span> : null}
+      {removed > 0 ? <span className="font-mono text-2xs text-destructive">−{removed}</span> : null}
+      {step.exitCode ? (
+        <span className="text-xs text-destructive">exit {step.exitCode}</span>
+      ) : null}
+      <ToolStepMeta>
+        {step.durationMs !== undefined ? formatSeconds(step.durationMs) : ""}
+      </ToolStepMeta>
+      {expanded !== undefined ? (
+        <HugeiconsIcon
+          icon={ArrowRight01Icon}
+          strokeWidth={1.75}
+          aria-hidden
+          className={cn("size-3 shrink-0 text-faint", expanded && "rotate-90")}
+        />
+      ) : null}
+    </ToolStep>
+  );
+}
+
+function Step({ step }: { step: TurnStep }) {
+  const [open, setOpen] = useState(false);
+  const detail = step.diff || step.output;
+  if (!detail) return <StepRow step={step} />;
+  return (
+    <TraceCollapsible open={open} onOpenChange={setOpen}>
+      <button
+        type="button"
+        aria-expanded={open}
+        className="w-full cursor-pointer text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => setOpen(!open)}
+      >
+        <StepRow step={step} expanded={open} />
+      </button>
+      {open ? (
+        <div className="my-1.5 min-w-0 rounded-control bg-surface-sunken">
+          <div className="flex items-center justify-between gap-2 border-b px-2.5 py-1.5 text-xs">
+            <span>
+              {step.diff ? "Diff" : step.status === "working" ? "Output so far" : "Output"}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="chip"
+              onClick={() => void navigator.clipboard.writeText(detail).catch(() => undefined)}
+            >
+              Copy
+            </Button>
+          </div>
+          <pre className="max-h-52 overflow-auto p-2.5 text-xs leading-code whitespace-pre-wrap wrap-anywhere text-foreground">
+            {detail}
+          </pre>
+        </div>
       ) : null}
     </TraceCollapsible>
   );
 }
 
-function TurnOutcome({
-  turn,
-  repository,
-  live,
-  onRetry,
-  onShowLog,
-}: {
-  turn: TurnView;
-  repository?: string;
-  live: boolean;
-  onRetry?: () => void;
-  onShowLog: () => void;
-}) {
-  const outcome = turn.outcome;
-  if (!outcome) return null;
-  if (outcome.kind === "published")
-    return (
-      <Outcome>
-        <StatusMark
-          status="published"
-          size={live ? "default" : "sm"}
-          tone={live ? "signal" : "current"}
-        />
-        <OutcomeTitle>Published revision {outcome.revision}</OutcomeTitle>
-        <OutcomeMeta>Built in {formatSeconds(outcome.buildMs)}</OutcomeMeta>
-        {outcome.githubCommit && repository ? (
-          <OutcomeDetail>
-            Pushed{" "}
-            <a
-              className="font-mono text-code"
-              href={outcome.githubCommit.url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {outcome.githubCommit.sha.slice(0, 7)}
-            </a>{" "}
-            to {repository}
-          </OutcomeDetail>
-        ) : null}
-      </Outcome>
-    );
+function ToolGroup({ steps, live }: { steps: TurnStep[]; live: boolean }) {
+  const [override, setOverride] = useState<{ open: boolean; live: boolean }>();
+  const running = steps.find((step) => step.status === "working");
+  const failed = steps.filter((step) => step.status === "failed").length;
   return (
-    <Outcome tone="failed">
-      <StatusMark
-        status="failed"
-        surface="soft"
-        label={`Revision ${outcome.revision} did not build`}
-      />
-      <OutcomeTitle>Revision {outcome.revision} did not build</OutcomeTitle>
-      <OutcomeMeta>
-        {outcome.attempts === undefined
-          ? ""
-          : outcome.attempts === 1
-            ? "1 attempt"
-            : `${outcome.attempts} attempts`}
-      </OutcomeMeta>
-      <OutcomeError>{outcome.error}</OutcomeError>
-      <OutcomeActions>
-        <Button disabled={!onRetry} onClick={onRetry}>
-          Try again
-        </Button>
-        <Button variant="outline" onClick={onShowLog}>
-          Show build log
-        </Button>
-      </OutcomeActions>
-    </Outcome>
+    <TraceCollapsible
+      open={override?.live === live ? override.open : live}
+      onOpenChange={(open) => setOverride({ open, live })}
+    >
+      <TraceCollapsibleTrigger>
+        {running && live ? (
+          <Shimmer>
+            {stepLabel(running)} {running.target}
+          </Shimmer>
+        ) : (
+          stepsSummary(steps)
+        )}
+        {failed ? <span className="text-destructive"> · {failed} failed</span> : null}
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>
+        {steps.map((step) => (
+          <Step key={step.id} step={step} />
+        ))}
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
   );
 }
 
-/**
- * Owner messages are sunken bubbles on the right; the assistant writes plain prose with its tool
- * line and one outcome card per turn (DESIGN.md "Transcript").
- */
+function Working({ since }: { since: string }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.floor(Math.max(0, now - Date.parse(since)) / 1000);
+  const elapsed = seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
+  return (
+    <div className="flex items-center gap-2 text-ui text-muted-foreground">
+      <StatusMark status="working" size="sm" />
+      <Shimmer>{seconds >= 10 ? `Working for ${elapsed}` : "Working"}</Shimmer>
+    </div>
+  );
+}
+
+function turnChunks(turn: ChatTurn) {
+  const chunks: (
+    | { type: "prose"; id: string; text: string }
+    | { type: "tools"; id: string; steps: TurnStep[] }
+  )[] = [];
+  for (const item of turn.items) {
+    if (item.kind === "assistant_message") {
+      if (item.text.trim()) chunks.push({ type: "prose", id: item.id, text: item.text });
+    } else {
+      const steps = turnSteps([item], turn.durations);
+      if (!steps.length) continue;
+      const previous = chunks.at(-1);
+      if (previous?.type === "tools") previous.steps.push(...steps);
+      else chunks.push({ type: "tools", id: item.id, steps });
+    }
+  }
+  return chunks;
+}
+
+const formatReset = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+function TurnContent({ turn, retry }: { turn: ChatTurn; retry?: () => void }) {
+  const chunks = turnChunks(turn);
+  const outcome = turn.outcome;
+  return (
+    <div className="mt-4.5 flex min-w-0 flex-col gap-3">
+      {chunks.map((chunk, index) =>
+        chunk.type === "prose" ? (
+          <Prose key={chunk.id} text={chunk.text} />
+        ) : (
+          <ToolGroup
+            key={chunk.id}
+            steps={chunk.steps}
+            live={
+              !outcome &&
+              (index === chunks.length - 1 || chunk.steps.some((step) => step.status === "failed"))
+            }
+          />
+        ),
+      )}
+      {!outcome ? <Working since={turn.startedAt} /> : null}
+      {outcome?.status === "stopped" ? (
+        <p className="text-ui text-muted-foreground">
+          You stopped the agent. The edits it made are still in the sandbox.
+        </p>
+      ) : null}
+      {outcome && "text" in outcome ? (
+        <div role="alert" className="flex items-center gap-2 text-ui text-destructive">
+          <StatusMark status="failed" size="sm" />
+          <p className="min-w-0 flex-1 wrap-anywhere">
+            {outcome.text}
+            {outcome.resetsAt !== undefined
+              ? ` It resets on ${formatReset.format(outcome.resetsAt * 1000)}.`
+              : ""}
+          </p>
+          {retry ? (
+            <Button type="button" variant="outline" size="chip" onClick={retry}>
+              Try again
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export type Delivery =
   | { prompt: string; state: "sending" }
   | { prompt: string; state: "failed"; error: string };
 
-function DeliveryNote({ delivery }: { delivery: Delivery }) {
-  return delivery.state === "sending" ? (
-    <span className="self-end text-xs">
-      <Shimmer>Sending</Shimmer>
-    </span>
-  ) : (
-    <p role="alert" className="self-end text-right text-xs text-destructive">
-      Not delivered. {delivery.error}
-    </p>
-  );
-}
-
 export function Transcript({
   turns,
-  phase,
-  repository,
   delivery,
   onRetry,
-  onShowLog,
+  error,
 }: {
-  turns: TurnView[];
-  /** A prompt on its way, or one that failed to reach the runtime. */
+  turns: ChatTurn[];
   delivery?: Delivery;
-  phase: WorkspacePhase;
-  repository?: string;
-  /** Sends a failed turn's prompt again; absent while sending is unavailable. */
-  onRetry?: (turn: TurnView) => void;
-  onShowLog: () => void;
+  onRetry?: (prompt: string) => void;
+  error?: string;
 }) {
-  const latest = turns.at(-1);
-  // A prompt whose turn already exists carries its delivery note; otherwise it gets its own bubble.
-  const orphan = delivery && latest?.prompt !== delivery.prompt ? delivery : undefined;
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <MessageScroller>
         <MessageScrollerViewport aria-label="Transcript">
           <MessageScrollerContent>
             {turns.map((turn, index) => {
-              const running = turn.status === "running";
               const last = index === turns.length - 1;
               return (
-                <MessageScrollerItem key={turn.id} messageId={turn.id} scrollAnchor={last}>
+                <MessageScrollerItem
+                  key={turn.id}
+                  messageId={turn.id}
+                  scrollAnchor={last && !delivery}
+                >
                   <article className={column}>
                     <Message align="end">
                       <Bubble align="end">
                         <BubbleContent>{turn.prompt}</BubbleContent>
                       </Bubble>
                     </Message>
-                    {last && delivery?.state === "failed" && !orphan ? (
-                      <DeliveryNote delivery={delivery} />
-                    ) : null}
-                    <div className="mt-4.5 flex flex-col gap-3">
-                      {running && last && phase === "waking" ? (
-                        <div>
-                          <Shimmer>Waking the sandbox</Shimmer>
-                          <small className="mt-0.5 block text-xs text-faint">
-                            This takes about ten seconds after a pause. Your files are still there.
-                          </small>
-                        </div>
-                      ) : (
-                        <>
-                          {turnProse(turn.items).map(({ id, text }) => (
-                            <Prose key={id} text={text} />
-                          ))}
-                          <TurnSteps turn={turn} live={running} />
-                          <TurnOutcome
-                            turn={turn}
-                            repository={repository}
-                            live={last && turn.status === "published"}
-                            onRetry={onRetry ? () => onRetry(turn) : undefined}
-                            onShowLog={onShowLog}
-                          />
-                        </>
-                      )}
-                    </div>
+                    <TurnContent
+                      turn={turn}
+                      retry={last && onRetry ? () => onRetry(turn.prompt) : undefined}
+                    />
                   </article>
                 </MessageScrollerItem>
               );
             })}
-            {orphan ? (
+            {delivery ? (
               <MessageScrollerItem messageId="delivery" scrollAnchor>
                 <article className={`${column} flex flex-col gap-1.5`}>
                   <Message align="end">
                     <Bubble align="end">
-                      <BubbleContent>{orphan.prompt}</BubbleContent>
+                      <BubbleContent>{delivery.prompt}</BubbleContent>
                     </Bubble>
                   </Message>
-                  <DeliveryNote delivery={orphan} />
+                  {delivery.state === "sending" ? (
+                    <span className="self-end text-xs">
+                      <Shimmer>Sending</Shimmer>
+                    </span>
+                  ) : (
+                    <p role="alert" className="self-end text-right text-xs text-destructive">
+                      {delivery.error}
+                    </p>
+                  )}
                 </article>
               </MessageScrollerItem>
+            ) : null}
+            {error ? (
+              <p role="alert" className={`${column} text-ui text-destructive`}>
+                {error}
+              </p>
             ) : null}
           </MessageScrollerContent>
         </MessageScrollerViewport>

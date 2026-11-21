@@ -7,8 +7,10 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 
+import { createWorkspaceProject } from "../projects/projects.functions";
+import { postChatAction } from "./chat";
 import type { Delivery } from "./components/transcript";
-import { sendPrompt } from "./prompt";
+import { projectsQueryOptions } from "./queries";
 
 const sendKey = ["send-prompt"];
 const sendInput = z.object({ projectId: z.string().optional(), prompt: z.string() });
@@ -24,10 +26,18 @@ export function useSendPrompt() {
   const navigate = useNavigate();
   return useMutation({
     mutationKey: sendKey,
-    mutationFn: (input: SendInput) =>
-      sendPrompt(queryClient, input, (projectId) => {
-        void navigate({ to: "/p/$projectId", params: { projectId } });
-      }),
+    mutationFn: async ({ prompt }: SendInput) => {
+      const { id } = await createWorkspaceProject({ data: { title: prompt.slice(0, 80) } });
+      await postChatAction(id, { action: "send", prompt });
+      return id;
+    },
+    onSuccess: (projectId) => {
+      void queryClient.invalidateQueries({
+        queryKey: projectsQueryOptions().queryKey,
+        exact: true,
+      });
+      void navigate({ to: "/p/$projectId", params: { projectId } });
+    },
   });
 }
 
