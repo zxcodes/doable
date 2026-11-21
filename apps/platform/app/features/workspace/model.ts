@@ -1,6 +1,3 @@
-/** The runtime supports one connection today; its subscription selects the model. */
-export const activeConnection = { harness: "Claude Code", provider: "Claude subscription" };
-
 export type ProjectStatus = "not-started" | "working" | "ready" | "stopped" | "failed" | "limited";
 
 export const threadStatus = {

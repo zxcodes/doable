@@ -2,7 +2,6 @@ import {
   Add01Icon,
   Logout03Icon,
   PaintBoardIcon,
-  PlugSocketIcon,
   Search01Icon,
   UnfoldMoreIcon,
 } from "@hugeicons/core-free-icons";
@@ -29,7 +28,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { StatusMark } from "@/components/ui/status-mark";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { activeConnection, threadStatus, type ThreadSummary } from "@/features/workspace/model";
+import { threadStatus, type ThreadSummary } from "@/features/workspace/model";
 import { cn } from "@/lib/utils";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -272,15 +271,6 @@ export function AppSidebar({
         ) : null}
       </div>
       <div className="flex-none border-t border-faint/20 px-2 pt-1.5 pb-2">
-        <div className={cn(rowClass, "hover:bg-transparent")}>
-          <HugeiconsIcon
-            icon={PlugSocketIcon}
-            strokeWidth={1.75}
-            className="size-4 text-muted-foreground"
-          />
-          <span className="min-w-0 flex-1 truncate">Connections</span>
-          <span className="text-2xs text-faint">{activeConnection.provider}</span>
-        </div>
         <div className="flex min-w-0 items-center gap-1 px-1">
           <AccountMenu name={owner.name} />
           <AppearanceMenu />

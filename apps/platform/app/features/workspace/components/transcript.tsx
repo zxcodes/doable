@@ -1,8 +1,9 @@
-import { ArrowRight01Icon, GithubIcon } from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, Attachment01Icon, GithubIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 
+import { Attachment, AttachmentMedia } from "@/components/ui/attachment";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { CodeBlock, CodeBlockContent, CodeBlockHeader } from "@/components/ui/code-block";
@@ -417,12 +418,37 @@ export function Transcript({
                   <article className={column}>
                     <Message align="end">
                       <MessageContent>
-                        <Bubble align="end">
-                          <BubbleContent>{turn.prompt}</BubbleContent>
-                        </Bubble>
-                        <MessageActions>
-                          <CopyButton value={turn.prompt} label="Copy message" tooltip />
-                        </MessageActions>
+                        {turn.attachments?.length ? (
+                          <div
+                            className="flex max-w-full flex-wrap justify-end gap-2"
+                            aria-label="Sent attachments"
+                          >
+                            {turn.attachments.map((file) => (
+                              <Attachment key={file.id} size="xs">
+                                <AttachmentMedia>
+                                  <HugeiconsIcon icon={Attachment01Icon} strokeWidth={1.75} />
+                                </AttachmentMedia>
+                                <span
+                                  data-slot="attachment-content"
+                                  className="max-w-48 truncate"
+                                  title={file.name}
+                                >
+                                  {file.name}
+                                </span>
+                              </Attachment>
+                            ))}
+                          </div>
+                        ) : null}
+                        {turn.prompt ? (
+                          <>
+                            <Bubble align="end">
+                              <BubbleContent>{turn.prompt}</BubbleContent>
+                            </Bubble>
+                            <MessageActions>
+                              <CopyButton value={turn.prompt} label="Copy message" tooltip />
+                            </MessageActions>
+                          </>
+                        ) : null}
                       </MessageContent>
                     </Message>
                     <TurnContent
