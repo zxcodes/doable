@@ -4,8 +4,15 @@ import { z } from "zod";
 const schemas = {
   preview: z.object({
     url: z
-      .string()
-      .regex(/^http:\/\/(?:localhost|127\.0\.0\.1):[1-9]\d*$/u)
+      .url({ protocol: /^https?$/u })
+      .refine((value) => {
+        const url = URL.parse(value);
+        if (!url || url.username || url.password) return false;
+        return (
+          (url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname)) ||
+          (url.protocol === "https:" && url.hostname.endsWith(".preview.doable.farmaan.dev"))
+        );
+      })
       .nullable(),
   }),
   files: z.object({

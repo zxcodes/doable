@@ -93,8 +93,6 @@ function SubBar({ className, children }: { className?: string; children: ReactNo
 }
 
 function PreviewPane({ query }: { query: ReturnType<typeof usePreview> }) {
-  const [device, setDevice] = useState<"desktop" | "phone">("desktop");
-  const [reloads, setReloads] = useState(0);
   const url = query.data?.url;
   if (!url) {
     if (query.isPending) return <PaneSkeleton />;
@@ -112,6 +110,13 @@ function PreviewPane({ query }: { query: ReturnType<typeof usePreview> }) {
     );
   }
   const address = new URL(url);
+  return <LivePreview key={`${address.origin}${address.pathname}`} url={url} address={address} />;
+}
+
+function LivePreview({ url, address }: { url: string; address: URL }) {
+  const [device, setDevice] = useState<"desktop" | "phone">("desktop");
+  // Polling renews the access signature, not the document already loaded in the iframe.
+  const [frame, setFrame] = useState({ src: url, reloads: 0 });
   // The separate loopback hostname keeps the preview's scripts away from Doable's cookies.
   const sandbox =
     address.hostname === window.location.hostname
@@ -124,7 +129,7 @@ function PreviewPane({ query }: { query: ReturnType<typeof usePreview> }) {
           variant="ghost"
           size="icon-sm"
           aria-label="Reload the preview"
-          onClick={() => setReloads((count) => count + 1)}
+          onClick={() => setFrame(({ reloads }) => ({ src: url, reloads: reloads + 1 }))}
         >
           <HugeiconsIcon icon={Refresh01Icon} strokeWidth={1.75} />
         </Button>
@@ -155,10 +160,10 @@ function PreviewPane({ query }: { query: ReturnType<typeof usePreview> }) {
       </SubBar>
       <div className="flex min-h-0 flex-1 justify-center bg-surface-sunken p-4.5">
         <iframe
-          key={reloads}
+          key={frame.reloads}
           data-slot="preview-frame"
           title="Live app preview"
-          src={url}
+          src={frame.src}
           sandbox={sandbox}
           referrerPolicy="no-referrer"
           className={cn(
@@ -539,7 +544,7 @@ export function Workbench({ projectId, onBack }: { projectId: string; onBack?: (
         </TabsList>
       </div>
       <TabsContent forceMount value="preview">
-        <PreviewPane query={preview} />
+        <PreviewPane key={projectId} query={preview} />
       </TabsContent>
       <TabsContent value="files">
         <FilesPane projectId={projectId} changes={gitStatus} />
