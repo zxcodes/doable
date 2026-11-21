@@ -4,10 +4,15 @@ import { Dialog as SheetPrimitive } from "radix-ui";
 import * as React from "react";
 
 import { Button } from "@/components/ui/button";
+import { keepTouchKeyboardClosed } from "@/lib/touch-focus";
 import { cn } from "@/lib/utils";
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />;
+}
+
+function SheetTrigger({ ...props }: React.ComponentProps<typeof SheetPrimitive.Trigger>) {
+  return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />;
 }
 
 function SheetPortal({ ...props }: React.ComponentProps<typeof SheetPrimitive.Portal>) {
@@ -31,31 +36,45 @@ function SheetOverlay({
   );
 }
 
-/** Phones only: the sidebar as a full-width sheet from the left (DESIGN.md "Shell"). */
 function SheetContent({
   className,
   children,
+  side = "left",
+  showCloseButton = true,
+  onOpenAutoFocus,
   ...props
-}: React.ComponentProps<typeof SheetPrimitive.Content>) {
+}: React.ComponentProps<typeof SheetPrimitive.Content> & {
+  side?: "bottom" | "left";
+  showCloseButton?: boolean;
+}) {
   return (
     <SheetPortal>
       <SheetOverlay />
       <SheetPrimitive.Content
         data-slot="sheet-content"
+        data-side={side}
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-full max-w-sm flex-col bg-background text-foreground shadow-overlay duration-250 ease-drawer data-closed:duration-200 data-open:animate-in data-open:slide-in-from-left data-closed:animate-out data-closed:slide-out-to-left",
+          "fixed z-50 flex w-full flex-col shadow-overlay duration-250 ease-drawer data-closed:duration-200 data-open:animate-in data-closed:animate-out",
+          "data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:max-w-sm data-[side=left]:bg-background data-[side=left]:text-foreground data-[side=left]:data-open:slide-in-from-left data-[side=left]:data-closed:slide-out-to-left",
+          "data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-[var(--keyboard-inset,0px)] data-[side=bottom]:rounded-t-2xl data-[side=bottom]:bg-popover data-[side=bottom]:text-popover-foreground data-[side=bottom]:data-open:slide-in-from-bottom data-[side=bottom]:data-closed:slide-out-to-bottom",
           "motion-reduce:data-open:animate-none motion-reduce:data-closed:animate-none",
           className,
         )}
+        onOpenAutoFocus={(event) => {
+          onOpenAutoFocus?.(event);
+          keepTouchKeyboardClosed(event);
+        }}
         {...props}
       >
         {children}
-        <SheetPrimitive.Close data-slot="sheet-close" asChild>
-          <Button variant="ghost" size="icon" className="absolute top-2 right-2">
-            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
-            <span className="sr-only">Close</span>
-          </Button>
-        </SheetPrimitive.Close>
+        {showCloseButton && (
+          <SheetPrimitive.Close data-slot="sheet-close" asChild>
+            <Button variant="ghost" size="icon" className="absolute top-2 right-2">
+              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
+              <span className="sr-only">Close</span>
+            </Button>
+          </SheetPrimitive.Close>
+        )}
       </SheetPrimitive.Content>
     </SheetPortal>
   );
@@ -71,4 +90,4 @@ function SheetTitle({ className, ...props }: React.ComponentProps<typeof SheetPr
   );
 }
 
-export { Sheet, SheetContent, SheetTitle };
+export { Sheet, SheetContent, SheetTitle, SheetTrigger };

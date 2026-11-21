@@ -23,7 +23,7 @@ import {
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { cn } from "@/lib/utils";
 
-import type { ChatTurn } from "../chat";
+import type { ChatTurn, ComposerSubmission } from "../chat";
 import { threadStatus, type ProjectStatus, type ProjectView } from "../model";
 import { useWorkspaceShell } from "../shell-context";
 import { Composer } from "./composer";
@@ -59,7 +59,7 @@ type WorkspaceViewProps = {
   queueError?: string;
   error?: string;
   connection?: "loading" | "connected" | "reconnecting" | "unavailable";
-  onSend?: (prompt: string, onSuccess: () => void) => void;
+  onSend?: (input: ComposerSubmission, onSuccess: () => void) => void;
   onStop?: () => void;
   onEdit?: (prompt: string, onSuccess: () => void) => void;
   onRemove?: () => void;
@@ -250,7 +250,7 @@ function ThreadTranscript({
       limit={journalPhase(turns.at(-1), project) === "limited" ? project?.limit : undefined}
       delivery={delivery}
       error={error}
-      onRetry={onSend && !queued ? (prompt) => onSend(prompt, () => {}) : undefined}
+      onRetry={onSend && queued == null ? (input) => onSend(input, () => {}) : undefined}
     />
   );
 }
@@ -287,6 +287,8 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         initialDraft={ideaDraft ?? ""}
         placeholder={project ? "Message the agent." : "Describe the app you want."}
         busy={busy}
+        currentModel={latest?.model}
+        currentEffort={latest?.effort}
         queued={props.queued}
         queueError={props.queueError}
         onSend={props.onSend}

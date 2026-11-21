@@ -28,7 +28,7 @@ function ProjectChat({ projectId }: { projectId: string }) {
     ...projectQueryOptions(projectId),
     refetchInterval: (query) => (query.state.data?.status === "limited" ? 3000 : false),
   });
-  const { turns, queued, connection, action } = useProjectChat(projectId);
+  const { turns, queued, queuedChoice, connection, action } = useProjectChat(projectId);
   if (!project) throw notFound();
   const canAct = connection === "connected" && !action.isPending;
   const input = action.variables;
@@ -55,15 +55,17 @@ function ProjectChat({ projectId }: { projectId: string }) {
       }
       onSend={
         canAct
-          ? (prompt, onSuccess) => action.mutate({ action: "send", prompt }, { onSuccess })
+          ? (submission, onSuccess) =>
+              action.mutate({ action: "send", ...submission }, { onSuccess })
           : undefined
       }
       onEdit={
-        canAct && queued
-          ? (prompt, onSuccess) => action.mutate({ action: "edit", prompt }, { onSuccess })
+        canAct && queued !== null
+          ? (prompt, onSuccess) =>
+              action.mutate({ action: "edit", ...queuedChoice, prompt }, { onSuccess })
           : undefined
       }
-      onRemove={canAct && queued ? () => action.mutate({ action: "remove" }) : undefined}
+      onRemove={canAct && queued !== null ? () => action.mutate({ action: "remove" }) : undefined}
       onStop={canAct ? () => action.mutate({ action: "stop" }) : undefined}
     />
   );

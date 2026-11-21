@@ -17,7 +17,7 @@ function NewThread() {
       project={null}
       loading={false}
       delivery={delivery}
-      onSend={sending ? undefined : (prompt, onSuccess) => send.mutate({ prompt }, { onSuccess })}
+      onSend={sending ? undefined : (input, onSuccess) => send.mutate(input, { onSuccess })}
     />
   );
 }

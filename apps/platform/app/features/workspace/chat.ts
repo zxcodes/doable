@@ -1,4 +1,5 @@
 import { createClaudeTranscript } from "@doable/agent-drivers/claude-adapter";
+import { ComposerUploadAttachmentSchema } from "@doable/protocol/composer-attachment";
 import type { TranscriptItem } from "@doable/protocol/transcript";
 import {
   skipToken,
@@ -13,9 +14,22 @@ import { z } from "zod";
 import { projectQueryOptions } from "./queries";
 
 const base = { index: z.int().positive(), at: z.iso.datetime() };
+const choice = z.object({
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  attachments: z.array(ComposerUploadAttachmentSchema).optional(),
+});
+export const composerSubmission = choice.extend({ prompt: z.string() });
+export type ComposerSubmission = z.infer<typeof composerSubmission>;
+
 const record = z.discriminatedUnion("kind", [
-  z.object({ ...base, kind: z.literal("message"), data: z.object({ prompt: z.string() }) }),
-  z.object({ ...base, kind: z.literal("queue"), data: z.string().nullable() }),
+  z.object({ ...base, kind: z.literal("message"), data: composerSubmission }),
+  z.object({
+    ...base,
+    kind: z.literal("queue"),
+    data: z.string().nullable(),
+    choice: choice.optional(),
+  }),
   z.object({ ...base, kind: z.literal("frame"), data: z.json() }),
   z.object({
     ...base,
@@ -24,9 +38,8 @@ const record = z.discriminatedUnion("kind", [
   }),
 ]);
 
-export type ChatTurn = {
+export type ChatTurn = ComposerSubmission & {
   id: string;
-  prompt: string;
   startedAt: string;
   items: TranscriptItem[];
   durations: Record<string, number>;
@@ -37,10 +50,11 @@ type ChatSnapshot = {
   connection: "loading" | "connected" | "reconnecting" | "unavailable";
   turns: ChatTurn[];
   queued: string | null;
+  queuedChoice?: z.infer<typeof choice>;
 };
 
 export type ChatAction =
-  | { action: "send" | "edit"; prompt: string }
+  | ({ action: "send" | "edit" } & ComposerSubmission)
   | { action: "remove" | "stop" };
 
 const chatUrl = (projectId: string) => `/api/projects/${projectId}/chat`;
@@ -94,10 +108,10 @@ function subscribeChat(client: QueryClient, projectId: string) {
     if (event.index <= cursor) return;
     cursor = event.index;
     if (event.kind === "queue") {
-      current = { ...current, queued: event.data };
+      current = { ...current, queued: event.data, queuedChoice: event.choice };
     } else if (event.kind === "message") {
       const id = String(event.index);
-      turn = { id, prompt: event.data.prompt, startedAt: event.at, items: [], durations: {} };
+      turn = { ...event.data, id, startedAt: event.at, items: [], durations: {} };
       adapter = createClaudeTranscript({ turnId: id, startedAt: event.at });
       items.clear();
       durations.clear();

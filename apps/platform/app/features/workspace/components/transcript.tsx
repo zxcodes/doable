@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/trace";
 import { cn } from "@/lib/utils";
 
-import type { ChatTurn } from "../chat";
+import type { ChatTurn, ComposerSubmission } from "../chat";
 import type { ProjectView } from "../model";
 import { formatSeconds, stepLabel, stepsSummary, turnSteps, type TurnStep } from "../turn-steps";
 import { CodeFence } from "./markdown-blocks";
@@ -397,7 +397,7 @@ export function Transcript({
   repositorySha?: string;
   limit?: ProjectView["limit"];
   delivery?: Delivery;
-  onRetry?: (prompt: string) => void;
+  onRetry?: (input: ComposerSubmission) => void;
   error?: string;
 }) {
   const push = findPush(turns, repository, repositorySha);
@@ -427,7 +427,14 @@ export function Transcript({
                     </Message>
                     <TurnContent
                       turn={turn}
-                      retry={last && onRetry ? () => onRetry(turn.prompt) : undefined}
+                      retry={
+                        last && onRetry
+                          ? () => {
+                              const { prompt, model, effort, attachments } = turn;
+                              onRetry({ prompt, model, effort, attachments });
+                            }
+                          : undefined
+                      }
                       push={push?.turnId === turn.id ? push : undefined}
                     />
                   </article>

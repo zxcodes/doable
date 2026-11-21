@@ -1,11 +1,18 @@
 import {
+  COMPOSER_ATTACHMENTS_MAX,
+  type ComposerUploadAttachment,
+} from "@doable/protocol/composer-attachment";
+import {
+  Add01Icon,
   ArrowUp02Icon,
   Attachment01Icon,
   Cancel01Icon,
+  Mic01Icon,
   MoreHorizontalIcon,
   StopIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { useMutation } from "@tanstack/react-query";
 import {
   useEffect,
   useImperativeHandle,
@@ -15,7 +22,14 @@ import {
   type Ref,
 } from "react";
 
+import {
+  Attachment,
+  AttachmentAction,
+  AttachmentActions,
+  AttachmentMedia,
+} from "@/components/ui/attachment";
 import { Button } from "@/components/ui/button";
+import { DictationDock } from "@/components/ui/dictation-dock";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,7 +37,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+
+import type { ComposerSubmission } from "../chat";
+import { useComposerDictation } from "../composer-dictation";
+import { uploadComposerFile } from "../composer-uploads";
+import { ModelPicker } from "./model-picker";
 
 type QueueProps = {
   queued?: string | null;
@@ -55,15 +75,19 @@ function QueueTray({
   const [edit, setEdit] = useState<{ original: string; text: string }>();
   const stale = edit && edit.original !== queued;
   function editNewest() {
-    if (queued && onEdit && !edit) setEdit({ original: queued, text: queued });
+    if (queued != null && onEdit)
+      setEdit((current) => current ?? { original: queued, text: queued });
   }
   useImperativeHandle(ref, () => ({ editNewest }));
   function save() {
     if (edit?.text.trim() && !stale) onEdit?.(edit.text.trim(), () => setEdit(undefined));
   }
-  return queued || edit ? (
+  if (queued == null && !edit) return null;
+  return (
     <div className="mx-2 mt-2 rounded-control bg-panel py-1.75 pr-1.5 pl-3 text-ui shadow-panel">
-      {!queued ? <p className="text-2xs text-faint">This message is no longer queued.</p> : null}
+      {queued == null ? (
+        <p className="text-2xs text-faint">This message is no longer queued.</p>
+      ) : null}
       {edit ? (
         <QueueEditor
           text={edit.text}
@@ -72,11 +96,11 @@ function QueueTray({
           onChange={(text) => setEdit({ ...edit, text })}
           cancel={() => setEdit(undefined)}
         />
-      ) : queued ? (
+      ) : (
         <div className="flex items-center gap-1">
           <span className="shrink-0 pr-1 text-xs text-muted-foreground">Queued</span>
-          <span className="min-w-0 flex-1 truncate" title={queued}>
-            {queued}
+          <span className="min-w-0 flex-1 truncate" title={queued ?? undefined}>
+            {queued || "Attachments"}
           </span>
           <Button type="button" variant="ghost" size="xs" disabled={!onEdit} onClick={editNewest}>
             Edit
@@ -103,14 +127,14 @@ function QueueTray({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-      ) : null}
+      )}
       {queueError ? (
         <p role="alert" className="text-xs text-destructive">
           {queueError}
         </p>
       ) : null}
     </div>
-  ) : null;
+  );
 }
 
 function QueueEditor({
@@ -154,10 +178,137 @@ function QueueEditor({
   );
 }
 
+function ComposerFiles({
+  files,
+  remove,
+}: {
+  files: ComposerUploadAttachment[];
+  remove: (id: string) => void;
+}) {
+  if (!files.length) return null;
+  return (
+    <div className="flex flex-wrap gap-2 px-3 pt-3" aria-label="Attachments">
+      {files.map((file) => (
+        <Attachment key={file.id} size="xs">
+          <AttachmentMedia>
+            <HugeiconsIcon icon={Attachment01Icon} strokeWidth={1.75} />
+          </AttachmentMedia>
+          <span data-slot="attachment-content" className="max-w-48 truncate" title={file.name}>
+            {file.name}
+          </span>
+          <AttachmentActions>
+            <AttachmentAction
+              type="button"
+              aria-label={`Remove ${file.name}`}
+              onClick={() => remove(file.id)}
+            >
+              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
+            </AttachmentAction>
+          </AttachmentActions>
+        </Attachment>
+      ))}
+    </div>
+  );
+}
+
+function AttachMenu({
+  addFiles,
+  pending,
+}: {
+  addFiles: (files: File[]) => void;
+  pending: boolean;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = [...(event.currentTarget.files ?? [])];
+          event.currentTarget.value = "";
+          addFiles(files);
+        }}
+      />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={pending ? "Uploading files" : "Add attachment"}
+            disabled={pending}
+          >
+            {pending ? <Spinner /> : <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} />}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="start">
+          <DropdownMenuGroup>
+            <DropdownMenuItem onSelect={() => input.current?.click()}>
+              <HugeiconsIcon icon={Attachment01Icon} strokeWidth={1.75} /> Attach files
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  );
+}
+
+function SendControl({
+  busy,
+  canSend,
+  onStop,
+}: {
+  busy: boolean;
+  canSend: boolean;
+  onStop?: () => void;
+}) {
+  if (!busy)
+    return (
+      <Button type="submit" size="icon" aria-label="Send" disabled={!canSend}>
+        <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={1.75} />
+      </Button>
+    );
+  return (
+    <>
+      {canSend ? (
+        <Button type="submit" variant="ghost" size="xs">
+          Queue
+        </Button>
+      ) : null}
+      <Button
+        type="button"
+        size="icon"
+        aria-label="Stop the agent"
+        disabled={!onStop}
+        onClick={onStop}
+      >
+        <HugeiconsIcon icon={StopIcon} strokeWidth={1.75} />
+      </Button>
+    </>
+  );
+}
+
+function RecordingDock({ dictation }: { dictation: ReturnType<typeof useComposerDictation> }) {
+  return (
+    <DictationDock
+      stream={dictation.stream}
+      audioContext={dictation.audioContext}
+      phase={dictation.starting ? "starting" : dictation.listening ? "listening" : "transcribing"}
+      onCancel={dictation.cancel}
+      onStop={() => void dictation.stop()}
+    />
+  );
+}
+
 export function Composer({
   initialDraft = "",
   placeholder,
   busy,
+  currentModel,
+  currentEffort,
   onSend,
   onStop,
   ...queue
@@ -165,23 +316,74 @@ export function Composer({
   initialDraft?: string;
   placeholder: string;
   busy: boolean;
-  onSend?: (prompt: string, onSuccess: () => void) => void;
+  currentModel?: string;
+  currentEffort?: string;
+  onSend?: (input: ComposerSubmission, onSuccess: () => void) => void;
   onStop?: () => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
+  const [dictationError, setDictationError] = useState<string>();
+  const dictation = useComposerDictation(setDictationError);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  function startDictation() {
+    setDictationError(undefined);
+    const start = textarea.current?.selectionStart ?? draft.length;
+    const end = textarea.current?.selectionEnd ?? start;
+    void dictation.start((text) => {
+      setDraft((current) =>
+        current === draft
+          ? current.slice(0, start) + text + current.slice(end)
+          : [current, text].filter(Boolean).join(" "),
+      );
+      textarea.current?.focus({ preventScroll: true });
+    });
+  }
+  const [attachments, setAttachments] = useState<ComposerUploadAttachment[]>([]);
+  const upload = useMutation({
+    mutationFn: async (files: File[]) => {
+      if (attachments.length + files.length > COMPOSER_ATTACHMENTS_MAX)
+        throw new Error(`A message can carry up to ${COMPOSER_ATTACHMENTS_MAX} files.`);
+      for (const file of files) {
+        const uploaded = await uploadComposerFile(file);
+        setAttachments((current) => [...current, uploaded]);
+      }
+    },
+  });
+  function addFiles(files: File[]) {
+    if (files.length && !upload.isPending) upload.mutate(files);
+  }
+  const [selection, setSelection] = useState<{ model: string; effort?: string }>();
+  const choice = selection ?? { model: currentModel ?? "default", effort: currentEffort };
   const queueTray = useRef<{ editNewest: () => void }>(null);
   const hardwareKeyboardSeen = useRef(false);
-  const canSend = !!onSend && !!draft.trim() && !queue.queued;
+  const canSend =
+    !!onSend &&
+    (!!draft.trim() || attachments.length > 0) &&
+    !upload.isPending &&
+    !dictation.busy &&
+    !dictation.listening &&
+    queue.queued == null;
   function send() {
     if (!canSend) return;
-    onSend(draft.trim(), () => setDraft((current) => (current === draft ? "" : current)));
+    const sent = new Set(attachments.map((file) => file.id));
+    onSend(
+      {
+        prompt: draft.trim(),
+        ...choice,
+        attachments: attachments.length ? attachments : undefined,
+      },
+      () => {
+        setDraft((current) => (current === draft ? "" : current));
+        setAttachments((current) => current.filter((file) => !sent.has(file.id)));
+      },
+    );
   }
   function onDraftKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.metaKey || event.ctrlKey || event.altKey || /^(?:Arrow|Escape)/u.test(event.key)) {
       hardwareKeyboardSeen.current = true;
     }
-    if (event.altKey && event.key === "ArrowUp" && !draft && queue.queued && queue.onEdit) {
+    if (event.altKey && event.key === "ArrowUp" && !draft && queue.queued != null && queue.onEdit) {
       event.preventDefault();
       queueTray.current?.editNewest();
       return;
@@ -205,50 +407,58 @@ export function Composer({
         }}
       >
         <QueueTray {...queue} ref={queueTray} />
+        <ComposerFiles
+          files={attachments}
+          remove={(id) => setAttachments((current) => current.filter((file) => file.id !== id))}
+        />
+        {upload.isError ? (
+          <p role="alert" className="px-3 pt-2 text-xs text-destructive">
+            {upload.error.message}
+          </p>
+        ) : null}
+        {dictationError ? (
+          <p role="alert" className="px-3 pt-2 text-xs text-destructive">
+            {dictationError}
+          </p>
+        ) : null}
         <Textarea
+          ref={textarea}
           variant="composer"
           aria-label="Message"
           placeholder={`${placeholder} Enter sends, Shift+Enter adds a line.`}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onDraftKey}
+          onPaste={(event) => {
+            const files = [...event.clipboardData.files];
+            if (files.length && !event.clipboardData.getData("text/plain")) {
+              event.preventDefault();
+              addFiles(files);
+            }
+          }}
         />
-        <div className="flex items-center gap-1 px-1.75 pt-1 pb-1.75">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            disabled
-            aria-label="Attach a file or screenshot"
-            title="Attachments are not available yet"
-          >
-            <HugeiconsIcon icon={Attachment01Icon} strokeWidth={1.75} />
-          </Button>
-          <span className="text-xs text-muted-foreground">Claude Code · your subscription</span>
-          <span className="flex-1" />
-          {busy ? (
-            <>
-              {canSend ? (
-                <Button type="submit" variant="ghost" size="xs">
-                  Queue
-                </Button>
-              ) : null}
+        {dictation.busy || dictation.listening ? (
+          <RecordingDock dictation={dictation} />
+        ) : (
+          <div className="flex items-center gap-1 px-1.75 pt-1 pb-1.75">
+            <AttachMenu addFiles={addFiles} pending={upload.isPending} />
+            <span className="flex-1" />
+            <ModelPicker {...choice} onChange={setSelection} />
+            {dictation.supported ? (
               <Button
                 type="button"
+                variant="ghost"
                 size="icon"
-                aria-label="Stop the agent"
-                disabled={!onStop}
-                onClick={onStop}
+                aria-label="Dictate message"
+                title="Dictate"
+                onClick={startDictation}
               >
-                <HugeiconsIcon icon={StopIcon} strokeWidth={1.75} />
+                <HugeiconsIcon icon={Mic01Icon} strokeWidth={1.75} />
               </Button>
-            </>
-          ) : (
-            <Button type="submit" size="icon" aria-label="Send" disabled={!canSend}>
-              <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={1.75} />
-            </Button>
-          )}
-        </div>
+            ) : null}
+            <SendControl busy={busy} canSend={canSend} onStop={onStop} />
+          </div>
+        )}
       </form>
     </div>
   );

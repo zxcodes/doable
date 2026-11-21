@@ -5,16 +5,13 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { createWorkspaceProject } from "../projects/projects.functions";
-import { postChatAction } from "./chat";
+import { composerSubmission, postChatAction, type ComposerSubmission } from "./chat";
 import type { Delivery } from "./components/transcript";
 import { projectsQueryOptions } from "./queries";
 
 const sendKey = ["send-prompt"];
-const sendInput = z.object({ projectId: z.string().optional(), prompt: z.string() });
-type SendInput = z.infer<typeof sendInput>;
 
 export function useSendPending() {
   return useIsMutating({ mutationKey: sendKey, exact: true }) > 0;
@@ -26,11 +23,12 @@ export function useSendPrompt() {
   const navigate = useNavigate();
   return useMutation({
     mutationKey: sendKey,
-    mutationFn: async ({ prompt }: SendInput) => {
-      const result = await createWorkspaceProject({ data: { title: prompt.slice(0, 80) } });
+    mutationFn: async (input: ComposerSubmission) => {
+      const title = input.prompt || input.attachments?.[0]?.name || "New thread";
+      const result = await createWorkspaceProject({ data: { title: title.slice(0, 80) } });
       if ("error" in result) throw new Error(result.error);
       const { id } = result;
-      await postChatAction(id, { action: "send", prompt });
+      await postChatAction(id, { action: "send", ...input });
       return id;
     },
     onSuccess: (projectId) => {
@@ -47,17 +45,16 @@ export function useSendPrompt() {
  * The newest send for this page, as the transcript shows it. A new thread's send has no project
  * yet, so it belongs to whichever page is open next.
  */
-export function useDelivery(projectId?: string): Delivery | undefined {
+export function useDelivery(): Delivery | undefined {
   const latest = useMutationState({
     filters: { mutationKey: sendKey },
     select: (mutation) => ({
       status: mutation.state.status,
       error: mutation.state.error,
-      variables: sendInput.safeParse(mutation.state.variables).data,
+      variables: composerSubmission.safeParse(mutation.state.variables).data,
     }),
   }).at(-1);
   if (!latest?.variables) return undefined;
-  if (latest.variables.projectId && latest.variables.projectId !== projectId) return undefined;
   if (latest.status === "pending") return { prompt: latest.variables.prompt, state: "sending" };
   if (latest.status === "error")
     return {
