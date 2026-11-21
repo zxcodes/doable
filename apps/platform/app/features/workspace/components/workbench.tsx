@@ -56,7 +56,7 @@ function PaneEmpty({
           size="chip"
           variant="outline"
           disabled={retry.isFetching}
-          onClick={() =>  retry.refetch()}
+          onClick={() => retry.refetch()}
         >
           Retry
         </Button>
