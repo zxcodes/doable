@@ -1,12 +1,16 @@
 import {
   Add01Icon,
+  Logout03Icon,
   PaintBoardIcon,
   PlugSocketIcon,
   Search01Icon,
+  UnfoldMoreIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { colorThemes } from "@/components/theme-config";
 import { useTheme } from "@/components/theme-context";
@@ -15,6 +19,8 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -52,8 +58,60 @@ function age(thread: ThreadSummary, now: number) {
 }
 
 const rowClass =
-  "flex h-8 w-full min-w-0 items-center gap-2.25 rounded-control px-2 text-ui text-sidebar-foreground outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring";
-const currentRowClass = "bg-plate font-semibold shadow-plate hover:bg-plate";
+  "relative flex min-h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-ui text-sidebar-foreground outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring max-md:gap-2.5 md:min-h-8";
+const currentRowClass = "bg-plate shadow-plate hover:bg-plate";
+
+function AccountMenu({ name }: { name: string }) {
+  const signOut = useMutation({
+    mutationFn: async () => {
+      const response = await fetch("/api/auth/sign-out", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      if (!response.ok) throw new Error("Signing out failed. Try again.");
+    },
+    onSuccess: () => window.location.replace("/sign-in"),
+    onError: (error) => toast.error(error.message),
+  });
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          className="min-w-0 flex-1 justify-start"
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={`Account menu for ${name}`}
+        >
+          <span
+            aria-hidden
+            className="grid size-5 flex-none place-items-center rounded-full bg-plate text-2xs font-semibold"
+          >
+            {name.charAt(0).toUpperCase()}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-left">{name}</span>
+          <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={1.75} data-icon="inline-end" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        className="w-(--radix-dropdown-menu-trigger-width) min-w-44"
+        side="top"
+        align="start"
+      >
+        <DropdownMenuLabel>
+          <span className="truncate">{name}</span>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem disabled={signOut.isPending} onSelect={() => signOut.mutate()}>
+            <HugeiconsIcon icon={Logout03Icon} strokeWidth={1.75} /> Sign out
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 const modes = ["system", "light", "dark"] as const;
 
@@ -100,7 +158,7 @@ function AppearanceMenu() {
 }
 
 /**
- * Sidebar A (DESIGN.md "Sidebar"): one app per thread, newest first, grouped by day.
+ * One row per thread, newest first, grouped by day.
  */
 export function AppSidebar({
   threads,
@@ -188,6 +246,8 @@ export function AppSidebar({
                   params={{ projectId: thread.id }}
                   onClick={onNavigate}
                   aria-current={current ? "page" : undefined}
+                  aria-label={`${thread.title} — ${threadStatus[thread.status].label}`}
+                  title={`${thread.title}\n${threadStatus[thread.status].label}`}
                   className={cn(rowClass, current && currentRowClass)}
                 >
                   <StatusMark
@@ -195,8 +255,11 @@ export function AppSidebar({
                     tone={thread.status === "working" || current ? "ink" : "faint"}
                     surface={current ? "plate" : "canvas"}
                   />
-                  <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-                  <span className="text-2xs font-normal text-faint tabular-nums">
+                  <span className="min-w-0 flex-1 truncate max-md:text-sm">{thread.title}</span>
+                  <span
+                    aria-hidden
+                    className="shrink-0 text-xs font-normal text-faint tabular-nums"
+                  >
                     {age(thread, now)}
                   </span>
                 </Link>
@@ -218,14 +281,8 @@ export function AppSidebar({
           <span className="min-w-0 flex-1 truncate">Connections</span>
           <span className="text-2xs text-faint">{activeConnection.provider}</span>
         </div>
-        <div className={cn(rowClass, "hover:bg-transparent")}>
-          <span
-            aria-hidden
-            className="-mx-0.75 grid size-5 flex-none place-items-center rounded-full bg-plate text-2xs font-semibold"
-          >
-            {owner.name.charAt(0).toUpperCase()}
-          </span>
-          <span className="min-w-0 flex-1 truncate">{owner.name}</span>
+        <div className="flex min-w-0 items-center gap-1 px-1">
+          <AccountMenu name={owner.name} />
           <AppearanceMenu />
         </div>
       </div>
