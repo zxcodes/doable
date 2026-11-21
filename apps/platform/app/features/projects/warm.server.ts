@@ -1,3 +1,4 @@
+import { SandboxCapacityError } from "./sandbox-fargate.server";
 import { resolveProjectSandbox } from "./sandbox.server";
 
 /**
@@ -18,13 +19,14 @@ export function reserveWarmProject(ownerId: string) {
   return { id, started: true };
 }
 
+/** A warm start never retires another sandbox: at the thread cap it gives up silently. */
 export async function startWarmProject(ownerId: string, id: string) {
   try {
-    await resolveProjectSandbox(id);
+    await resolveProjectSandbox(id, true);
   } catch (error) {
     // At the thread cap, or a failed start: release it so the send starts cold.
     if (reservations.get(ownerId)?.id === id) reservations.delete(ownerId);
-    throw error;
+    if (!(error instanceof SandboxCapacityError)) throw error;
   }
 }
 

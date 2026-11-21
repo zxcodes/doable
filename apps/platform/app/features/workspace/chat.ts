@@ -50,7 +50,8 @@ export type ChatTurn = ComposerSubmission & {
   items: TranscriptItem[];
   /** When the turn's end was recorded. */
   endedAt?: string;
-  exposedApps?: { index: number; port: number; title: string }[];
+  /** `live`: recorded after the journal replay, while this page watched the turn. */
+  exposedApps?: { index: number; port: number; title: string; live: boolean }[];
   outcome?: { status: "ready" | "stopped" | "limited" } | { status: "failed"; text: string };
 };
 
@@ -71,6 +72,14 @@ const chatUrl = (projectId: string) => `/api/projects/${projectId}/chat`;
 /** The thread's chat actions (send, stop, queue edits); their state is the mutation's own. */
 export const chatActionKey = (projectId: string) => ["project-chat-action", projectId];
 
+/**
+ * The relay answers 503 with `x-doable-sandbox: busy` when every sandbox slot holds another
+ * app's turn. HEAD answers carry no body, so the browser keeps the copy.
+ */
+const sandboxBusy = "Every sandbox is busy with another app. Try again when one finishes.";
+const isBusy = (response: Response | null) =>
+  response?.status === 503 && response.headers.get("x-doable-sandbox") === "busy";
+
 export async function waitForChat(projectId: string) {
   const signal = AbortSignal.timeout(180_000);
   while (!signal.aborted) {
@@ -80,6 +89,8 @@ export async function waitForChat(projectId: string) {
       signal,
     }).catch(() => null);
     if (response?.status === 204) return;
+    // Every slot is busy: stop waiting now rather than at the timeout.
+    if (isBusy(response)) throw new Error(`${sandboxBusy} Your message was not sent.`);
     if (response?.status !== 202) break;
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
@@ -119,6 +130,8 @@ export async function postChatAction(projectId: string, action: ChatAction) {
     throw new ChatActionError("The sandbox did not confirm this action.", false);
   });
   if (response.status === 204) return;
+  // Not sent, and worth retrying once a sandbox frees up.
+  if (isBusy(response)) throw new ChatActionError(sandboxBusy, false);
   if (response.status === 409)
     throw new ChatActionError(
       "The conversation changed. Check the latest state and try again.",
@@ -194,6 +207,8 @@ async function probeChat(
   }
   if ([401, 403, 404].includes(response.status))
     return { state: "unavailable", phase: null, seen: {} };
+  // The probe retries with backoff, and starts the sandbox again once a slot frees up.
+  if (isBusy(response)) throw new Error(sandboxBusy);
   throw new Error("The sandbox did not answer.");
 }
 
@@ -222,6 +237,8 @@ export function useChatStartup(projectId: string | undefined) {
 
 /** Report the stream as lost only after it has been down for the whole grace. */
 const STREAM_LOST_AFTER_MS = 5_000;
+/** How long a hidden page keeps its stream (and so its sandbox) open. */
+const HIDDEN_PAUSE_MS = 60_000;
 
 function subscribeChat(client: QueryClient, projectId: string) {
   const key = ["project-chat", projectId];
@@ -234,6 +251,9 @@ function subscribeChat(client: QueryClient, projectId: string) {
   let source: EventSource | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let lostTimer: ReturnType<typeof setTimeout> | undefined;
+  let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The page stayed hidden, so the stream is closed on purpose and the sandbox may idle out. */
+  let paused = false;
   let attempts = 0;
 
   function publish() {
@@ -265,7 +285,10 @@ function subscribeChat(client: QueryClient, projectId: string) {
       if (!turn) return;
       turn = {
         ...turn,
-        exposedApps: [...(turn.exposedApps ?? []), { index: event.index, ...event.data }],
+        exposedApps: [
+          ...(turn.exposedApps ?? []),
+          { index: event.index, ...event.data, live: current.connection === "connected" },
+        ],
       };
       current = { ...current, turns: [...current.turns.slice(0, -1), turn] };
     } else if (turn && adapter && !turn.outcome) {
@@ -300,7 +323,7 @@ function subscribeChat(client: QueryClient, projectId: string) {
     clearTimeout(retryTimer);
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
-      follow();
+      if (!paused) follow();
     }, delay);
   }
 
@@ -347,13 +370,46 @@ function subscribeChat(client: QueryClient, projectId: string) {
     });
   }
 
+  // After Doable: a hidden page closes its stream on purpose, which is not a lost connection.
+  // An open stream keeps the sandbox awake, so a background tab must not pin a sandbox slot;
+  // after a short grace (quick tab switches keep it) the stream closes until the page is shown.
+  function pause() {
+    hiddenTimer = undefined;
+    paused = true;
+    source?.close();
+    source = undefined;
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    clearTimeout(lostTimer);
+    lostTimer = undefined;
+  }
+  function onVisibility() {
+    if (document.visibilityState === "hidden") {
+      hiddenTimer ??= setTimeout(pause, HIDDEN_PAUSE_MS);
+      return;
+    }
+    clearTimeout(hiddenTimer);
+    hiddenTimer = undefined;
+    if (!paused) return;
+    paused = false;
+    // Wake the sandbox: a stopped one reads as starting again until it answers.
+    void client.invalidateQueries({ queryKey: chatReadyKey(projectId) });
+    follow();
+  }
+  document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("pageshow", onVisibility);
+
   client.setQueryData(key, initial);
   follow();
+  onVisibility();
   return () => {
+    document.removeEventListener("visibilitychange", onVisibility);
+    window.removeEventListener("pageshow", onVisibility);
     source?.close();
     cancelAnimationFrame(publishFrame);
     clearTimeout(retryTimer);
     clearTimeout(lostTimer);
+    clearTimeout(hiddenTimer);
   };
 }
 

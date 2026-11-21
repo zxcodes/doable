@@ -31,7 +31,130 @@ const config = z.object({
 
 /** RunTask marks thread tasks with this so the cap never counts the web task. */
 const threadStartedBy = "doable-thread";
-const threadLimit = 3;
+/**
+ * The most thread tasks that run at once. Each is 1 vCPU / 2 GB ARM64 Fargate, about $0.04 an
+ * hour, so a full cap of idle sandboxes costs about $0.20 an hour.
+ */
+const threadLimit = 5;
+/** How long a start waits for the sandbox it retired to stop before giving up. */
+const retireWaitMs = 45_000;
+/** A sandbox used this recently may be about to receive its first message; it is never retired. */
+const retireAfterIdleMs = 30_000;
+export const sandboxBusyMessage =
+  "Every sandbox is busy with another app. Try again when one finishes.";
+
+/**
+ * Every thread slot is taken. `busy`: no running sandbox could be retired (each has a turn, a
+ * queued prompt or was just used); otherwise the start was speculative and did not make room.
+ */
+export class SandboxCapacityError extends Error {
+  readonly busy: boolean;
+  constructor(busy: boolean) {
+    super(busy ? sandboxBusyMessage : "Every sandbox slot is taken");
+    this.name = "SandboxCapacityError";
+    this.busy = busy;
+  }
+}
+
+/** What a running sandbox's private `GET /status` reports about how it is being used. */
+const runtimeActivity = z.object({
+  active: z.boolean(),
+  queued: z.boolean(),
+  empty: z.boolean(),
+  idleMs: z.number().nonnegative(),
+  viewers: z.int().nonnegative(),
+});
+export type RetireCandidate = z.infer<typeof runtimeActivity> & { arn: string; projectId: string };
+
+/**
+ * The running sandboxes a start may retire, best first. Never one with a turn running, a queued
+ * prompt or recent use. Unclaimed warm sandboxes (empty journal) go first, then sandboxes no
+ * page is watching (a watched one would start again as soon as its page reconnects), then the
+ * one idle the longest.
+ */
+export function retirementOrder<T extends RetireCandidate>(candidates: T[]) {
+  return candidates
+    .filter((entry) => !entry.active && !entry.queued && entry.idleMs >= retireAfterIdleMs)
+    .sort(
+      (a, b) =>
+        Number(b.empty) - Number(a.empty) ||
+        Number(a.viewers > 0) - Number(b.viewers > 0) ||
+        b.idleMs - a.idleMs,
+    );
+}
+
+const threadFamily = /\/doable-thread-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}):\d+$/u;
+
+/** Read each running thread task's activity; a task that does not answer is not a candidate. */
+async function retireCandidates(env: z.infer<typeof config>, arns: string[]) {
+  const { tasks = [] } = await ecs.send(
+    new DescribeTasksCommand({ cluster: env.DOABLE_ECS_CLUSTER, tasks: arns }),
+  );
+  const read = await Promise.all(
+    tasks.map(async (task) => {
+      const projectId = threadFamily.exec(task.taskDefinitionArn ?? "")?.[1];
+      const sandbox = projectId ? fargateEndpoint(env, projectId, task) : null;
+      if (!projectId || !sandbox || !task.taskArn || task.desiredStatus !== "RUNNING") return null;
+      const response = await fetch(new URL("/status", sandbox.runtime), {
+        headers: { authorization: `Bearer ${sandbox.authority}` },
+        signal: AbortSignal.timeout(2500),
+        redirect: "error",
+      }).catch(() => null);
+      if (!response?.ok) {
+        await response?.body?.cancel();
+        return null;
+      }
+      const activity = runtimeActivity.safeParse(await response.json().catch(() => null));
+      if (!activity.success) return null;
+      return { ...activity.data, arn: task.taskArn, projectId, sandbox };
+    }),
+  );
+  return read.filter((entry) => entry !== null);
+}
+
+async function stopped(cluster: string, arn: string) {
+  const deadline = Date.now() + retireWaitMs;
+  while (Date.now() < deadline) {
+    const { tasks } = await ecs.send(new DescribeTasksCommand({ cluster, tasks: [arn] }));
+    const task = tasks?.[0];
+    if (!task || task.desiredStatus === "STOPPED" || task.lastStatus === "STOPPED") return true;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return false;
+}
+
+/**
+ * Free `count` thread slots by asking the best idle sandboxes to exit (`POST /retire`; the
+ * runtime refuses with 409 if a turn or prompt arrived meanwhile), waiting until ECS no longer
+ * counts each one. Runs inside the admission chain, so two starts never retire for one slot.
+ */
+async function makeRoom(
+  env: z.infer<typeof config>,
+  arns: string[],
+  count: number,
+  onRetire: (projectId: string) => void,
+) {
+  const order = retirementOrder(await retireCandidates(env, arns));
+  let freed = 0;
+  for (const candidate of order) {
+    if (freed >= count) break;
+    const response = await fetch(new URL("/retire", candidate.sandbox.runtime), {
+      method: "POST",
+      headers: { authorization: `Bearer ${candidate.sandbox.authority}` },
+      signal: AbortSignal.timeout(5000),
+      redirect: "error",
+    }).catch(() => null);
+    await response?.body?.cancel();
+    if (response?.status !== 202) continue;
+    console.info("Retired an idle sandbox to free a slot", candidate.projectId);
+    onRetire(candidate.projectId);
+    recentlyStarted.delete(`doable-thread-${candidate.projectId}`);
+    if (!(await stopped(env.DOABLE_ECS_CLUSTER, candidate.arn)))
+      throw new Error("The retired sandbox did not stop in time");
+    freed++;
+  }
+  if (freed < count) throw new SandboxCapacityError(true);
+}
 
 // The demo runs one web process; serialize admission across different threads as well.
 let admission = Promise.resolve();
@@ -62,7 +185,18 @@ async function accessPoint(fileSystemId: string, family: string) {
   throw new Error("Workspace access point was not returned");
 }
 
-async function ensureTask(env: z.infer<typeof config>, projectId: string, authority: string) {
+/**
+ * How a start treats a full cap: a start for the owner retires the best idle sandbox
+ * (`onRetire` hears which); a speculative one gives up without retiring anything.
+ */
+export type SandboxRoom = { makeRoom: boolean; onRetire: (projectId: string) => void };
+
+async function ensureTask(
+  env: z.infer<typeof config>,
+  projectId: string,
+  authority: string,
+  room: SandboxRoom,
+) {
   const cluster = env.DOABLE_ECS_CLUSTER;
   const family = `doable-thread-${projectId}`;
   const running = await ecs.send(
@@ -95,15 +229,17 @@ async function ensureTask(env: z.infer<typeof config>, projectId: string, author
       cluster,
       desiredStatus: "RUNNING",
       startedBy: threadStartedBy,
-      maxResults: threadLimit + 1,
+      maxResults: 100,
     }),
   );
   const known = new Set([
     ...(threads.taskArns ?? []),
     ...Array.from(recentlyStarted.values(), ({ arn }) => arn),
   ]);
-  if (known.size >= threadLimit || threads.nextToken)
-    throw new Error("The demo sandbox limit has been reached");
+  if (known.size >= threadLimit) {
+    if (!room.makeRoom) throw new SandboxCapacityError(false);
+    await makeRoom(env, [...known], known.size - threadLimit + 1, room.onRetire);
+  }
 
   const taskDefinition = await threadTaskDefinition(env, family);
   const result = await ecs.send(
@@ -206,13 +342,14 @@ export function fargatePhase(lastStatus: string | undefined): SandboxPhase {
 
 export async function startFargateSandbox(
   projectId: string,
-  onPhase: (phase: SandboxPhase) => void = () => {},
+  onPhase: (phase: SandboxPhase) => void,
+  room: SandboxRoom,
 ): Promise<Sandbox> {
   const env = config.parse(process.env);
   const authority = createHmac("sha256", env.DOABLE_SANDBOX_SECRET)
     .update(`runtime:${projectId}`)
     .digest("hex");
-  const launch = admission.then(() => ensureTask(env, projectId, authority));
+  const launch = admission.then(() => ensureTask(env, projectId, authority, room));
   admission = launch.then(
     () => undefined,
     () => undefined,

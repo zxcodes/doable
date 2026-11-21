@@ -7,6 +7,7 @@ import { promisify, stripVTControlCharacters } from "node:util";
 
 import { openCodex } from "./codex.mjs";
 import { compactFrame } from "./frames.mjs";
+import { retire } from "./retire.mjs";
 import { captureTree, inspectProject, listProjectTree, readTerminalTail, turnChanges } from "./workbench.mjs";
 
 // Local, allowlisted operator only. The web server is the sole caller. Browser
@@ -70,6 +71,8 @@ const idleMs = Number(process.env.DOABLE_IDLE_MS);
 const unclaimedIdleMs = 10 * 60_000;
 let lastUse = Date.now();
 let requests = 0;
+// Set once the web retired this sandbox to free its slot; it exits moments later.
+let retiring = false;
 if (Number.isSafeInteger(idleMs) && idleMs > 0) {
   setInterval(() => {
     const limit = last === 0 ? Math.min(idleMs, unclaimedIdleMs) : idleMs;
@@ -306,7 +309,7 @@ async function sendMessage(prompt, choice) {
     if (!codexAuth) throw new Error("ChatGPT is not connected");
     const sessionFile = `${root}/codex-session`;
     codexTurn = await openCodex({
-      cwd, home: `${root}/codex`, instructions: codexInstructions, auth: codexAuth, githubToken,
+      cwd, home: `${root}/codex`, instructions: codexInstructions, auth: () => codexAuth, githubToken,
       session: await Bun.file(sessionFile).text().catch(() => null),
       onFrame: (frame) => { void serial(() => record("frame", frame)).catch(() => console.error("Could not persist Codex frame")); },
       onEnd: (outcome) => {
@@ -488,7 +491,19 @@ const runtimeServer = Bun.serve({
       return previewMcp(request);
     }
     if (request.headers.get("authorization") !== `Bearer ${authority}`) return new Response(null, { status: 401 });
-    if (url.pathname !== "/status") lastUse = Date.now();
+    if (retiring) return new Response(null, { status: 503 });
+    // Reading status, or asking to retire, never counts as use.
+    if (url.pathname !== "/status" && url.pathname !== "/retire") lastUse = Date.now();
+    if (url.pathname === "/retire" && request.method === "POST") {
+      return serial(() => {
+        const response = retire({ active, queued, requests }, () => process.exit(0));
+        if (response.status === 202) {
+          retiring = true;
+          console.info("[doable] retired to free a sandbox slot");
+        }
+        return response;
+      });
+    }
     if (url.pathname === "/preview-lease" && request.method === "POST") return new Response(null, { status: 204 });
     const attachment = attachmentPath.exec(url.pathname);
     if (attachment && request.method === "PUT") {
@@ -522,6 +537,12 @@ const runtimeServer = Bun.serve({
         limit,
         repository: remote?.[1] ?? null,
         head: head && /^[a-f0-9]{40}$/u.test(head) ? head : null,
+        // What the web weighs when it must retire a sandbox to start another.
+        active,
+        queued: queued !== null,
+        empty: last === 0,
+        idleMs: Date.now() - lastUse,
+        viewers: listeners.size,
       });
     }
     if (url.pathname === "/events" && request.method === "GET") {
@@ -587,6 +608,7 @@ const runtimeServer = Bun.serve({
     if (url.pathname !== "/messages" || request.method !== "POST") return new Response(null, { status: 404 });
     const input = await request.json().catch(() => null);
     return serial(async () => {
+      if (retiring) return new Response(null, { status: 503 });
       if (input?.action === "stop" && active) {
         if (codexTurn) codexTurn.interrupt();
         else {

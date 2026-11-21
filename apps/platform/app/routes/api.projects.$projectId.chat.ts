@@ -5,11 +5,14 @@ import { z } from "zod";
 import { readGitHubToken, readSession } from "../features/auth/auth.server";
 import { readCodexAccess } from "../features/projects/codex-connection.server";
 import { validateModelChoice } from "../features/projects/models.server";
+import { SandboxCapacityError } from "../features/projects/sandbox-fargate.server";
 import {
   forgetProjectSandbox,
   readinessResponse,
   resolveProjectSandbox,
+  sandboxBusyResponse,
   sandboxPhase,
+  takeSandboxBusy,
 } from "../features/projects/sandbox.server";
 import { getProject } from "../features/projects/store.server";
 import { ComposerUploadError, stageUploads } from "../features/projects/uploads.server";
@@ -47,6 +50,8 @@ async function relay(request: Request, projectId: string) {
   const query = new URL(request.url).searchParams;
   try {
     if (request.method === "HEAD") {
+      // A start that failed after an earlier probe answered 202 is reported here, once.
+      if (takeSandboxBusy(projectId)) return sandboxBusyResponse();
       const check = await Promise.race([
         resolveProjectSandbox(projectId).then(() => 204 as const),
         new Promise<202>((resolve) => setTimeout(resolve, 1500, 202)),
@@ -114,6 +119,11 @@ async function relay(request: Request, projectId: string) {
   } catch (error) {
     if (error instanceof ComposerUploadError)
       return Response.json({ error: error.message }, { status: error.status });
+    // Every slot holds another app's turn: answer at once so the browser stops waiting.
+    if (error instanceof SandboxCapacityError) {
+      takeSandboxBusy(projectId);
+      return sandboxBusyResponse();
+    }
     if (!request.signal.aborted) forgetProjectSandbox(projectId);
     console.error("Sandbox request failed", projectId, error);
     return new Response("Could not reach the sandbox", { status: 502 });

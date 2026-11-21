@@ -1,7 +1,11 @@
 import { z } from "zod";
 
 import { startDockerSandbox } from "./sandbox-docker.server";
-import { startFargateSandbox } from "./sandbox-fargate.server";
+import {
+  SandboxCapacityError,
+  sandboxBusyMessage,
+  startFargateSandbox,
+} from "./sandbox-fargate.server";
 
 export type Sandbox = { runtime: URL; authority: string; previewOrigin: string };
 
@@ -13,7 +17,10 @@ export type Sandbox = { runtime: URL; authority: string; previewOrigin: string }
 const sandboxPhases = ["reserving", "loading", "starting"] as const;
 export type SandboxPhase = (typeof sandboxPhases)[number];
 
-const pending = new Map<string, Promise<Sandbox>>();
+const pending = new Map<string, { start: Promise<Sandbox>; speculative: boolean }>();
+// Starts that found every slot busy, until the next readiness probe reports it once.
+const busy = new Map<string, number>();
+const busyMs = 60_000;
 // Recorded by the start itself, so reading a phase never calls ECS or Docker.
 const phases = new Map<string, SandboxPhase>();
 
@@ -70,6 +77,31 @@ export function sandboxPhase(projectId: string): SandboxPhase | null {
   return pending.has(projectId) ? (phases.get(projectId) ?? "reserving") : null;
 }
 
+/**
+ * Whether this project's last start found every sandbox busy. A start that outlived the probe's
+ * wait failed after it answered 202, so the next probe reports it; reading clears it, and the
+ * probe after that starts again.
+ */
+export function takeSandboxBusy(projectId: string) {
+  const at = busy.get(projectId);
+  busy.delete(projectId);
+  return at !== undefined && Date.now() - at < busyMs;
+}
+
+/**
+ * The chat relay's answer when every sandbox is busy with another app's turn. The header
+ * marks it for HEAD probes, which carry no body.
+ */
+export function sandboxBusyResponse() {
+  return Response.json(
+    { error: sandboxBusyMessage },
+    {
+      status: 503,
+      headers: { "cache-control": "no-store", "x-doable-sandbox": "busy" },
+    },
+  );
+}
+
 /** The chat HEAD probe: 204 once the sandbox answers, else 202 naming the start's phase. */
 export function readinessResponse(status: 204 | 202, phase: SandboxPhase | null) {
   const headers = new Headers({ "cache-control": "no-store" });
@@ -77,18 +109,37 @@ export function readinessResponse(status: 204 | 202, phase: SandboxPhase | null)
   return new Response(null, { status, headers });
 }
 
-/** Call only for an owner-authorized project, or for a new server-generated UUID. */
-export function resolveProjectSandbox(projectId: string): Promise<Sandbox> {
+/**
+ * Call only for an owner-authorized project, or for a new server-generated UUID. On Fargate a
+ * full cap retires the best idle sandbox first; a `speculative` (warm) start never does, and
+ * fails with a SandboxCapacityError instead.
+ */
+export function resolveProjectSandbox(projectId: string, speculative = false): Promise<Sandbox> {
   if (!z.uuid().safeParse(projectId).success) throw new Error("Invalid sandbox ID");
   const cached = cachedProjectSandbox(projectId);
   if (cached) return Promise.resolve(cached);
   const existing = pending.get(projectId);
-  if (existing) return existing;
+  // A warm start that found the cap full gives way to the owner's own start, which makes room.
+  if (existing && !speculative && existing.speculative)
+    return existing.start.catch((error) => {
+      if (error instanceof SandboxCapacityError && !error.busy)
+        return resolveProjectSandbox(projectId);
+      throw error;
+    });
+  if (existing) return existing.start;
   const mode = process.env.DOABLE_SANDBOX_DRIVER ?? "docker";
   if (mode !== "docker" && mode !== "fargate") throw new Error("Invalid sandbox driver");
-  const start = mode === "fargate" ? startFargateSandbox : startDockerSandbox;
   phases.set(projectId, "reserving");
-  const result = start(projectId, (phase) => advancePhase(projectId, phase))
+  busy.delete(projectId);
+  const onPhase = (phase: SandboxPhase) => advancePhase(projectId, phase);
+  const started =
+    mode === "fargate"
+      ? startFargateSandbox(projectId, onPhase, {
+          makeRoom: !speculative,
+          onRetire: forgetProjectSandbox,
+        })
+      : startDockerSandbox(projectId);
+  const result = started
     .then((sandbox) => {
       advancePhase(projectId, "starting");
       return ready(sandbox, mode === "fargate" ? 180_000 : 15_000);
@@ -97,10 +148,14 @@ export function resolveProjectSandbox(projectId: string): Promise<Sandbox> {
       rememberProjectSandbox(projectId, sandbox);
       return sandbox;
     })
+    .catch((error) => {
+      if (error instanceof SandboxCapacityError && error.busy) busy.set(projectId, Date.now());
+      throw error;
+    })
     .finally(() => {
       pending.delete(projectId);
       phases.delete(projectId);
     });
-  pending.set(projectId, result);
+  pending.set(projectId, { start: result, speculative });
   return result;
 }
