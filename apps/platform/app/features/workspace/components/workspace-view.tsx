@@ -5,7 +5,6 @@ import {
   GithubIcon,
   LayoutRightIcon,
   Menu01Icon,
-  MoreHorizontalIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Link } from "@tanstack/react-router";
@@ -27,6 +26,7 @@ import type { ChatTurn, ComposerSubmission } from "../chat";
 import { threadStatus, type ProjectStatus, type ProjectView } from "../model";
 import { useWorkspaceShell } from "../shell-context";
 import { Composer } from "./composer";
+import { TaskMenu } from "./task-menu";
 import { Transcript, TranscriptSkeleton, TranscriptStart, type Delivery } from "./transcript";
 import { Workbench } from "./workbench";
 
@@ -37,6 +37,17 @@ function journalPhase(
   if (!turn) return project?.status;
   const status = turn.outcome?.status ?? "working";
   return status === "limited" ? (project?.status === "limited" ? "limited" : "ready") : status;
+}
+
+function shipAction(
+  props: WorkspaceViewProps,
+  latest: ChatTurn | undefined,
+  phase: ProjectStatus | undefined,
+) {
+  const send = props.onSend;
+  if (!send || (latest && !latest.outcome) || props.queued != null || phase === "limited") return;
+  return (prompt: string) =>
+    send({ prompt, model: latest?.model, effort: latest?.effort }, () => {});
 }
 
 const desktopQuery = "(min-width: 48rem)";
@@ -128,6 +139,7 @@ function ThreadBar({
   dockOpen,
   onToggleDock,
   onShowDock,
+  onShip,
 }: {
   project: ProjectView | null;
   phase?: ProjectStatus;
@@ -135,6 +147,7 @@ function ThreadBar({
   dockOpen: boolean;
   onToggleDock: () => void;
   onShowDock: () => void;
+  onShip?: (prompt: string) => void;
 }) {
   const { openThreads } = useWorkspaceShell();
   return (
@@ -165,35 +178,7 @@ function ThreadBar({
           Preview
         </Button>
       ) : null}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Thread menu"
-            className={project ? "max-md:hidden" : "hidden"}
-          >
-            <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuGroup>
-            {project?.repository ? (
-              <DropdownMenuItem asChild>
-                <a
-                  href={`https://github.com/${project.repository}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Open the repository
-                </a>
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem disabled>No repository yet</DropdownMenuItem>
-            )}
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      {project ? <TaskMenu repository={project.repository} onShip={onShip} /> : null}
       <Button
         variant="ghost"
         size="icon"
@@ -251,6 +236,7 @@ function ThreadTranscript({
       delivery={delivery}
       error={error}
       onRetry={onSend && queued == null ? (input) => onSend(input, () => {}) : undefined}
+      onAnswer={onSend && queued == null ? (input) => onSend(input, () => {}) : undefined}
     />
   );
 }
@@ -280,6 +266,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         dockOpen={dock.open}
         onToggleDock={dock.toggle}
         onShowDock={() => setPane("dock")}
+        onShip={shipAction(props, latest, phase)}
       />
       <ThreadTranscript {...props} onIdea={setIdeaDraft} />
       <Composer

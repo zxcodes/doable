@@ -1,6 +1,26 @@
 import type { TranscriptItem } from "@doable/protocol/transcript";
 import { z } from "zod";
 
+const QuestionInput = z.object({
+  questions: z
+    .array(
+      z.object({
+        question: z.string().min(1),
+        options: z
+          .array(z.object({ label: z.string().min(1), description: z.string().optional() }))
+          .max(20),
+        multiSelect: z.boolean().optional(),
+      }),
+    )
+    .min(1)
+    .max(20),
+});
+
+export function questionPrompts(item: TranscriptItem) {
+  if (item.kind !== "tool_call" || item.tool !== "AskUserQuestion") return;
+  return QuestionInput.safeParse(item.input).data?.questions;
+}
+
 /** One row under a turn's tool line. */
 export type TurnStep = {
   id: string;

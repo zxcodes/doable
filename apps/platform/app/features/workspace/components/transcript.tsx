@@ -31,8 +31,18 @@ import { cn } from "@/lib/utils";
 
 import type { ChatTurn, ComposerSubmission } from "../chat";
 import type { ProjectView } from "../model";
-import { formatSeconds, stepLabel, stepsSummary, turnSteps, type TurnStep } from "../turn-steps";
+import { transcriptPlan, type TranscriptPlan } from "../transcript-plan";
+import {
+  formatSeconds,
+  questionPrompts,
+  stepLabel,
+  stepsSummary,
+  turnSteps,
+  type TurnStep,
+} from "../turn-steps";
 import { CodeFence } from "./markdown-blocks";
+import { PlanChecklist } from "./plan-checklist";
+import { QuestionForm } from "./question-form";
 
 const STARTER_IDEAS = [
   "A pre-order page for a bakery's Saturday bake",
@@ -230,8 +240,25 @@ function turnChunks(turn: ChatTurn) {
   const chunks: (
     | { type: "prose"; id: string; text: string }
     | { type: "tools"; id: string; steps: TurnStep[] }
+    | { type: "plan"; id: string; plan: TranscriptPlan }
+    | { type: "question"; id: string; prompts: NonNullable<ReturnType<typeof questionPrompts>> }
   )[] = [];
+  let checklist: Extract<(typeof chunks)[number], { type: "plan" }> | undefined;
   for (const item of turn.items) {
+    const plan = transcriptPlan(item);
+    if (plan) {
+      if (checklist) checklist.plan = plan;
+      else {
+        checklist = { type: "plan", id: item.id, plan };
+        chunks.push(checklist);
+      }
+      continue;
+    }
+    const prompts = questionPrompts(item);
+    if (prompts) {
+      chunks.push({ type: "question", id: item.id, prompts });
+      continue;
+    }
     if (item.kind === "assistant_message") {
       if (item.text.trim()) chunks.push({ type: "prose", id: item.id, text: item.text });
     } else {
@@ -306,22 +333,39 @@ function TurnContent({
   turn,
   retry,
   push,
+  onAnswer,
 }: {
   turn: ChatTurn;
   retry?: () => void;
   push?: { commandId: string; repository: string; sha: string };
+  onAnswer?: (answer: string) => void;
 }) {
   const chunks = turnChunks(turn);
   const outcome = turn.outcome;
+  let lastQuestionId: string | undefined;
+  for (const chunk of chunks) if (chunk.type === "question") lastQuestionId = chunk.id;
   const reply = chunks
     .flatMap((chunk) => (chunk.type === "prose" ? [chunk.text] : []))
     .join("\n\n");
   return (
     <div className="mt-4.5 flex min-w-0 flex-col gap-3">
-      {chunks.map((chunk, index) =>
-        chunk.type === "prose" ? (
-          <Prose key={chunk.id} text={chunk.text} />
-        ) : (
+      {chunks.map((chunk, index) => {
+        if (chunk.type === "prose") return <Prose key={chunk.id} text={chunk.text} />;
+        if (chunk.type === "plan")
+          return chunk.plan.steps.length ? (
+            <PlanChecklist key={chunk.id} plan={chunk.plan} />
+          ) : null;
+        if (chunk.type === "question")
+          return (
+            <QuestionForm
+              key={chunk.id}
+              prompts={chunk.prompts}
+              onAnswer={
+                outcome?.status === "ready" && chunk.id === lastQuestionId ? onAnswer : undefined
+              }
+            />
+          );
+        return (
           <div key={chunk.id} className="flex min-w-0 flex-col gap-2">
             <ToolGroup
               steps={chunk.steps}
@@ -335,8 +379,8 @@ function TurnContent({
               <RepositoryCard repository={push.repository} sha={push.sha} />
             ) : null}
           </div>
-        ),
-      )}
+        );
+      })}
       {!outcome ? <Working since={turn.startedAt} /> : null}
       {outcome && reply ? (
         <Message>
@@ -391,6 +435,7 @@ export function Transcript({
   limit,
   delivery,
   onRetry,
+  onAnswer,
   error,
 }: {
   turns: ChatTurn[];
@@ -399,6 +444,7 @@ export function Transcript({
   limit?: ProjectView["limit"];
   delivery?: Delivery;
   onRetry?: (input: ComposerSubmission) => void;
+  onAnswer?: (input: ComposerSubmission) => void;
   error?: string;
 }) {
   const push = findPush(turns, repository, repositorySha);
@@ -453,6 +499,11 @@ export function Transcript({
                     </Message>
                     <TurnContent
                       turn={turn}
+                      onAnswer={
+                        last && onAnswer
+                          ? (prompt) => onAnswer({ prompt, model: turn.model, effort: turn.effort })
+                          : undefined
+                      }
                       retry={
                         last && onRetry
                           ? () => {
