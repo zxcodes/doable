@@ -1,8 +1,18 @@
 import { createContext, useContext } from "react";
 
-/** Lets the thread bar open the sidebar sheet on phones. */
-export const ShellContext = createContext<{ openThreads: () => void }>({ openThreads: () => {} });
+import type { ThreadSummary } from "./model";
 
-export function useOpenThreads() {
-  return useContext(ShellContext).openThreads;
+export const ShellContext = createContext<{
+  openThreads: () => void;
+  tabs: ThreadSummary[];
+  currentId?: string;
+  closeTab: (id: string) => void;
+  docks: Readonly<Record<string, boolean>>;
+  setDock: (id: string, open: boolean) => void;
+} | null>(null);
+
+export function useWorkspaceShell() {
+  const shell = useContext(ShellContext);
+  if (!shell) throw new Error("WorkspaceShell is required");
+  return shell;
 }

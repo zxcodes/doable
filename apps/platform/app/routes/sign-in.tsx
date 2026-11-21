@@ -93,16 +93,16 @@ function SignIn() {
 
   return (
     <GateCard>
-      <h1 className="text-gate font-semibold">Build an app by describing it</h1>
+      <h1 className="text-gate font-semibold">Welcome to Doable</h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        Describe what you want. Doable writes it, builds it and gives you a link you can open.
+        Sign in or create an account with GitHub.
       </p>
       <Button size="gate" disabled={signIn.isPending} onClick={() => signIn.mutate()}>
         <HugeiconsIcon icon={GithubIcon} strokeWidth={1.75} />
-        Sign in with GitHub
+        Continue with GitHub
       </Button>
-      <p className="mt-3 text-xs text-faint">
-        Doable creates public repositories on your GitHub account for the apps you build.
+      <p className="mt-3 text-xs text-muted-foreground">
+        Doable can create public repositories on your GitHub account when you ask it to.
       </p>
       {error ? (
         <p role="alert" className="mt-3 text-xs text-destructive">

@@ -1,11 +1,14 @@
 import {
+  Add01Icon,
   Alert02Icon,
+  Cancel01Icon,
   GithubIcon,
   LayoutRightIcon,
   Menu01Icon,
   MoreHorizontalIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { Link } from "@tanstack/react-router";
 import { useState, useSyncExternalStore } from "react";
 import { usePanelRef } from "react-resizable-panels";
 
@@ -18,12 +21,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { StatusMark } from "@/components/ui/status-mark";
 import { cn } from "@/lib/utils";
 
 import type { ChatTurn } from "../chat";
 import { threadStatus, type ProjectStatus, type ProjectView } from "../model";
-import { useOpenThreads } from "../shell-context";
+import { useWorkspaceShell } from "../shell-context";
 import { Composer } from "./composer";
 import { Transcript, TranscriptSkeleton, TranscriptStart, type Delivery } from "./transcript";
 import { Workbench } from "./workbench";
@@ -63,6 +65,62 @@ type WorkspaceViewProps = {
   onRemove?: () => void;
 };
 
+function ThreadTabs({ project, phase }: { project: ProjectView | null; phase?: ProjectStatus }) {
+  const { tabs, currentId, closeTab } = useWorkspaceShell();
+  const visible =
+    project && !tabs.some((tab) => tab.id === project.id)
+      ? [...tabs, { ...project, updatedAt: "" }]
+      : tabs;
+  return (
+    <nav aria-label="Open threads" className="flex min-w-0 flex-1 items-center gap-1">
+      <div className="scroll-fade-x flex min-w-0 items-center gap-1 overflow-x-auto p-1">
+        {visible.map((tab) => {
+          const active = tab.id === currentId;
+          const label = `${tab.title} — ${threadStatus[active && phase ? phase : tab.status].label}`;
+          return (
+            <div
+              key={tab.id}
+              className={cn(
+                "group/tab flex h-8 max-w-48 shrink-0 items-center rounded-lg px-1 text-muted-foreground hover:bg-foreground/5 max-md:h-11",
+                active && "bg-thumb text-foreground shadow-thumb hover:bg-thumb",
+              )}
+            >
+              <Link
+                to="/p/$projectId"
+                params={{ projectId: tab.id }}
+                aria-current={active ? "page" : undefined}
+                aria-label={label}
+                title={label}
+                className="min-w-0 truncate rounded-md px-2 py-1 text-ui font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                {tab.title}
+              </Link>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={`Close ${tab.title}`}
+                className={cn(
+                  !active &&
+                    "opacity-0 group-hover/tab:opacity-100 group-focus-within/tab:opacity-100 [@media(hover:none)]:opacity-100",
+                )}
+                onClick={() => closeTab(tab.id)}
+              >
+                <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
+              </Button>
+            </div>
+          );
+        })}
+      </div>
+      <Button asChild size="icon-sm" variant="ghost">
+        <Link to="/" aria-label="New thread">
+          <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} />
+        </Link>
+      </Button>
+    </nav>
+  );
+}
+
 function ThreadBar({
   project,
   phase,
@@ -78,8 +136,7 @@ function ThreadBar({
   onToggleDock: () => void;
   onShowDock: () => void;
 }) {
-  const openThreads = useOpenThreads();
-  const status = phase ? threadStatus[phase] : null;
+  const { openThreads } = useWorkspaceShell();
   return (
     <header className="flex h-bar min-w-0 flex-none items-center gap-2 border-b pr-2 pl-2 md:pl-4.5">
       <Button
@@ -91,19 +148,10 @@ function ThreadBar({
       >
         <HugeiconsIcon icon={Menu01Icon} strokeWidth={1.75} />
       </Button>
-      <h2 className="min-w-18 flex-[0_1_auto] truncate text-sm font-semibold">
-        {project ? project.title : "New thread"}
-      </h2>
-      {status ? (
-        <span className="inline-flex flex-none items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
-          <StatusMark status={status.status} decorative size="sm" tone="muted" />
-          {status.label}
-        </span>
-      ) : null}
+      <ThreadTabs project={project} phase={phase} />
       {connection === "reconnecting" || connection === "unavailable" ? (
         <ConnectionNotice reconnecting={connection === "reconnecting"} />
       ) : null}
-      <span className="flex-1" />
       {project?.repository ? (
         <Button asChild variant="ghost" size="xs" className="min-w-0 flex-[0_8_auto] max-md:hidden">
           <a href={`https://github.com/${project.repository}`} target="_blank" rel="noreferrer">
@@ -214,9 +262,7 @@ function ThreadTranscript({
 export function WorkspaceView(props: WorkspaceViewProps) {
   const { project } = props;
   const [pane, setPane] = useState<"chat" | "dock">("chat");
-  const [dockOpen, setDockOpen] = useState(true);
-  const dockPanel = usePanelRef();
-  const desktop = useSyncExternalStore(subscribeToDesktop, desktopSnapshot, serverDesktopSnapshot);
+  const dock = useDock(project?.id);
   const [ideaDraft, setIdeaDraft] = useState<string | null>(null);
   const latest = props.turns?.at(-1);
   const busy = !!latest && !latest.outcome;
@@ -231,11 +277,8 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         project={project}
         phase={phase}
         connection={props.connection}
-        dockOpen={dockOpen}
-        onToggleDock={() => {
-          if (dockOpen) dockPanel.current?.collapse();
-          else dockPanel.current?.expand();
-        }}
+        dockOpen={dock.open}
+        onToggleDock={dock.toggle}
         onShowDock={() => setPane("dock")}
       />
       <ThreadTranscript {...props} onIdea={setIdeaDraft} />
@@ -253,36 +296,36 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       />
     </section>
   );
+  if (!project) return conversation;
   const workbench = (
     <aside
       aria-label="Workbench"
       className={cn(
         "flex min-h-0 min-w-0 flex-1 flex-col",
         pane === "chat" && "max-md:hidden",
-        !dockOpen && "md:hidden",
+        !dock.open && "md:hidden",
       )}
     >
-      {project ? (
+      {dock.open || pane === "dock" ? (
         <Workbench key={project.id} projectId={project.id} onBack={() => setPane("chat")} />
       ) : null}
     </aside>
   );
-  if (!project) return conversation;
-  if (desktop) {
+  if (dock.desktop) {
     return (
       <ResizablePanelGroup orientation="horizontal">
         <ResizablePanel id="conversation" defaultSize="44%" minSize="36%" className="flex h-full">
           {conversation}
         </ResizablePanel>
-        <ResizableHandle aria-label="Resize workbench" className={cn(!dockOpen && "hidden")} />
+        <ResizableHandle aria-label="Resize workbench" className={cn(!dock.open && "hidden")} />
         <ResizablePanel
           id="workbench"
-          panelRef={dockPanel}
-          defaultSize={dockOpen ? "56%" : "0%"}
+          panelRef={dock.panel}
+          defaultSize={dock.open ? "56%" : "0%"}
           minSize="32%"
           collapsible
           className="flex h-full"
-          onResize={(size) => setDockOpen(size.asPercentage > 0)}
+          onResize={(size) => dock.resize(size.asPercentage > 0)}
         >
           {workbench}
         </ResizablePanel>
@@ -295,4 +338,23 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       {workbench}
     </>
   );
+}
+
+function useDock(id: string | undefined) {
+  const { docks, setDock } = useWorkspaceShell();
+  const open = id ? (docks[id] ?? false) : false;
+  const panel = usePanelRef();
+  const desktop = useSyncExternalStore(subscribeToDesktop, desktopSnapshot, serverDesktopSnapshot);
+  return {
+    open,
+    panel,
+    desktop,
+    toggle: () => {
+      if (open) panel.current?.collapse();
+      else panel.current?.expand();
+    },
+    resize: (next: boolean) => {
+      if (id) setDock(id, next);
+    },
+  };
 }
