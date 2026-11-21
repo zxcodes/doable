@@ -2,6 +2,7 @@
 !chat.mjs
 !codex.mjs
 !frames.mjs
+!retire.mjs
 !bridge/
 !bridge/stdio-ws-bridge.ts
 !Dockerfile.chat
