@@ -41,9 +41,6 @@
   h1, h2, h3, p, ul, ol { margin: 0; }
   ul, ol { padding: 0; list-style: none; }
 
-  .backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
-  .backdrop::before { content: ""; position: absolute; top: -30vh; left: -10vw; width: 70vw; height: 120vh; transform: rotate(-28deg); filter: blur(30px); background: linear-gradient(90deg, transparent 0%, rgba(63,220,152,.035) 35%, rgba(63,220,152,.065) 50%, rgba(63,220,152,.025) 62%, transparent 100%); }
-  .backdrop::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, transparent 45%, rgba(8,8,10,.5) 100%); }
   .grain { position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .06; mix-blend-mode: overlay; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
 
   header, footer, main { width: min(1360px, 100%); margin: auto; }
@@ -432,7 +429,7 @@
     .credits-foot .iconsrc { columns: 1; }
     .credits-foot { margin-top: 30px; }
     .problem-split strong.big { font-size: 52px; }
-    footer { position: sticky; bottom: 0; padding: 16px 24px 22px; background: rgba(8,9,10,.82); backdrop-filter: blur(16px) saturate(140%); }
+    footer { position: sticky; bottom: 0; padding: 16px 24px 22px; background: rgba(21,21,24,.88); backdrop-filter: blur(16px) saturate(140%); }
     .position { gap: 12px; font-size: 10px; }
     .key-hint { display: none; }
     nav { gap: 12px; }
@@ -441,7 +438,6 @@
 </style>
 </head>
 <body>
-<div class="backdrop" aria-hidden="true"></div>
 <div class="grain" aria-hidden="true"></div>
 
 <header>
