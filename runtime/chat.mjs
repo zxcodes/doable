@@ -62,7 +62,8 @@ for await (const event of history()) {
   if (event.kind === "queue") queued = event.data;
   if (event.kind === "end") {
     active = false;
-    turnStatus = event.data.stopped ? "stopped" : event.data.error || event.data.failed ? "failed" : "ready";
+    // Older restart records have both an error and a stopped flag.
+    turnStatus = event.data.error ? "failed" : event.data.stopped ? "stopped" : event.data.failed ? "failed" : "ready";
   }
 }
 function redact(text) {
@@ -78,9 +79,9 @@ async function record(kind, data) {
   for (const send of listeners) send(text);
 }
 if (active) {
-  await record("end", { error: "The sandbox stopped while Claude was working.", stopped: true });
+  await record("end", { error: "The sandbox stopped while Claude was working." });
   active = false;
-  turnStatus = "stopped";
+  turnStatus = "failed";
 }
 
 const instructions = [
@@ -215,9 +216,8 @@ Bun.serve({
         runGit({}, ["config", "--get", "remote.origin.url"]).then(({ stdout }) => stdout.trim()).catch(() => ""),
       ]);
       const remote = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/u.exec(origin);
-      const previewStopped = !active && turnStatus === "ready" && await Bun.file(terminalLog).exists() && !(await previewRunning());
       return Response.json({
-        status: active ? "working" : previewStopped && turnStatus === "ready" ? "stopped" : turnStatus,
+        status: active ? "working" : turnStatus,
         repository: remote?.[1] ?? null,
         head: head && /^[a-f0-9]{40}$/u.test(head) ? head : null,
       });
