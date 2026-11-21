@@ -251,6 +251,9 @@ Resources:
       LoadBalancerAttributes: [{ Key: idle_timeout.timeout_seconds, Value: "120" }]
   WebTarget:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Bound the drain window for rolling Doable web releases.
     Properties:
       Name: doable-web
       TargetType: ip
@@ -259,6 +262,7 @@ Resources:
       VpcId: !Ref Vpc
       HealthCheckPath: /_doable/health
       HealthCheckIntervalSeconds: 15
+      TargetGroupAttributes: [{ Key: deregistration_delay.timeout_seconds, Value: "30" }]
   OriginListener:
     Type: AWS::ElasticLoadBalancingV2::Listener
     Properties:

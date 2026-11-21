@@ -1,5 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: Doable demo web service and separate HTTPS app and preview origins.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
 Parameters:
   Foundation: { Type: String, Default: doable-demo }
   WebImage: { Type: String }
@@ -85,13 +88,16 @@ Resources:
               { awslogs-group: /doable/web, awslogs-region: us-west-2, awslogs-stream-prefix: web }
   Web:
     Type: AWS::ECS::Service
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Keep the old web target serving until its replacement is healthy.
     Properties:
       ServiceName: doable-web
       Cluster: !Ref Cluster
       DesiredCount: 1
       DeploymentConfiguration:
-        MinimumHealthyPercent: 0
-        MaximumPercent: 100
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
         DeploymentCircuitBreaker: { Enable: true, Rollback: true }
       LaunchType: FARGATE
       PlatformVersion: 1.4.0
