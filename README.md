@@ -26,8 +26,10 @@ system and components, its own identity and a smaller feature set.
 - **Ship.** The agent creates a public GitHub repository and pushes, on request. The repo is
   yours from the first commit.
 
-**Next:** Claude vs Codex side by side, one-click "Fix it" for preview errors, and "Continue on
-your machine" (clone + `claude` with the conversation's context).
+- **Claude vs Codex, side by side.** Pick "Both" and the same prompt builds in two sandboxes, one
+  per agent, with both previews live. Ask both for changes, then keep one (or both).
+- **Fix it.** When the dev server reports an error, one click sends the error and the end of the
+  terminal log to the agent.
 
 ## How it fits together
 
