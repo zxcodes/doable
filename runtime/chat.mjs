@@ -15,6 +15,8 @@ const cwd = `${root}/app`;
 const journal = `${root}/events.jsonl`;
 const socketTokenFile = `${root}/bridge-token`;
 const terminalLog = `${root}/preview.log`;
+const startup = Date.now();
+console.info("[doable] runtime startup");
 const token = (process.env.CLAUDE_CODE_OAUTH_TOKEN ?? await readFile("/run/secrets/doable-claude-token", "utf8")).trim();
 if (!/^sk-ant-oat01-[\w-]+$/u.test(token)) throw new Error("Claude subscription not connected");
 const authority = process.env.DOABLE_CHAT_AUTHORITY;
@@ -26,12 +28,15 @@ const runGit = (options, args) => exec("git", ["--no-replace-objects", ...args],
   cwd, env: gitEnv, timeout: 5000, maxBuffer: 512 * 1024, ...options,
 });
 if ((await readdir(cwd)).length === 0) {
+  const seed = Date.now();
+  console.info("[doable] workspace seed started");
   await cp("/opt/doable/chat-template", cwd, { recursive: true, verbatimSymlinks: true });
   await runGit({}, ["init", "-q", "-b", "main"]);
   await runGit({}, ["config", "user.name", "Doable"]);
   await runGit({}, ["config", "user.email", "doable@localhost"]);
   await runGit({}, ["add", "--all"]);
   await runGit({}, ["commit", "-qm", "Start from the Doable template"]);
+  console.info(`[doable] workspace seed complete (${Date.now() - seed}ms)`);
 }
 const socketToken = crypto.randomUUID();
 await writeFile(socketTokenFile, socketToken, { mode: 0o600 });
@@ -313,7 +318,7 @@ async function previewRunning() {
   return response !== null;
 }
 
-Bun.serve({
+const runtimeServer = Bun.serve({
   port: 8080,
   hostname: "0.0.0.0",
   idleTimeout: 0,
@@ -454,3 +459,4 @@ Bun.serve({
     });
   },
 });
+console.info(`[doable] listening on ${runtimeServer.port} (${Date.now() - startup}ms)`);

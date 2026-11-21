@@ -169,13 +169,16 @@ export async function startFargateSandbox(projectId: string): Promise<Sandbox> {
     () => undefined,
   );
   const arn = await launch;
-  for (let attempt = 0; attempt < 45; attempt++) {
+  const deadline = Date.now() + 180_000;
+  while (Date.now() < deadline) {
     const { tasks } = await ecs.send(
       new DescribeTasksCommand({ cluster: env.DOABLE_ECS_CLUSTER, tasks: [arn] }),
     );
     const task = tasks?.[0];
     if (task?.lastStatus === "STOPPED")
-      throw new Error("Thread task stopped before becoming ready");
+      throw new Error(
+        `Thread task stopped before becoming ready: ${task.stoppedReason ?? task.stopCode ?? "no ECS reason"}`,
+      );
     const endpoint = fargateEndpoint(env, projectId, task);
     if (endpoint) return endpoint;
     await new Promise((resolve) => setTimeout(resolve, 1000));

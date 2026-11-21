@@ -6,7 +6,7 @@ import { readGitHubToken, readSession } from "../auth/auth.server";
 import { verifyGitHubRepository } from "../github/repository.server";
 import type { ProjectView, ThreadSummary } from "../workspace/model";
 import { codexConnected } from "./codex-connection.server";
-import { resolveProjectSandbox } from "./sandbox.server";
+import { resolveProjectSandbox, sandboxStarting } from "./sandbox.server";
 import { readSandboxStatus } from "./status.server";
 import { createProject, getProject, listProjects, ThreadAgentSchema } from "./store.server";
 
@@ -42,7 +42,9 @@ export const readWorkspaceProjects = createServerFn().handler(
         id,
         title,
         updatedAt,
-        status: (await readSandboxStatus(id))?.status ?? "not-started",
+        status: sandboxStarting(id)
+          ? "starting"
+          : ((await readSandboxStatus(id))?.status ?? "not-started"),
       })),
     );
   },
@@ -56,15 +58,10 @@ export const createWorkspaceProject = createServerFn({ method: "POST" })
     const ownerId = await owner();
     if (data.agent === "codex" && !(await codexConnected(ownerId)))
       return { error: "Connect ChatGPT before starting a Codex thread." };
-    const projectId = crypto.randomUUID();
-    try {
-      await resolveProjectSandbox(projectId);
-    } catch {
-      return {
-        error: "Could not start a local sandbox. Check that Docker is running and try again.",
-      };
-    }
-    const { id } = await createProject(ownerId, data, projectId);
+    const { id } = await createProject(ownerId, data, crypto.randomUUID());
+    void resolveProjectSandbox(id).catch((error) =>
+      console.error("Sandbox startup failed", id, error),
+    );
     return { id };
   });
 
@@ -77,7 +74,7 @@ export const readWorkspaceProject = createServerFn()
       return null;
     const { id, title } = project;
     const sandbox = await readSandboxStatus(id);
-    const status = sandbox?.status ?? "not-started";
+    const status = sandboxStarting(id) ? "starting" : (sandbox?.status ?? "not-started");
     const verified =
       sandbox?.repository && sandbox.head
         ? await verifyGitHubRepository(

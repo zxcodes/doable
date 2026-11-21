@@ -41,6 +41,13 @@ async function relay(request: Request, projectId: string) {
 
   const query = new URL(request.url).searchParams;
   try {
+    if (request.method === "HEAD") {
+      const check = await Promise.race([
+        resolveProjectSandbox(projectId).then(() => 204),
+        new Promise<number>((resolve) => setTimeout(resolve, 1500, 202)),
+      ]);
+      return new Response(null, { status: check, headers: { "cache-control": "no-store" } });
+    }
     const { runtime, authority } = await resolveProjectSandbox(projectId);
     const headers = { authorization: `Bearer ${authority}`, "content-type": "application/json" };
     if (request.method === "GET") {
@@ -102,13 +109,15 @@ async function relay(request: Request, projectId: string) {
   } catch (error) {
     if (error instanceof ComposerUploadError)
       return Response.json({ error: error.message }, { status: error.status });
-    return new Response("Could not reach the local sandbox", { status: 502 });
+    console.error("Sandbox request failed", projectId, error);
+    return new Response("Could not reach the sandbox", { status: 502 });
   }
 }
 
 export const Route = createFileRoute("/api/projects/$projectId/chat")({
   server: {
     handlers: {
+      HEAD: ({ request, params }) => relay(request, params.projectId),
       GET: ({ request, params }) => relay(request, params.projectId),
       POST: ({ request, params }) => relay(request, params.projectId),
     },
