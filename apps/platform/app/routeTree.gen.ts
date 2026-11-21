@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as AuthenticatedWorkspaceRouteImport } from './routes/_authenticated/_workspace'
+import { Route as ApiModelsRouteImport } from './routes/api.models'
 import { Route as AuthenticatedWorkspaceIndexRouteImport } from './routes/_authenticated/_workspace/index'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
 import { Route as AuthenticatedWorkspacePProjectIdRouteImport } from './routes/_authenticated/_workspace/p.$projectId'
@@ -30,6 +31,11 @@ const SignInRoute = SignInRouteImport.update({
 const AuthenticatedWorkspaceRoute = AuthenticatedWorkspaceRouteImport.update({
   id: '/_workspace',
   getParentRoute: () => AuthenticatedRoute,
+} as any)
+const ApiModelsRoute = ApiModelsRouteImport.update({
+  id: '/api/models',
+  path: '/api/models',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedWorkspaceIndexRoute =
   AuthenticatedWorkspaceIndexRouteImport.update({
@@ -64,6 +70,7 @@ const ApiProjectsProjectIdWorkbenchRoute =
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedWorkspaceIndexRoute
   '/sign-in': typeof SignInRoute
+  '/api/models': typeof ApiModelsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
   '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
@@ -72,6 +79,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof AuthenticatedWorkspaceIndexRoute
   '/sign-in': typeof SignInRoute
+  '/api/models': typeof ApiModelsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
   '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
@@ -82,6 +90,7 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/_authenticated/_workspace': typeof AuthenticatedWorkspaceRouteWithChildren
+  '/api/models': typeof ApiModelsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/_authenticated/_workspace/': typeof AuthenticatedWorkspaceIndexRoute
   '/_authenticated/_workspace/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
@@ -93,6 +102,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/sign-in'
+    | '/api/models'
     | '/api/auth/$'
     | '/p/$projectId'
     | '/api/projects/$projectId/chat'
@@ -101,6 +111,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/sign-in'
+    | '/api/models'
     | '/api/auth/$'
     | '/p/$projectId'
     | '/api/projects/$projectId/chat'
@@ -110,6 +121,7 @@ export interface FileRouteTypes {
     | '/_authenticated'
     | '/sign-in'
     | '/_authenticated/_workspace'
+    | '/api/models'
     | '/api/auth/$'
     | '/_authenticated/_workspace/'
     | '/_authenticated/_workspace/p/$projectId'
@@ -120,6 +132,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AuthenticatedRoute: typeof AuthenticatedRouteWithChildren
   SignInRoute: typeof SignInRoute
+  ApiModelsRoute: typeof ApiModelsRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiProjectsProjectIdChatRoute: typeof ApiProjectsProjectIdChatRoute
   ApiProjectsProjectIdWorkbenchRoute: typeof ApiProjectsProjectIdWorkbenchRoute
@@ -147,6 +160,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof AuthenticatedWorkspaceRouteImport
       parentRoute: typeof AuthenticatedRoute
+    }
+    '/api/models': {
+      id: '/api/models'
+      path: '/api/models'
+      fullPath: '/api/models'
+      preLoaderRoute: typeof ApiModelsRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_authenticated/_workspace/': {
       id: '/_authenticated/_workspace/'
@@ -218,6 +238,7 @@ const AuthenticatedRouteWithChildren = AuthenticatedRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRoute: AuthenticatedRouteWithChildren,
   SignInRoute: SignInRoute,
+  ApiModelsRoute: ApiModelsRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiProjectsProjectIdChatRoute: ApiProjectsProjectIdChatRoute,
   ApiProjectsProjectIdWorkbenchRoute: ApiProjectsProjectIdWorkbenchRoute,

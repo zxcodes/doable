@@ -36,6 +36,9 @@ await writeFile(socketTokenFile, socketToken, { mode: 0o600 });
 
 let active = false;
 let queued = null;
+// Model and effort apply to Claude's process; they switch only between turns.
+let queuedChoice = {};
+let bridgeChoice = {};
 let last = 0;
 let socket;
 let bridge;
@@ -80,18 +83,27 @@ function finishTurn(data) {
 for await (const event of history()) {
   last = event.index;
   if (event.kind === "message") active = true;
-  if (event.kind === "queue") queued = event.data;
+  if (event.kind === "queue") {
+    queued = event.data;
+    queuedChoice = choiceOf(event.choice);
+  }
   if (event.kind === "frame") observeLimit(event.data);
   if (event.kind === "end") finishTurn(event.data);
 }
+function choiceOf(input) {
+  const model = typeof input?.model === "string" && /^[a-z0-9][\w.[\]-]{0,255}$/iu.test(input.model) ? input.model : undefined;
+  const effort = model && typeof input.effort === "string" && /^[a-z]{1,100}$/u.test(input.effort) ? input.effort : undefined;
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+}
+const sameChoice = (a, b) => a.model === b.model && a.effort === b.effort;
 function redact(text) {
   return text.replaceAll(token, "[redacted]")
     .replaceAll(authority, "[redacted]")
     .replaceAll(socketToken, "[redacted]")
     .replace(/(?:gh[opusr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})/gu, "[redacted]");
 }
-async function record(kind, data) {
-  const text = redact(JSON.stringify({ index: last + 1, at: new Date().toISOString(), kind, data }));
+async function record(kind, data, choice) {
+  const text = redact(JSON.stringify({ index: last + 1, at: new Date().toISOString(), kind, data, choice }));
   await appendFile(journal, `${text}\n`, { mode: 0o600 });
   last++;
   for (const send of listeners) send(text);
@@ -111,9 +123,9 @@ const instructions = [
   "Commit or push only when asked. If the user authorizes creating a public GitHub repository and there is no remote, use gh repo create NAME --public --source=. --remote=origin --push. For an existing GitHub remote, use git push when asked. The sandbox can only publish to public repositories. Use GH_TOKEN through gh or Git; never print it, write it to disk, or put it in a URL.",
 ].join(" ");
 
-async function openClaude() {
+async function openClaude(choice) {
   // Only rotate between turns. The replacement resumes the persisted Claude session.
-  if (bridge && bridgeGithubToken !== githubToken) {
+  if (bridge && (bridgeGithubToken !== githubToken || !sameChoice(bridgeChoice, choice))) {
     socket = undefined;
     const exited = new Promise((resolve) => bridge.once("exit", resolve));
     bridge.kill();
@@ -133,10 +145,13 @@ async function openClaude() {
     "bun", "/opt/doable/bridge/stdio-ws-bridge.ts", "--cwd", cwd,
     "--token-file", socketTokenFile, "--harness", "claude", "--",
     "--permission-mode", "bypassPermissions", "--append-system-prompt", instructions,
+    ...(choice.model ? ["--model", choice.model] : []),
+    ...(choice.effort ? ["--effort", choice.effort] : []),
     ...(saved ? ["--resume", saved] : []),
   ];
   if (!bridge) {
     bridgeGithubToken = githubToken;
+    bridgeChoice = choice;
     bridge = spawn(args[0], args.slice(1), { env, stdio: "ignore" });
     bridge.once("error", () => { bridge = undefined; });
     bridge.once("exit", () => { bridge = undefined; });
@@ -170,7 +185,7 @@ async function openClaude() {
             const next = queued;
             queued = null;
             await record("queue", null);
-            await sendMessage(next);
+            await sendMessage(next, queuedChoice);
           }
         }
       }).catch(() => console.error("Could not persist Claude frame"));
@@ -191,9 +206,9 @@ async function openClaude() {
   throw new Error("Could not connect to Claude");
 }
 
-async function sendMessage(prompt) {
-  await openClaude();
-  await record("message", { prompt });
+async function sendMessage(prompt, choice) {
+  await openClaude(choice);
+  await record("message", { prompt, ...choice });
   active = true;
   socket.send(JSON.stringify({
     type: "user",
@@ -309,10 +324,15 @@ Bun.serve({
         await record("queue", null);
       } else if (["send", "edit"].includes(input?.action) && typeof input.prompt === "string" && input.prompt.trim() && Buffer.byteLength(input.prompt) <= 16_000) {
         if (input.action === "edit" ? !queued : !!queued) return new Response(null, { status: 409 });
+        const choice = choiceOf(input);
+        if ((input.model !== undefined && !choice.model) || (input.effort !== undefined && !choice.effort)) {
+          return new Response(null, { status: 400 });
+        }
         if (active || input.action === "edit") {
           queued = input.prompt.trim();
-          await record("queue", queued);
-        } else await sendMessage(input.prompt.trim());
+          queuedChoice = choice;
+          await record("queue", queued, choice);
+        } else await sendMessage(input.prompt.trim(), choice);
       } else return new Response(null, { status: 400 });
       return new Response(null, { status: 204 });
     });

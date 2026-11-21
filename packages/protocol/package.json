@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./contracts": "./src/contracts.ts",
+    "./models": "./src/models.ts",
     "./transcript": "./src/transcript.ts"
   },
   "dependencies": {

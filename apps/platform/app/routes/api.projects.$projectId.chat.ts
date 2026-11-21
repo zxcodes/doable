@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { readGitHubToken, readSession } from "../features/auth/auth.server";
+import { validateModelChoice } from "../features/projects/models.server";
 import { resolveProjectSandbox } from "../features/projects/sandbox.server";
 import { getProject } from "../features/projects/store.server";
 
@@ -9,6 +10,8 @@ const action = z.union([
   z.strictObject({
     action: z.enum(["send", "edit"]),
     prompt: z.string().trim().min(1).max(16_000),
+    model: z.string().min(1).max(256).optional(),
+    effort: z.string().min(1).max(100).optional(),
   }),
   z.strictObject({ action: z.enum(["stop", "remove"]) }),
 ]);
@@ -51,6 +54,8 @@ async function relay(request: Request, projectId: string) {
       return new Response(null, { status: 415 });
     const input = action.safeParse(await request.json().catch(() => null));
     if (!input.success) return new Response("Invalid chat action", { status: 400 });
+    if ("prompt" in input.data && !(await validateModelChoice(input.data.model, input.data.effort)))
+      return new Response("Choose a model and effort Claude offers", { status: 400 });
     const body = JSON.stringify(input.data);
     if (Buffer.byteLength(body) > 16_384)
       return new Response("Message is too long", { status: 400 });

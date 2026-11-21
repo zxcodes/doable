@@ -44,6 +44,13 @@ adding anyone else.
   `{ action: "remove" }`, or `{ action: "stop" }`. One editable prompt can wait
   behind the active turn. Stop requests a native interrupt without rolling back
   files. The web surfaces sandbox failures without recycling another thread.
+- `GET /api/models` requires an authorized session but no project. It reads
+  the pinned Claude Code binary's `initialize` catalog without sending a turn.
+  Send and edit accept optional `model` and `effort`, validated against that
+  catalog. Omitting both uses Claude's defaults. Changes apply between turns;
+  the runtime resumes the saved conversation when it restarts Claude. Message
+  records retain the selection; queue records keep their prompt as `data` and
+  store the queued selection separately as `choice`.
 - Before each send, when a GitHub token is available, the web sends `{ token }`
   to private `POST /github`. The runtime retains it in memory for Claude's
   GitHub tooling and does not return it to the browser or log it in the transcript.
