@@ -1,10 +1,28 @@
-import { Add01Icon, PlugSocketIcon, Search01Icon } from "@hugeicons/core-free-icons";
+import {
+  Add01Icon,
+  PaintBoardIcon,
+  PlugSocketIcon,
+  Search01Icon,
+} from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { colorThemes } from "@/components/theme-config";
+import { useTheme } from "@/components/theme-context";
+import { ThemeSwatch } from "@/components/theme-provider";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { StatusMark } from "@/components/ui/status-mark";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { activeConnection, threadStatus, type ThreadSummary } from "@/features/workspace/model";
 import { cn } from "@/lib/utils";
 
@@ -34,8 +52,52 @@ function age(thread: ThreadSummary, now: number) {
 }
 
 const rowClass =
-  "flex h-8 w-full min-w-0 items-center gap-2.25 rounded-control px-2 text-ui text-sidebar-foreground outline-none hover:bg-sidebar-hover focus-visible:ring-2 focus-visible:ring-ring";
-const currentRowClass = "bg-sidebar-plate font-semibold shadow-panel hover:bg-sidebar-plate";
+  "flex h-8 w-full min-w-0 items-center gap-2.25 rounded-control px-2 text-ui text-sidebar-foreground outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring";
+const currentRowClass = "bg-plate font-semibold shadow-plate hover:bg-plate";
+
+const modes = ["system", "light", "dark"] as const;
+
+function AppearanceMenu() {
+  const { preference, setPreference, colorTheme, setColorTheme } = useTheme();
+  return (
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label="Appearance">
+              <HugeiconsIcon icon={PaintBoardIcon} strokeWidth={1.75} />
+            </Button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent>Appearance</TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent side="top" align="end">
+        <DropdownMenuLabel>Mode</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={preference}>
+          {modes.map((mode) => (
+            <DropdownMenuRadioItem key={mode} value={mode} onSelect={() => setPreference(mode)}>
+              <span className="capitalize">{mode}</span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>Theme</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={colorTheme}>
+          {colorThemes.map((theme) => (
+            <DropdownMenuRadioItem
+              key={theme.value}
+              value={theme.value}
+              onSelect={() => setColorTheme(theme.value)}
+            >
+              <ThemeSwatch colorTheme={theme.value} />
+              {theme.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 /**
  * Sidebar A (DESIGN.md "Sidebar"): one app per thread, newest first, grouped by day.
@@ -80,7 +142,7 @@ export function AppSidebar({
         Doable
       </div>
       <div className="flex flex-none gap-1.5 px-3 pt-1 pb-2.5">
-        <Button asChild variant="plate" size="row" className="flex-1">
+        <Button asChild variant="outline" size="sm" className="flex-1">
           <Link to="/" onClick={onNavigate}>
             <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} />
             New thread
@@ -103,7 +165,7 @@ export function AppSidebar({
             placeholder="Search threads"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            className="h-8 w-full rounded-control bg-sidebar-plate px-2.5 text-ui shadow-panel outline-none placeholder:text-faint focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-8 w-full rounded-control bg-plate px-2.5 text-ui shadow-panel outline-none placeholder:text-faint focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>
       )}
@@ -159,11 +221,12 @@ export function AppSidebar({
         <div className={cn(rowClass, "hover:bg-transparent")}>
           <span
             aria-hidden
-            className="-mx-0.75 grid size-5 flex-none place-items-center rounded-full bg-sidebar-plate text-2xs font-semibold"
+            className="-mx-0.75 grid size-5 flex-none place-items-center rounded-full bg-plate text-2xs font-semibold"
           >
             {owner.name.charAt(0).toUpperCase()}
           </span>
           <span className="min-w-0 flex-1 truncate">{owner.name}</span>
+          <AppearanceMenu />
         </div>
       </div>
     </nav>

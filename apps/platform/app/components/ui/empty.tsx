@@ -1,12 +1,25 @@
+import { cva, type VariantProps } from "class-variance-authority";
+
 import { cn } from "@/lib/utils";
 
-/** A pane with nothing to show names the reason (DESIGN.md "Empty states"). */
-function Empty({ className, ...props }: React.ComponentProps<"div">) {
+function Empty({
+  className,
+  size = "default",
+  variant = "default",
+  ...props
+}: React.ComponentProps<"div"> & {
+  size?: "default" | "sm" | "xs";
+  /** `outline` is the empty state of an outlined row group (DESIGN.md Empty state). */
+  variant?: "default" | "border" | "outline";
+}) {
   return (
     <div
       data-slot="empty"
+      data-size={size}
       className={cn(
-        "flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 p-8 text-center text-muted-foreground",
+        "group/empty flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl p-12 text-center text-balance data-[size=sm]:p-6 data-[size=xs]:p-4",
+        variant === "border" && "border border-dashed",
+        variant === "outline" && "rounded-panel shadow-panel",
         className,
       )}
       {...props}
@@ -14,12 +27,34 @@ function Empty({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-/** Holds the large status mark above the title. */
-function EmptyMedia({ className, ...props }: React.ComponentProps<"div">) {
+const emptyMediaVariants = cva(
+  "mb-2 flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  {
+    variants: {
+      variant: {
+        default: "bg-transparent",
+        icon: "flex size-10 shrink-0 items-center justify-center rounded-lg bg-plate text-muted-foreground shadow-plate [&_svg:not([class*='size-'])]:size-5",
+        /** Line-art scene from `components/illustrations`: 112px on pages, 96px in compact empties. */
+        illustration:
+          "mb-0 text-muted-foreground [&_svg:not([class*='size-'])]:size-28 group-data-[size=sm]/empty:[&_svg:not([class*='size-'])]:size-24 group-data-[size=xs]/empty:[&_svg:not([class*='size-'])]:size-24",
+      },
+    },
+    defaultVariants: {
+      variant: "default",
+    },
+  },
+);
+
+function EmptyMedia({
+  className,
+  variant = "default",
+  ...props
+}: React.ComponentProps<"div"> & VariantProps<typeof emptyMediaVariants>) {
   return (
     <div
-      data-slot="empty-media"
-      className={cn("mb-2 flex shrink-0 items-center justify-center text-faint", className)}
+      data-slot="empty-icon"
+      data-variant={variant}
+      className={cn(emptyMediaVariants({ variant, className }))}
       {...props}
     />
   );
@@ -29,7 +64,10 @@ function EmptyTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="empty-title"
-      className={cn("text-sm font-semibold text-foreground", className)}
+      className={cn(
+        "font-heading text-sm font-medium group-data-[size=default]/empty:text-base",
+        className,
+      )}
       {...props}
     />
   );
@@ -37,12 +75,15 @@ function EmptyTitle({ className, ...props }: React.ComponentProps<"div">) {
 
 function EmptyDescription({ className, ...props }: React.ComponentProps<"p">) {
   return (
-    <p
+    <div
       data-slot="empty-description"
-      className={cn("max-w-[36ch] text-ui text-balance", className)}
+      className={cn(
+        "text-sm/relaxed text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
+        className,
+      )}
       {...props}
     />
   );
 }
 
-export { Empty, EmptyMedia, EmptyTitle, EmptyDescription };
+export { Empty, EmptyTitle, EmptyDescription, EmptyMedia };

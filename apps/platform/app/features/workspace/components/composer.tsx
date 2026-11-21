@@ -62,7 +62,7 @@ function QueueTray({
     if (edit?.text.trim() && !stale) onEdit?.(edit.text.trim(), () => setEdit(undefined));
   }
   return queued || edit ? (
-    <div className="mx-2 mt-2 rounded-control bg-panel py-1.75 pr-1.5 pl-3 text-ui shadow-hairline">
+    <div className="mx-2 mt-2 rounded-control bg-panel py-1.75 pr-1.5 pl-3 text-ui shadow-panel">
       {!queued ? <p className="text-2xs text-faint">This message is no longer queued.</p> : null}
       {edit ? (
         <QueueEditor
@@ -78,7 +78,7 @@ function QueueTray({
           <span className="min-w-0 flex-1 truncate" title={queued}>
             {queued}
           </span>
-          <Button type="button" variant="ghost" size="chip" disabled={!onEdit} onClick={editNewest}>
+          <Button type="button" variant="ghost" size="xs" disabled={!onEdit} onClick={editNewest}>
             Edit
           </Button>
           <DropdownMenu>
@@ -143,10 +143,10 @@ function QueueEditor({
         <p className="text-xs text-muted-foreground">Your unsaved edit is kept here to copy.</p>
       ) : null}
       <div className="flex gap-1">
-        <Button type="button" size="chip" disabled={!save || stale || !text.trim()} onClick={save}>
+        <Button type="button" size="xs" disabled={!save || stale || !text.trim()} onClick={save}>
           Save
         </Button>
-        <Button type="button" size="chip" variant="ghost" onClick={cancel}>
+        <Button type="button" size="xs" variant="ghost" onClick={cancel}>
           Cancel
         </Button>
       </div>
@@ -198,7 +198,7 @@ export function Composer({
   return (
     <div className="flex-none px-2.5 pt-2 pb-2.5 md:px-5.5 md:pb-4.5">
       <form
-        className="mx-auto max-w-column rounded-composer bg-surface-sunken shadow-hairline focus-within:shadow-focus"
+        className="mx-auto max-w-column rounded-2xl bg-surface-sunken shadow-raised"
         onSubmit={(event) => {
           event.preventDefault();
           send();
@@ -229,7 +229,7 @@ export function Composer({
           {busy ? (
             <>
               {canSend ? (
-                <Button type="submit" variant="ghost" size="chip">
+                <Button type="submit" variant="ghost" size="xs">
                   Queue
                 </Button>
               ) : null}
@@ -244,13 +244,7 @@ export function Composer({
               </Button>
             </>
           ) : (
-            <Button
-              type="submit"
-              variant="signal"
-              size="icon"
-              aria-label="Send"
-              disabled={!canSend}
-            >
+            <Button type="submit" size="icon" aria-label="Send" disabled={!canSend}>
               <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={1.75} />
             </Button>
           )}

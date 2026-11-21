@@ -7,19 +7,18 @@ function Textarea({
   variant = "default",
   ...props
 }: React.ComponentProps<"textarea"> & {
-  /** `composer`: the unboxed field inside the composer surface, which owns the frame. */
-  variant?: "default" | "composer";
+  /** `code`: commands and scripts, set in the mono font (DESIGN.md: commands use mono). */
+  variant?: "default" | "fixed" | "code" | "composer";
 }) {
   return (
     <textarea
       data-slot="textarea"
-      data-variant={variant}
       className={cn(
-        "block w-full resize-none bg-transparent outline-none placeholder:text-faint disabled:cursor-not-allowed disabled:opacity-50",
-        variant === "default" &&
-          "min-h-16 rounded-control bg-surface-sunken px-3 py-2.5 text-sm shadow-hairline focus-visible:shadow-focus",
+        "flex field-sizing-content min-h-16 w-full resize-none rounded-lg bg-surface-sunken px-3 py-3 text-base shadow-inset transition-[color,background-color,box-shadow] duration-150 ease-out outline-none placeholder:text-muted-foreground hover:shadow-inset-hover focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:ring-2 aria-invalid:ring-destructive/30 md:text-sm",
+        variant === "fixed" && "field-sizing-fixed max-h-[min(50dvh,24rem)] overflow-y-auto",
+        variant === "code" && "font-mono",
         variant === "composer" &&
-          "field-sizing-content max-h-60 min-h-15 overflow-y-auto px-3.75 pt-3.25 pb-1 text-sm leading-normal",
+          "max-h-60 overflow-y-auto bg-transparent pb-1 shadow-none hover:shadow-none focus-visible:ring-0",
         className,
       )}
       {...props}

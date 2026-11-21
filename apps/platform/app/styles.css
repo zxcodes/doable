@@ -1,294 +1,1049 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "@fontsource-variable/instrument-sans";
-@import "@fontsource-variable/jetbrains-mono";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 
-/* Look A (DESIGN.md). The theme follows the system; `.light` or `.dark` on <html> forces one. */
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark (&:is(.dark *));
+
+/* Sidebar status grid, timed like the mock: cells only change opacity and each step is a 140ms
+   fade, so the light glides between cells instead of jumping. */
+/* Working: 8 steps of 220ms; a cell is the head, then the two tail cells, then dims. */
+@keyframes sidebar-grid-chase {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  8% {
+    opacity: 1;
+  }
+  12.5% {
+    opacity: 1;
+  }
+  20.5% {
+    opacity: 0.82;
+  }
+  25% {
+    opacity: 0.82;
+  }
+  33% {
+    opacity: 0.64;
+  }
+  37.5% {
+    opacity: 0.64;
+  }
+  45.5% {
+    opacity: 0.18;
+  }
+}
+
+/* In-chat activity: breathe in place without changing the transcript's geometry. */
+@keyframes agent-working {
+  0%,
+  100% {
+    transform: scale(0.8);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.2);
+    opacity: 1;
+  }
+}
+
+@utility pb-safe-3 {
+  padding-bottom: max(calc(var(--spacing) * 3), env(safe-area-inset-bottom));
+}
+
+@utility pb-safe-6 {
+  padding-bottom: max(calc(var(--spacing) * 6), env(safe-area-inset-bottom));
+}
+
+/* The home-indicator inset is hidden under an open keyboard; drop it while one is up. */
+@utility pb-keyboard-safe-3 {
+  padding-bottom: max(
+    calc(var(--spacing) * 3),
+    calc(env(safe-area-inset-bottom) - var(--keyboard-inset, 0px))
+  );
+}
+
+/* App shells cover the visible part of the layout viewport (useVisualViewport): iOS keeps
+   the layout viewport under the keyboard and splits the reveal between document scroll and
+   visual-viewport pan as it likes. Fixed positioning ignores document scroll, so `top` (the
+   pan) plus the visible height always land the pinned composer directly above the keyboard.
+   No transform: the shell must not become the containing block of fixed descendants. */
+@utility h-app-viewport {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--app-viewport-top, 0px);
+  height: var(--app-viewport-height, 100dvh);
+}
+
+/* Frosted panel over wallpaper or busy content: translucent panel fill, 20px blur, a lit top
+   edge and a hairline. Adding a shadow-* utility replaces the edge (raised/overlay carry one). */
+@utility glass {
+  background-color: var(--glass-background);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: var(--edge-shadow);
+
+  @supports not (backdrop-filter: blur(1px)) {
+    background-color: var(--panel);
+  }
+}
 
 @theme inline {
-  --font-sans: var(--font-ui);
-  --font-mono: var(--font-code);
   --font-heading: var(--font-sans);
-
-  /* Type scale (DESIGN.md "Type"). */
-  --text-2xs: 0.6875rem;
-  --text-2xs--line-height: 1rem;
-  --text-xs: 0.75rem;
-  --text-xs--line-height: 1.125rem;
+  --font-sans: "Geist Variable", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --font-serif: ui-serif, Georgia, serif;
   --text-ui: 0.8125rem;
-  --text-ui--line-height: 1.25rem;
-  --text-sm: 0.875rem;
-  --text-sm--line-height: 1.3125rem;
-  --text-bubble: 0.9rem;
-  --text-bubble--line-height: 1.5;
-  --text-prose: 0.9375rem;
-  --text-prose--line-height: 1.62;
-  --text-wordmark: 1.0625rem;
-  --text-wordmark--line-height: 1;
-  --text-wordmark--letter-spacing: -0.02em;
-  --text-gate: 1.375rem;
-  --text-gate--line-height: 1.15;
-  --text-gate--letter-spacing: -0.02em;
-  /* Mono inside running text and chips sits at 86% of its line, as in the mock. */
-  --text-code: 0.86em;
-  --text-display: 1.75rem;
-  --text-display--line-height: 1.1;
-  --text-display--letter-spacing: -0.03em;
-
-  --color-background: var(--canvas);
-  --color-foreground: var(--ink);
+  --text-ui--line-height: 1.125rem;
+  /* 13–14px UI text sits slightly tight, as in the reference products. */
+  --text-ui--letter-spacing: -0.01em;
+  --text-sm--letter-spacing: -0.01em;
+  /* Motion: strong custom curves (the CSS keywords are too weak). Entering/exiting UI uses
+     ease-out, on-screen movement ease-in-out, sheets the iOS drawer curve. Overriding the
+     Tailwind keys makes `ease-out`/`ease-in-out` (and tw-animate's --tw-ease) use them. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --shadow-float: var(--floating-shadow);
+  --shadow-panel: var(--panel-shadow);
+  /* Shared elevations: raised active row/tab, composer/cards, menus/dialogs. Each carries its
+     own hairline; never stack border/ring on them. */
+  --shadow-plate: var(--plate-shadow);
+  --shadow-raised: var(--raised-shadow);
+  --shadow-overlay: var(--overlay-shadow);
+  --color-highlight-top: var(--highlight-top);
+  /* Lit top edge alone (secondary controls, cards), the primary-button bevel, and the
+     recessed look of text fields. */
+  --shadow-highlight: var(--edge-shadow);
+  --shadow-control: var(--control-highlight);
+  --shadow-inset: var(--inset-shadow);
+  --shadow-inset-hover: var(--inset-hover-shadow);
+  /* Fill of a raised active item (segment, tab, sidebar row); pair with shadow-plate. */
+  --color-plate: var(--plate);
+  /* Segmented controls (tab strips, toggle groups, filter tabs): a recessed track and a
+     floating thumb with a lit top edge. */
+  --color-track: var(--track);
+  --shadow-track: var(--track-shadow);
+  --color-thumb: var(--thumb);
+  --shadow-thumb: var(--thumb-shadow);
+  /* Provider mark only; never use a harness brand color for application state. */
+  --color-harness-claude: #c27052;
+  --color-google-blue: #4285f4;
+  --color-google-green: #34a853;
+  --color-google-yellow: #fbbc05;
+  --color-google-red: #ea4335;
+  --color-harness-opencode-fill: var(--harness-opencode-fill);
+  --color-harness-opencode-mark: var(--harness-opencode-mark);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
   --color-panel: var(--panel);
-  --color-card: var(--panel);
-  --color-card-foreground: var(--ink);
-  --color-popover: var(--panel);
-  --color-popover-foreground: var(--ink);
-  --color-surface-sunken: var(--sunken);
-  --color-muted: var(--sunken);
-  --color-muted-foreground: var(--muted);
-  --color-faint: var(--faint);
-  --color-border: var(--line);
-  --color-input: var(--line);
-  --color-ring: var(--ink);
-  --color-primary: var(--ink);
-  --color-primary-foreground: var(--panel);
-  --color-secondary: var(--panel);
-  --color-secondary-foreground: var(--ink);
-  --color-accent: var(--sunken);
-  --color-accent-foreground: var(--ink);
-  --color-brand: var(--signal);
-  --color-brand-foreground: var(--on-signal);
-  --color-brand-text: var(--signal-text);
-  --color-success: var(--ok);
-  --color-destructive: var(--danger);
-  --color-destructive-soft: var(--danger-soft);
-  --color-diff-add: var(--add);
-  --color-diff-del: var(--del);
-  --color-sidebar: var(--canvas);
-  --color-sidebar-foreground: var(--ink);
-  --color-sidebar-plate: var(--side-plate);
-  --color-sidebar-hover: var(--side-hover);
-
-  /* Geometry (DESIGN.md "Geometry"). */
-  --radius-mark: 4px;
-  --radius-control: 8px;
-  --radius-code: 6px;
-  --radius-preview: 10px;
-  --radius-composer: 14px;
-  --radius-bubble: 14px;
-  --radius-panel: 14px;
-  --radius-device: 24px;
-  --spacing-bar: 3rem;
-  --spacing-sidebar: 16rem;
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint-foreground: var(--faint-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  /* Tight, concentric scale (portfolio language): 8px rows, 10px controls, 14px groups and
+     menus, 16px panels. Buttons are rounded rectangles, never pills. */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: var(--radius);
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.125rem;
+  --radius-4xl: 1.25rem;
+  /* Role aliases: controls, outlined groups/menus, floating panels/dialogs. */
+  --radius-control: var(--radius-lg);
+  /* A thumb inside a track (3px padding) keeps its corners concentric with the track's. */
+  --radius-thumb: calc(var(--radius-lg) - 3px);
+  --radius-panel: var(--radius-xl);
+  --radius-surface: var(--radius-2xl);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  /* Semantic status tokens — dulled for legibility on tinted surfaces.
+     Used as `bg-success/10`, `text-warning`, `border-danger/30`, etc. */
+  --color-success: var(--status-success);
+  --color-warning: var(--status-warning);
+  --color-info: var(--status-info);
+  --color-danger: var(--status-danger);
+  --color-pending: var(--status-pending);
+  --color-active: var(--status-active);
+  --color-progress: var(--status-progress);
+  --color-working: var(--status-working);
+  --color-ready: var(--status-ready);
+  /* Syntax highlighting in code blocks; derived from the status hues in `:root`. */
+  --color-syntax-keyword: var(--syntax-keyword);
+  --color-syntax-string: var(--syntax-string);
+  --color-syntax-number: var(--syntax-number);
+  --color-syntax-function: var(--syntax-function);
+  --color-syntax-type: var(--syntax-type);
+  --color-syntax-comment: var(--syntax-comment);
+  --color-syntax-deleted: var(--syntax-deleted);
+  --spacing-sidebar: 17rem;
+  --spacing-column: 48rem;
+  --spacing-bar: var(--header-height);
   --spacing-tree: 11.875rem;
-  --spacing-column: 42.5rem;
-  /* The preview's device frames (DESIGN.md "Preview"). */
   --spacing-device-desktop: 51.25rem;
   --spacing-device-phone: 21.25rem;
-  --shadow-panel: var(--panel-shadow);
-  /* An inset hairline (fields, outline buttons) and the focused field's ink edge. */
-  --shadow-hairline: inset 0 0 0 1px var(--line);
-  --shadow-focus: inset 0 0 0 1.5px var(--ink);
+  --radius-preview: var(--radius-lg);
+  --radius-device: 1.5rem;
   --leading-code: 1.7;
-  --shadow-overlay: var(--overlay-shadow);
-  --shadow-preview: var(--preview-shadow);
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --text-code: 0.86em;
+  --text-2xs: 0.6875rem;
+  --text-wordmark: 1.0625rem;
+  --text-gate: 1.375rem;
+  --color-faint: var(--faint-foreground);
+  --shadow-preview: var(--raised-shadow);
 }
 
-:root {
-  /* Each token is light-dark(light, dark), resolved by color-scheme. */
-  color-scheme: light dark;
-  --font-ui: "Instrument Sans Variable", system-ui, sans-serif;
-  --font-code: "JetBrains Mono Variable", ui-monospace, monospace;
-  --canvas: light-dark(#e6e8eb, #131518);
-  --panel: light-dark(#ffffff, #1d2024);
-  --sunken: light-dark(#f0f2f4, #16181b);
-  --ink: light-dark(#15181d, #eceef1);
-  --muted: light-dark(#59616c, #a3aab4);
-  --faint: light-dark(#8b939e, #737b86);
-  --line: light-dark(#dcdfe4, #31353b);
-  --signal: light-dark(#f0501e, #ff6b3d);
-  --on-signal: light-dark(#ffffff, #1c0c06);
-  --signal-text: light-dark(#c43d10, #ff8a63);
-  --ok: light-dark(#1b7f4b, #5cc98d);
-  --danger: light-dark(#b3261e, #ff8f85);
-  --danger-soft: light-dark(#fbeae8, #3a1c1a);
-  --add: light-dark(#e2f4e9, #18301f);
-  --del: light-dark(#fbe6e3, #3a1d1b);
-  --side-plate: light-dark(#ffffff, #24282d);
-  --side-hover: light-dark(rgb(21 24 29 / 6%), rgb(255 255 255 / 6%));
-  --panel-shadow:
-    0 0 0 1px light-dark(rgb(21 24 29 / 7%), rgb(255 255 255 / 6%)),
-    0 1px 2px light-dark(rgb(21 24 29 / 6%), transparent);
-  --overlay-shadow:
-    0 0 0 1px light-dark(rgb(21 24 29 / 8%), rgb(255 255 255 / 9%)),
-    0 12px 32px -12px light-dark(rgb(21 24 29 / 30%), rgb(0 0 0 / 60%));
-  --preview-shadow: 0 0 0 1px rgb(0 0 0 / 8%), 0 12px 32px -12px rgb(0 0 0 / 25%);
-  --backdrop: light-dark(rgb(21 24 29 / 30%), rgb(0 0 0 / 50%));
-}
-
-:root.light {
+:root,
+[data-theme="graphite"] {
   color-scheme: light;
+  --harness-opencode-fill: #cfcecd;
+  --harness-opencode-mark: #211e1e;
+  /* 56px on small screens (room around 44px touch controls), 52px from the md breakpoint.
+     Shared by the sidebar brand row, task tab bar, dock header, product header, and
+     signed-out shell. */
+  --header-height: 3.5rem;
+  /* Themes × mode. These two blocks (`:root`, `.dark`) are Graphite, the default theme; the
+     `data-theme` blocks below override only the palette. Derived tokens (card, sidebar,
+     secondary, status aliases) are declared once here and follow whichever palette is active.
+     `--theme-color` feeds the browser chrome; `colorThemes` in theme-provider.tsx lists them. */
+  --background: oklch(0.96 0.003 270);
+  --foreground: oklch(0.2 0.006 270);
+  --panel: oklch(1 0.0015 270);
+  --popover: oklch(1 0.0015 270);
+  --surface-sunken: oklch(0.955 0.003 270);
+  --surface-raised: oklch(0.945 0.003 270);
+  --accent: oklch(0.94 0.0036 270);
+  --border: oklch(0.915 0.0039 270);
+  --input: oklch(0.88 0.0045 270);
+  --muted-foreground: oklch(0.5 0.0075 270);
+  --faint-foreground: oklch(0.66 0.006 270);
+  --primary-foreground: oklch(1 0.0015 270);
+  --brand: oklch(0.53 0.21 268);
+  --brand-foreground: oklch(0.99 0 0);
+  --ring: color-mix(in oklab, var(--brand) 60%, transparent);
+  --destructive: oklch(0.55 0.19 27);
+  --success: oklch(0.53 0.12 160);
+  --status-warning: oklch(0.555 0.13 65);
+  --status-info: oklch(0.5 0.1 240);
+  --status-pending: oklch(0.5 0.012 260);
+  --status-progress: oklch(0.52 0.08 195);
+  --status-working: oklch(0.53 0.1 220);
+  --status-ready: oklch(0.52 0.17 285);
+  --card: var(--panel);
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  /* Elevation is drawn with half-pixel lines (crisp hairlines on Retina): a 0.5px ring around
+     the surface, a 0.5px lit line on its top edge and a tight drop. Never stack ring-* on them. */
+  --highlight-top: rgb(255 255 255 / 85%);
+  --edge-shadow:
+    inset 0 0.5px 0 0 var(--highlight-top), 0 0 0 0.5px rgb(0 0 0 / 12%), 0 1px 2px rgb(0 0 0 / 6%);
+  --panel-shadow: 0 0 0 0.5px rgb(0 0 0 / 9%), 0 1px 2px rgb(0 0 0 / 4%);
+  /* Selected row/tab/control: one even 1px ring drawn inside the edge, so every side reads
+     the same and no scroll container can clip it. */
+  --plate-shadow: inset 0 0 0 1px rgb(0 0 0 / 9%), 0 1px 1px rgb(0 0 0 / 4%);
+  /* Composer and cards. */
+  --raised-shadow:
+    inset 0 0.5px 0 0 var(--highlight-top), 0 0 0 0.5px rgb(0 0 0 / 12%), 0 1px 2px rgb(0 0 0 / 6%),
+    0 8px 24px -8px rgb(0 0 0 / 12%);
+  /* Menus, popovers and dialogs. */
+  --overlay-shadow:
+    inset 0 0.5px 0 0 var(--highlight-top), 0 0 0 0.5px rgb(0 0 0 / 14%), 0 2px 4px rgb(0 0 0 / 6%),
+    0 16px 40px -12px rgb(0 0 0 / 22%);
+  --floating-shadow: var(--overlay-shadow);
+  /* Filled (brand) button: 0.5px light ring inside the fill plus a top-lit gradient. */
+  --control-highlight:
+    inset 0 0 0 0.5px rgb(255 255 255 / 22%), 0 0 0 0.5px rgb(0 0 0 / 18%),
+    0 1px 2px rgb(0 0 0 / 14%);
+  --control-sheen: linear-gradient(rgb(255 255 255 / 14%), rgb(255 255 255 / 0%));
+  /* Text fields: a sunken well with a hairline rim; hover strengthens the rim. */
+  --inset-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 11%), inset 0 1px 2px rgb(0 0 0 / 5%);
+  --inset-hover-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 20%), inset 0 1px 2px rgb(0 0 0 / 6%);
+  --plate: var(--panel);
+  --track: rgb(0 0 0 / 5%);
+  --track-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 6%);
+  --thumb: var(--panel);
+  --thumb-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 10%), 0 1px 2px rgb(0 0 0 / 8%), 0 6px 14px -8px rgb(0 0 0 / 22%);
+  --glass-background: color-mix(in oklab, var(--panel) 72%, transparent);
+  --overlay-backdrop: rgb(15 15 20 / 32%);
+  --backdrop: var(--overlay-backdrop);
+  --theme-color: #f1f2f4;
+  --primary: var(--foreground);
+  --secondary: var(--surface-sunken);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--surface-sunken);
+  --accent-foreground: var(--foreground);
+  --sidebar: var(--panel);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+  --radius: 0.875rem;
+  --status-success: var(--success);
+  --status-danger: var(--destructive);
+  --status-active: var(--foreground);
+  /* Code tokens reuse the status hues, which already meet 4.5:1 on panel in every palette. */
+  --syntax-keyword: var(--status-ready);
+  --syntax-string: var(--status-success);
+  --syntax-number: var(--status-warning);
+  --syntax-function: var(--status-info);
+  --syntax-type: var(--status-progress);
+  --syntax-comment: var(--muted-foreground);
+  --syntax-deleted: var(--status-danger);
+  --chart-1: oklch(0.872 0.007 219.6);
+  --chart-2: oklch(0.56 0.021 213.5);
+  --chart-3: oklch(0.45 0.017 213.2);
+  --chart-4: oklch(0.378 0.015 216);
+  --chart-5: oklch(0.275 0.011 216.9);
 }
 
-:root.dark {
-  color-scheme: dark;
+@media (min-width: 48rem) {
+  :root {
+    --header-height: 3.25rem;
+  }
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring;
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    @apply font-sans;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
   }
 
   body {
-    @apply bg-background font-sans text-sm text-foreground antialiased;
+    @apply m-0 font-sans antialiased bg-background text-foreground;
+    /* Geist Variable spans 100–900; 450 reads a touch firmer on dark panels. */
+    font-weight: 450;
   }
 
-  code,
-  kbd,
-  samp,
-  pre {
-    @apply font-mono;
+  /* Native search clear buttons keep their behavior but use the muted icon color instead of
+     the browser's own glyph, so every search well reads the same in each theme. */
+  input[type="search"]::-webkit-search-cancel-button {
+    appearance: none;
+    width: 0.875rem;
+    height: 0.875rem;
+    cursor: pointer;
+    background-color: var(--muted-foreground);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  input[type="search"]::-webkit-search-cancel-button:hover {
+    background-color: var(--foreground);
   }
 
-  /* Inline code in prose and step rows sits at 86% of the surrounding text, as in the mock. */
-  :where(p, li, span) > code {
-    font-size: 0.86em;
+  /* Pierre owns the tree's shadow DOM; its public overrides consume our preset. */
+  file-tree-container {
+    color-scheme: inherit;
+    --trees-bg-override: var(--panel);
+    --trees-fg-override: var(--muted-foreground);
+    --trees-fg-muted-override: var(--muted-foreground);
+    --trees-bg-muted-override: color-mix(in oklab, var(--foreground) 5%, transparent);
+    --trees-input-bg-override: var(--background);
+    --trees-border-color-override: var(--border);
+    --trees-accent-override: var(--primary);
+    --trees-focus-ring-color-override: var(--ring);
+    --trees-selected-focused-border-color-override: var(--ring);
+    --trees-selected-bg-override: var(--plate);
+    --trees-selected-fg-override: var(--foreground);
+    --trees-font-family-override: var(--font-sans);
+    --trees-font-size-override: var(--text-ui);
+    --trees-font-weight-semibold-override: var(--font-weight-medium);
+    --trees-border-radius-override: var(--radius-md);
+    --trees-status-added-override: var(--status-success);
+    --trees-status-untracked-override: var(--status-success);
+    --trees-status-modified-override: var(--status-warning);
+    --trees-status-renamed-override: var(--status-warning);
+    --trees-status-deleted-override: var(--status-danger);
+    --trees-status-ignored-override: var(--muted-foreground);
   }
 
-  :focus-visible {
-    outline: 2px solid var(--ring-color, var(--ink));
-    outline-offset: 2px;
+  /* The app shell scrolls in panes, never the page; stop the root rubber band on desktop. */
+  @media (pointer: fine) {
+    html,
+    body {
+      overscroll-behavior: none;
+    }
   }
-}
 
-/* Status mark (DESIGN.md "Status mark"): empty box, a square walking round it, ticked, crossed. */
-[data-slot="status-mark"] {
-  --m: 14px;
-  --c: currentColor;
-  --tick: var(--panel);
-  --st: calc(var(--m) * 0.29);
-  position: relative;
-  display: inline-block;
-  flex: none;
-  width: var(--m);
-  height: var(--m);
-  border: 1.5px solid var(--c);
-  border-radius: var(--radius-mark);
-}
-[data-slot="status-mark"][data-size="sm"] {
-  --m: 12px;
-}
-[data-slot="status-mark"][data-size="brand"] {
-  --m: 18px;
-  border-width: 2px;
-}
-[data-slot="status-mark"][data-size="lg"] {
-  --m: 20px;
-  border-width: 2px;
-}
-[data-slot="status-mark"][data-status="not-started"] {
-  opacity: 0.55;
-}
-[data-slot="status-mark"][data-status="published"] {
-  background: var(--c);
-}
-[data-slot="status-mark"][data-status="published"]::after {
-  content: "";
-  position: absolute;
-  left: calc(var(--m) * 0.245);
-  top: calc(var(--m) * 0.04);
-  width: calc(var(--m) * 0.24);
-  height: calc(var(--m) * 0.47);
-  border: solid var(--tick);
-  border-width: 0 1.6px 1.6px 0;
-  transform: rotate(42deg);
-}
-[data-slot="status-mark"][data-status="working"]::after {
-  content: "";
-  position: absolute;
-  left: calc(var(--m) * 0.1);
-  top: calc(var(--m) * 0.1);
-  width: var(--st);
-  height: var(--st);
-  border-radius: 1px;
-  background: var(--c);
-  animation: status-mark-walk 1.4s steps(1) infinite;
-}
-[data-slot="status-mark"][data-tone="faint"] {
-  --c: var(--faint);
-}
-[data-slot="status-mark"][data-tone="muted"] {
-  --c: var(--muted);
-}
-[data-slot="status-mark"][data-tone="ink"] {
-  --c: var(--ink);
-}
-[data-slot="status-mark"][data-tone="signal"] {
-  --c: var(--signal);
-  --tick: var(--on-signal);
-}
-[data-slot="status-mark"][data-status="limited"] {
-  --c: var(--signal-text);
-  background: var(--c);
-}
-/* Failed is always the danger colour, whatever the tone. */
-[data-slot="status-mark"][data-status="failed"] {
-  --c: var(--danger);
-  background:
-    linear-gradient(45deg, transparent 43%, var(--c) 43% 57%, transparent 57%) center /
-      calc(var(--m) * 0.57) calc(var(--m) * 0.57) no-repeat,
-    linear-gradient(-45deg, transparent 43%, var(--c) 43% 57%, transparent 57%) center /
-      calc(var(--m) * 0.57) calc(var(--m) * 0.57) no-repeat;
-}
-/* The tick is cut out of whatever surface the mark sits on. */
-[data-slot="status-mark"][data-surface="canvas"] {
-  --tick: var(--canvas);
-}
-[data-slot="status-mark"][data-surface="plate"] {
-  --tick: var(--side-plate);
-}
-[data-slot="status-mark"][data-surface="soft"] {
-  --tick: var(--danger-soft);
-}
-@keyframes status-mark-walk {
-  0% {
-    transform: translate(0, 0);
+  /* Inside the app shell the document never scrolls on any pointer: panes scroll, and the
+     page cannot drift under the keyboard. Pages without the shell keep document scroll. */
+  html:has(.h-app-viewport),
+  html:has(.h-app-viewport) body {
+    overflow: hidden;
+    overscroll-behavior: none;
   }
-  25% {
-    transform: translate(var(--st), 0);
+
+  .font-heading {
+    font-feature-settings: "ss01", "cv11";
+    letter-spacing: -0.005em;
   }
-  50% {
-    transform: translate(var(--st), var(--st));
+
+  ::selection {
+    background: color-mix(in oklab, var(--brand) 32%, transparent);
+    color: var(--foreground);
   }
-  75% {
-    transform: translate(0, var(--st));
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 9999px;
+    background-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent);
+    background-clip: padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklch, var(--muted-foreground) 55%, transparent);
   }
 }
 
-/* Running-work label: the text's light sweeps across it. */
+.dark,
+.dark [data-theme="graphite"] {
+  color-scheme: dark;
+  --harness-opencode-fill: #4b4646;
+  --harness-opencode-mark: #f1ecec;
+  /* Graphite dark: near-neutral steps, canvas 14% → panel 18% → sunken 21.5% → hover 24% →
+     popover 25%. Hairlines are translucent white. Derived tokens come from `:root`. */
+  --background: oklch(0.14 0.003 270);
+  --foreground: oklch(0.96 0.0018 270);
+  --panel: oklch(0.18 0.003 270);
+  --popover: oklch(0.25 0.003 270);
+  --surface-sunken: oklch(0.215 0.003 270);
+  --surface-raised: oklch(0.24 0.003 270);
+  --accent: oklch(0.24 0.003 270);
+  --border: rgb(255 255 255 / 8%);
+  --input: rgb(255 255 255 / 12%);
+  --muted-foreground: oklch(0.72 0.0048 270);
+  --faint-foreground: oklch(0.56 0.0042 270);
+  --primary-foreground: oklch(0.14 0.003 270);
+  --brand: oklch(0.57 0.2 268);
+  --brand-foreground: oklch(0.99 0 0);
+  --ring: color-mix(in oklab, var(--brand) 70%, transparent);
+  --destructive: oklch(0.7 0.17 25);
+  --success: oklch(0.75 0.14 160);
+  --status-warning: oklch(0.8 0.13 78);
+  --status-info: oklch(0.75 0.1 240);
+  --status-pending: oklch(0.72 0.01 260);
+  --status-progress: oklch(0.78 0.09 195);
+  --status-working: oklch(0.8 0.11 210);
+  --status-ready: oklch(0.74 0.13 290);
+  /* Same half-pixel recipe as light: 0.5px white ring, a 0.5px lit line above the top edge
+     and a tight dark drop (the OpenCode console's controls). */
+  --highlight-top: rgb(255 255 255 / 10%);
+  --edge-shadow: 0 0 0 0.5px rgb(255 255 255 / 10%), 0 -0.5px 0 0 rgb(255 255 255 / 10%);
+  --panel-shadow: 0 0 0 0.5px rgb(255 255 255 / 8%);
+  --plate-shadow: inset 0 0 0 1px rgb(255 255 255 / 7%);
+  --raised-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 16%), 0 -0.5px 0 0 var(--highlight-top),
+    0 1px 2px rgb(0 0 0 / 40%), 0 10px 28px -10px rgb(0 0 0 / 55%);
+  --overlay-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 18%), 0 -0.5px 0 0 var(--highlight-top),
+    0 2px 4px rgb(0 0 0 / 35%), 0 20px 48px -12px rgb(0 0 0 / 65%);
+  --control-highlight:
+    inset 0 0 0 0.5px rgb(255 255 255 / 22%), 0 0 0 0.5px rgb(0 0 0 / 20%),
+    0 1px 2px rgb(0 0 0 / 30%);
+  --control-sheen: linear-gradient(rgb(255 255 255 / 16%), rgb(255 255 255 / 0%));
+  --inset-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 8%), inset 0 1px 2px rgb(0 0 0 / 30%);
+  --inset-hover-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 15%), inset 0 1px 2px rgb(0 0 0 / 30%);
+  --plate: rgb(255 255 255 / 8%);
+  --track: rgb(0 0 0 / 36%);
+  --track-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 8%), inset 0 1px 2px rgb(0 0 0 / 30%);
+  --thumb: rgb(255 255 255 / 7.5%);
+  --thumb-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 14%), 0 -0.5px 0 0 rgb(255 255 255 / 13%),
+    0 8px 20px -8px rgb(0 0 0 / 70%);
+  --overlay-backdrop: rgb(0 0 0 / 55%);
+  --theme-color: #09090a;
+}
+
+/* Theme palettes, on <html> or on a gallery preview. `.dark` blocks outrank the light ones, and
+   each block defines the full palette; `:root` derives the rest. Contrast (WCAG, on panel): muted
+   text ≥ 4.5:1, status colors ≥ 4.5:1, brand-foreground on brand ≥ 4.5:1. */
+/* Ink: the original blue-black palette, unchanged; its accent is the foreground itself. */
+[data-theme="ink"] {
+  --background: #e8e9ed;
+  --foreground: #17181c;
+  --panel: #ffffff;
+  --popover: oklch(1 0 0);
+  --surface-sunken: #f4f5f7;
+  --surface-raised: #eeeff2;
+  --accent: #eeeff2;
+  --border: #e6e7eb;
+  --input: #d9dbe0;
+  --muted-foreground: #6c6f7a;
+  --faint-foreground: #a2a5ae;
+  --primary-foreground: #ffffff;
+  --brand: var(--foreground);
+  --brand-foreground: #ffffff;
+  --ring: color-mix(in srgb, var(--foreground) 35%, transparent);
+  --destructive: #d4443b;
+  --success: #1c9a68;
+  --status-warning: #c4850f;
+  --status-info: oklch(0.5 0.08 235);
+  --status-pending: oklch(0.5 0.012 264);
+  --status-progress: oklch(0.55 0.08 195);
+  --status-working: #1597b3;
+  --status-ready: #6f5bd9;
+  --theme-color: #e8e9ed;
+}
+.dark[data-theme="ink"],
+.dark [data-theme="ink"] {
+  --background: #07080b;
+  --foreground: #eef0f5;
+  --panel: #0f1015;
+  --popover: var(--panel);
+  --surface-sunken: #171820;
+  --surface-raised: #1e2029;
+  --accent: #1e2029;
+  --border: rgb(255 255 255 / 7%);
+  --input: rgb(255 255 255 / 11%);
+  --muted-foreground: #8a8f9e;
+  --faint-foreground: #5a5f6e;
+  --primary-foreground: #07080b;
+  --brand: var(--foreground);
+  --brand-foreground: #07080b;
+  --ring: color-mix(in srgb, var(--foreground) 35%, transparent);
+  --destructive: #ef6a60;
+  --success: #3fbf8a;
+  --status-warning: #e0a63a;
+  --status-info: oklch(0.74 0.09 235);
+  --status-pending: oklch(0.72 0.012 264);
+  --status-progress: oklch(0.78 0.09 195);
+  --status-working: #5ccfe6;
+  --status-ready: #a596ff;
+  --theme-color: #07080b;
+}
+/* Ember: warm brown-black and warm paper, amber-orange accent. */
+[data-theme="ember"] {
+  --background: oklch(0.955 0.012 70);
+  --foreground: oklch(0.22 0.024 70);
+  --panel: oklch(0.99 0.005 70);
+  --popover: oklch(1 0.005 70);
+  --surface-sunken: oklch(0.94 0.012 70);
+  --surface-raised: oklch(0.93 0.012 70);
+  --accent: oklch(0.925 0.0144 70);
+  --border: oklch(0.9 0.0156 70);
+  --input: oklch(0.86 0.018 70);
+  --muted-foreground: oklch(0.49 0.03 70);
+  --faint-foreground: oklch(0.65 0.024 70);
+  --primary-foreground: oklch(0.99 0.005 70);
+  --brand: oklch(0.55 0.16 45);
+  --brand-foreground: oklch(0.99 0.005 70);
+  --ring: color-mix(in oklab, var(--brand) 60%, transparent);
+  --destructive: oklch(0.55 0.19 27);
+  --success: oklch(0.53 0.12 160);
+  --status-warning: oklch(0.56 0.12 80);
+  --status-info: oklch(0.5 0.1 240);
+  --status-pending: oklch(0.5 0.012 260);
+  --status-progress: oklch(0.52 0.08 195);
+  --status-working: oklch(0.53 0.1 220);
+  --status-ready: oklch(0.52 0.17 285);
+  --theme-color: #f6efe8;
+}
+.dark[data-theme="ember"],
+.dark [data-theme="ember"] {
+  --background: oklch(0.15 0.009 55);
+  --foreground: oklch(0.95 0.012 55);
+  --panel: oklch(0.19 0.009 55);
+  --popover: oklch(0.26 0.009 55);
+  --surface-sunken: oklch(0.225 0.009 55);
+  --surface-raised: oklch(0.25 0.009 55);
+  --accent: oklch(0.25 0.009 55);
+  --border: rgb(255 255 255 / 8%);
+  --input: rgb(255 255 255 / 12%);
+  --muted-foreground: oklch(0.73 0.0144 55);
+  --faint-foreground: oklch(0.57 0.0126 55);
+  --primary-foreground: oklch(0.15 0.009 55);
+  --brand: oklch(0.74 0.15 58);
+  --brand-foreground: oklch(0.2 0.03 50);
+  --ring: color-mix(in oklab, var(--brand) 70%, transparent);
+  --destructive: oklch(0.7 0.17 22);
+  --success: oklch(0.75 0.14 160);
+  --status-warning: oklch(0.82 0.12 90);
+  --status-info: oklch(0.75 0.1 240);
+  --status-pending: oklch(0.72 0.01 260);
+  --status-progress: oklch(0.78 0.09 195);
+  --status-working: oklch(0.8 0.11 210);
+  --status-ready: oklch(0.74 0.13 290);
+  --theme-color: #0e0a08;
+}
+/* Moss: green-grey, sage accent. */
+[data-theme="moss"] {
+  --background: oklch(0.955 0.01 145);
+  --foreground: oklch(0.22 0.02 145);
+  --panel: oklch(0.99 0.004 145);
+  --popover: oklch(1 0.004 145);
+  --surface-sunken: oklch(0.94 0.01 145);
+  --surface-raised: oklch(0.93 0.01 145);
+  --accent: oklch(0.925 0.012 145);
+  --border: oklch(0.9 0.013 145);
+  --input: oklch(0.86 0.015 145);
+  --muted-foreground: oklch(0.49 0.025 145);
+  --faint-foreground: oklch(0.65 0.02 145);
+  --primary-foreground: oklch(0.99 0.004 145);
+  --brand: oklch(0.48 0.09 152);
+  --brand-foreground: oklch(0.99 0.004 145);
+  --ring: color-mix(in oklab, var(--brand) 60%, transparent);
+  --destructive: oklch(0.55 0.19 27);
+  --success: oklch(0.53 0.12 160);
+  --status-warning: oklch(0.555 0.13 65);
+  --status-info: oklch(0.5 0.1 240);
+  --status-pending: oklch(0.5 0.012 260);
+  --status-progress: oklch(0.52 0.08 195);
+  --status-working: oklch(0.53 0.1 220);
+  --status-ready: oklch(0.52 0.17 285);
+  --theme-color: #ecf2ec;
+}
+.dark[data-theme="moss"],
+.dark [data-theme="moss"] {
+  --background: oklch(0.15 0.009 150);
+  --foreground: oklch(0.95 0.01 150);
+  --panel: oklch(0.19 0.009 150);
+  --popover: oklch(0.26 0.009 150);
+  --surface-sunken: oklch(0.225 0.009 150);
+  --surface-raised: oklch(0.25 0.009 150);
+  --accent: oklch(0.25 0.009 150);
+  --border: rgb(255 255 255 / 8%);
+  --input: rgb(255 255 255 / 12%);
+  --muted-foreground: oklch(0.73 0.0144 150);
+  --faint-foreground: oklch(0.57 0.0126 150);
+  --primary-foreground: oklch(0.15 0.009 150);
+  --brand: oklch(0.77 0.1 148);
+  --brand-foreground: oklch(0.2 0.03 150);
+  --ring: color-mix(in oklab, var(--brand) 70%, transparent);
+  --destructive: oklch(0.7 0.17 25);
+  --success: oklch(0.76 0.13 165);
+  --status-warning: oklch(0.8 0.13 78);
+  --status-info: oklch(0.75 0.1 240);
+  --status-pending: oklch(0.72 0.01 260);
+  --status-progress: oklch(0.78 0.09 195);
+  --status-working: oklch(0.8 0.11 210);
+  --status-ready: oklch(0.74 0.13 290);
+  --theme-color: #090c09;
+}
+/* Paper: cream with an ink-blue accent; dark mode is a warm charcoal. */
+[data-theme="paper"] {
+  --background: oklch(0.955 0.018 88);
+  --foreground: oklch(0.25 0.035 262);
+  --panel: oklch(0.985 0.009 88);
+  --popover: oklch(1 0.009 88);
+  --surface-sunken: oklch(0.935 0.018 88);
+  --surface-raised: oklch(0.925 0.018 88);
+  --accent: oklch(0.92 0.0216 88);
+  --border: oklch(0.895 0.0234 88);
+  --input: oklch(0.855 0.027 88);
+  --muted-foreground: oklch(0.48 0.045 88);
+  --faint-foreground: oklch(0.63 0.036 88);
+  --primary-foreground: oklch(0.985 0.009 88);
+  --brand: oklch(0.42 0.13 262);
+  --brand-foreground: oklch(0.99 0.006 90);
+  --ring: color-mix(in oklab, var(--brand) 60%, transparent);
+  --destructive: oklch(0.55 0.19 27);
+  --success: oklch(0.53 0.12 160);
+  --status-warning: oklch(0.555 0.13 65);
+  --status-info: oklch(0.5 0.1 240);
+  --status-pending: oklch(0.5 0.012 260);
+  --status-progress: oklch(0.52 0.08 195);
+  --status-working: oklch(0.53 0.1 220);
+  --status-ready: oklch(0.52 0.17 285);
+  --theme-color: #f5f0e3;
+}
+.dark[data-theme="paper"],
+.dark [data-theme="paper"] {
+  --background: oklch(0.17 0.007 70);
+  --foreground: oklch(0.94 0.012 70);
+  --panel: oklch(0.205 0.007 70);
+  --popover: oklch(0.275 0.007 70);
+  --surface-sunken: oklch(0.24 0.007 70);
+  --surface-raised: oklch(0.265 0.007 70);
+  --accent: oklch(0.265 0.007 70);
+  --border: rgb(255 255 255 / 8%);
+  --input: rgb(255 255 255 / 12%);
+  --muted-foreground: oklch(0.74 0.0112 70);
+  --faint-foreground: oklch(0.58 0.0098 70);
+  --primary-foreground: oklch(0.17 0.007 70);
+  --brand: oklch(0.74 0.1 255);
+  --brand-foreground: oklch(0.2 0.03 260);
+  --ring: color-mix(in oklab, var(--brand) 70%, transparent);
+  --destructive: oklch(0.7 0.17 25);
+  --success: oklch(0.75 0.14 160);
+  --status-warning: oklch(0.8 0.13 78);
+  --status-info: oklch(0.75 0.1 240);
+  --status-pending: oklch(0.72 0.01 260);
+  --status-progress: oklch(0.78 0.09 195);
+  --status-working: oklch(0.8 0.11 210);
+  --status-ready: oklch(0.74 0.13 290);
+  --theme-color: #110f0c;
+}
+/* Mint: the "Floating islands" palette. Cool grey-black with a mint accent; light mode keeps
+   the same accent on neutral white. */
+[data-theme="mint"] {
+  --background: #ececef;
+  --foreground: #18181b;
+  --panel: #ffffff;
+  --popover: #ffffff;
+  --surface-sunken: #f2f2f4;
+  --surface-raised: #ebebee;
+  --accent: #ebebee;
+  --border: rgb(0 0 0 / 8%);
+  --input: rgb(0 0 0 / 12%);
+  --muted-foreground: #5b5b64;
+  --faint-foreground: #8b8b94;
+  --primary-foreground: #ffffff;
+  --brand: #0f8f5a;
+  --brand-foreground: #ffffff;
+  --ring: color-mix(in oklab, var(--brand) 60%, transparent);
+  --destructive: #d33f3f;
+  --success: #0f8f5a;
+  --status-warning: #a86a00;
+  --status-info: #4f5fd6;
+  --status-pending: #6b6b74;
+  --status-progress: #0f8f5a;
+  --status-working: #0f8f5a;
+  --status-ready: #6b55d6;
+  --theme-color: #ececef;
+}
+.dark[data-theme="mint"],
+.dark [data-theme="mint"] {
+  --background: #151518;
+  --foreground: #f1f1f3;
+  --panel: #1d1d21;
+  --popover: #222226;
+  --surface-sunken: #2a2a2f;
+  --surface-raised: #242428;
+  --accent: #26262b;
+  --border: rgb(255 255 255 / 7%);
+  --input: rgb(255 255 255 / 12%);
+  --muted-foreground: #a2a2ab;
+  --faint-foreground: #74747d;
+  --primary-foreground: #151518;
+  --brand: #3fdc98;
+  --brand-foreground: #05140d;
+  --ring: color-mix(in oklab, var(--brand) 70%, transparent);
+  --destructive: #ff6b6b;
+  --success: #3fdc98;
+  --status-warning: #ffc45c;
+  --status-info: #a5b4fc;
+  --status-pending: #a2a2ab;
+  --status-progress: #3fdc98;
+  --status-working: #3fdc98;
+  --status-ready: #a5b4fc;
+  --theme-color: #151518;
+}
+
+/* Pierre's shadow hosts keep syntax colors, but share the workspace canvas and gutter. */
+diffs-container {
+  --diffs-bg: var(--panel);
+  /* Collapsed-context rows sit on the panel as muted text, not a filled band. */
+  --diffs-bg-separator-override: transparent;
+  --diffs-fg: var(--foreground);
+  --diffs-fg-number-override: var(--muted-foreground);
+  background-color: var(--panel);
+  color: var(--foreground);
+}
+
+/* One chip treatment for editor mentions and attachment chips. Sizes are relative to the
+   surrounding text (as in T3 Code) so chips sit on the line instead of stretching it. */
+.composer-chip {
+  --chip-accent: var(--muted-foreground);
+  display: inline-flex;
+  max-width: min(20rem, 100%);
+  height: 1.5em;
+  align-items: center;
+  gap: 0.33em;
+  padding-inline: 0.45em;
+  /* Borderless tint (October redesign); the transparent border keeps dashed states aligned. */
+  border: 1px solid transparent;
+  border-radius: 0.4em;
+  background: color-mix(in oklab, var(--chip-accent) 12%, var(--surface-sunken));
+  color: color-mix(in oklab, var(--chip-accent) 70%, var(--foreground));
+  font-size: 0.86em;
+  font-weight: 500;
+  line-height: 1;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.composer-editor.ProseMirror .composer-chip {
+  /* Outrank Tiptap's contenteditable=false whitespace reset. */
+  white-space: nowrap;
+}
+.composer-chip svg {
+  display: block;
+  width: 1.17em;
+  height: 1.17em;
+  flex-shrink: 0;
+  color: var(--chip-accent);
+}
+.composer-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-chip-meta {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.composer-chip-action {
+  display: inline-flex;
+  width: 1.25em;
+  height: 1.25em;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  margin-inline-end: -0.2em;
+  border-radius: 0.3em;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .composer-chip-action:hover {
+    background: color-mix(in oklab, var(--chip-accent) 18%, transparent);
+    color: var(--foreground);
+  }
+}
+.composer-chip-action:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+.composer-chip-action svg {
+  width: 0.95em;
+  height: 0.95em;
+  color: currentColor;
+}
+.composer-chip[data-kind="file"],
+.composer-chip[data-kind="upload"],
+.composer-chip[data-kind="code"] {
+  --chip-accent: var(--status-info);
+}
+.composer-chip[data-kind="skill"] {
+  --chip-accent: var(--status-progress);
+}
+.composer-chip[data-kind="task"] {
+  --chip-accent: var(--status-ready);
+}
+.composer-chip[data-kind="quote"] {
+  --chip-accent: var(--status-info);
+}
+.composer-chip[data-kind="terminal"] {
+  --chip-accent: var(--status-working);
+}
+.composer-chip[data-kind="pull_request"][data-state="open"] {
+  --chip-accent: var(--status-ready);
+}
+.composer-chip[data-kind="pull_request"][data-state="merged"] {
+  --chip-accent: var(--status-info);
+}
+.composer-chip[data-kind="pull_request"][data-state="closed"],
+.composer-chip[data-failed] {
+  --chip-accent: var(--status-danger);
+}
+.composer-chip[data-unavailable],
+.composer-chip[data-pending] {
+  border-color: color-mix(in oklab, var(--chip-accent) 30%, var(--border));
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+/* Running work: the label's light sweeps left to right instead of a spinner beside it. */
 [data-slot="shimmer"] {
-  background: linear-gradient(90deg, var(--muted) 35%, var(--ink) 50%, var(--muted) 65%) 0 0 / 250%
-    100%;
+  background-image: linear-gradient(
+    90deg,
+    var(--muted-foreground) 0%,
+    var(--muted-foreground) 38%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 62%,
+    var(--muted-foreground) 100%
+  );
+  background-size: 200% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
   animation: shimmer-sweep 1.8s linear infinite;
 }
 @keyframes shimmer-sweep {
+  from {
+    background-position: 150% 0;
+  }
   to {
-    background-position: -250% 0;
+    background-position: -50% 0;
   }
 }
-
 @media (prefers-reduced-motion: reduce) {
-  [data-slot="status-mark"][data-status="working"]::after,
   [data-slot="shimmer"] {
     animation: none;
-  }
-  [data-slot="shimmer"] {
     background: none;
-    color: var(--muted);
+    color: var(--muted-foreground);
+  }
+}
+[data-slot="dictation-dock"] {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 3);
+  min-width: 0;
+  margin: calc(var(--spacing) * 2) calc(var(--spacing) * -3) calc(var(--spacing) * -2);
+  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
+  border-radius: 0 0 var(--radius-3xl) var(--radius-3xl);
+  background: var(--surface-sunken);
+  color: var(--foreground);
+}
+[data-slot="dictation-state"] {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui--line-height);
+}
+[data-slot="dictation-state"] [role="timer"] {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+[data-slot="dictation-waveform"] {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: calc(var(--spacing) * 8);
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--spacing) / 2);
+  overflow: hidden;
+}
+[data-slot="dictation-waveform"] > span {
+  flex: 1;
+  min-width: 0;
+  max-width: var(--spacing);
+  height: 100%;
+  border-radius: var(--radius-sm);
+  background: currentColor;
+  transform: scaleY(0.08);
+}
+@container composer (max-width: 28rem) {
+  [data-slot="dictation-waveform"] > span:nth-child(even) {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="dictation-waveform"] > span {
+    transition: transform 100ms linear;
+  }
+}
+.composer-file-icon {
+  color: var(--muted-foreground);
+}
+.composer-file-icon[data-icon-token="typescript"],
+.composer-file-icon[data-icon-token="react"] {
+  color: var(--status-info);
+}
+.composer-file-icon[data-icon-token="javascript"],
+.composer-file-icon[data-icon-token="json"] {
+  color: var(--status-warning);
+}
+.composer-file-icon[data-icon-token="npm"] {
+  color: var(--status-danger);
+}
+.composer-file-icon[data-icon-token="python"],
+.composer-file-icon[data-icon-token="rust"] {
+  color: var(--status-progress);
+}
+
+/* Scrollable strips (sidebar filter tabs, thread tab bar) fade at the edge that has more to
+   scroll to. Driven by the strip's own scroll position; nothing fades when everything fits
+   or where scroll timelines are unsupported. */
+@property --scroll-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scroll-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes scroll-fade-x {
+  from {
+    --scroll-fade-start: 0px;
+    --scroll-fade-end: 20px;
+  }
+  8%,
+  92% {
+    --scroll-fade-start: 20px;
+    --scroll-fade-end: 20px;
+  }
+  to {
+    --scroll-fade-start: 20px;
+    --scroll-fade-end: 0px;
+  }
+}
+@utility scroll-fade-x {
+  @supports (animation-timeline: scroll()) {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 var(--scroll-fade-start),
+      #000 calc(100% - var(--scroll-fade-end)),
+      transparent
+    );
+    animation: scroll-fade-x linear both;
+    animation-timeline: scroll(self inline);
   }
 }

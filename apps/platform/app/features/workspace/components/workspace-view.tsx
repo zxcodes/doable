@@ -105,12 +105,7 @@ function ThreadBar({
       ) : null}
       <span className="flex-1" />
       {project?.repository ? (
-        <Button
-          asChild
-          variant="ghost"
-          size="chip"
-          className="min-w-0 flex-[0_8_auto] max-md:hidden"
-        >
+        <Button asChild variant="ghost" size="xs" className="min-w-0 flex-[0_8_auto] max-md:hidden">
           <a href={`https://github.com/${project.repository}`} target="_blank" rel="noreferrer">
             <HugeiconsIcon icon={GithubIcon} strokeWidth={1.75} />
             <span className="truncate font-mono text-code">{project.repository.split("/")[1]}</span>
@@ -118,7 +113,7 @@ function ThreadBar({
         </Button>
       ) : null}
       {project ? (
-        <Button variant="outline" size="chip" className="md:hidden" onClick={onShowDock}>
+        <Button variant="outline" size="xs" className="md:hidden" onClick={onShowDock}>
           Preview
         </Button>
       ) : null}

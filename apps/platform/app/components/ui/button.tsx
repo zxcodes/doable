@@ -4,36 +4,83 @@ import * as React from "react";
 
 import { cn } from "@/lib/utils";
 
-// Look A controls (DESIGN.md "Controls"). One signal: `signal` is send, nothing else.
+// An open popup trigger (menu, popover: aria-haspopup) keeps its hover fill while open.
+// Disclosures (diff file headers, expanders) only toggle aria-expanded and stay unfilled.
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 cursor-pointer items-center justify-center rounded-control whitespace-nowrap transition-[color,background-color,box-shadow,opacity,scale] duration-150 ease-out outline-none select-none active:duration-75 motion-safe:active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 aria-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border border-transparent text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow,opacity,scale] duration-150 ease-out outline-none select-none active:duration-75 motion-safe:active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-disabled:opacity-50 aria-invalid:ring-2 aria-invalid:ring-destructive/30 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
-        /** Ink fill: the primary action of a card (Try again) and Stop. */
-        default: "bg-primary font-semibold text-primary-foreground hover:opacity-90",
-        /** Hairline on the panel: secondary card actions (Show build log). */
-        outline: "bg-panel font-semibold text-foreground shadow-hairline hover:bg-surface-sunken",
-        /** Quiet controls on any surface: icon buttons and header chips. */
+        default:
+          "bg-brand bg-(image:--control-sheen) text-brand-foreground shadow-control hover:brightness-105",
+        outline:
+          "bg-foreground/6 text-foreground shadow-highlight hover:bg-foreground/10 aria-expanded:[&[aria-haspopup]]:bg-foreground/10",
+        secondary:
+          "bg-secondary text-secondary-foreground shadow-highlight hover:bg-foreground/8 aria-expanded:[&[aria-haspopup]]:bg-foreground/8",
+        search:
+          "justify-start bg-surface-sunken font-normal text-muted-foreground shadow-inset hover:bg-foreground/8 hover:text-foreground",
         ghost:
-          "text-muted-foreground hover:bg-sidebar-hover hover:text-foreground aria-expanded:[&[aria-haspopup]]:bg-sidebar-hover aria-expanded:[&[aria-haspopup]]:text-foreground",
-        /** The raised plate on the canvas (New thread). */
-        plate: "justify-start bg-sidebar-plate font-semibold text-foreground shadow-panel",
-        /** The orange signal. Send only. */
-        signal: "bg-brand text-brand-foreground hover:brightness-105 [&_svg]:stroke-2",
+          "text-muted-foreground hover:bg-foreground/5 hover:text-foreground active:bg-foreground/8 aria-expanded:[&[aria-haspopup]]:bg-foreground/5 aria-expanded:[&[aria-haspopup]]:text-foreground aria-pressed:bg-plate aria-pressed:text-foreground aria-pressed:shadow-plate",
+        destructive:
+          "bg-destructive/10 text-destructive hover:bg-destructive/15 focus-visible:ring-destructive/30",
+        link: "justify-start text-primary hover:text-primary/70",
+        "warning-link": "justify-start text-warning hover:text-warning/75",
+        // Over the new-chat wallpaper only; the frosted fill follows the wallpaper's settings.
+        // Hover tints an overlay so the frosted fill stays.
+        glass:
+          "glass relative isolate text-foreground shadow-raised before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:transition-colors before:duration-150 hover:before:bg-foreground/5 aria-expanded:before:bg-foreground/5",
       },
       size: {
-        default: "h-7.5 gap-1.5 px-3 text-ui",
-        /** Header and composer chips. */
-        chip: "h-7 gap-1.5 px-2.25 text-xs",
-        /** Sidebar row-sized action. */
-        row: "h-8.5 gap-2 px-2.5 text-sm",
-        /** The full-width action of the sign-in and blocked cards. */
-        gate: "mt-5.5 h-9.5 w-full gap-2 px-4 text-sm",
-        icon: "size-8",
-        "icon-sm": "size-7",
+        choice:
+          "h-auto min-h-9 max-md:min-h-11 justify-start gap-2 rounded-lg px-3 py-2 text-left whitespace-normal",
+        inline: "h-auto gap-1 p-0 text-ui align-baseline",
+        /** A square-ish action in a grid of quick actions: icon above a short label. */
+        tile: "h-auto min-h-13 flex-1 flex-col gap-1 rounded-lg px-2 py-2 text-xs max-md:min-h-14",
+        "icon-touch": "size-11 md:size-8",
+        "sidebar-search":
+          "h-11 md:h-8.5 gap-2 pl-2.5 pr-1.5 font-normal [&_svg:not([class*='size-'])]:size-3.5",
+        default:
+          "h-9 max-md:min-h-11 gap-1.5 px-3 has-data-[icon=inline-end]:pr-2.5 has-data-[icon=inline-start]:pl-2.5",
+        xs: "h-6 max-md:min-h-11 gap-1 rounded-md px-2.5 text-xs has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-8 max-md:min-h-11 gap-1 px-3 text-ui has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+        lg: "h-10 max-md:min-h-11 gap-1.5 px-4 has-data-[icon=inline-end]:pr-3 has-data-[icon=inline-start]:pl-3",
+        gate: "mt-5 h-10 min-h-11 w-full gap-2 px-4",
+        icon: "size-9 max-md:size-11",
+        "icon-xs": "size-6 max-md:size-11 rounded-md [&_svg:not([class*='size-'])]:size-3",
+        "icon-sm": "size-8 max-md:size-11",
+        "icon-compact":
+          "relative size-8 max-md:after:absolute max-md:after:top-1/2 max-md:after:left-1/2 max-md:after:size-11 max-md:after:-translate-1/2 max-md:after:content-['']",
+        "icon-lg": "size-10 max-md:size-11",
+        /** Small control over media (thumbnail remove); the hit area stays touch sized. */
+        "icon-overlay":
+          "relative size-5 rounded-full shadow-float [&_svg:not([class*='size-'])]:size-3 after:absolute after:top-1/2 after:left-1/2 after:size-8 after:-translate-1/2 after:content-[''] max-md:after:size-11",
       },
     },
+    compoundVariants: [
+      {
+        variant: ["link", "warning-link"],
+        className: "px-0 has-data-[icon=inline-end]:pr-0 has-data-[icon=inline-start]:pl-0",
+      },
+      {
+        variant: "warning-link",
+        size: "xs",
+        className: "[&_svg:not([class*='size-'])]:size-4",
+      },
+      {
+        variant: ["link", "warning-link"],
+        size: "inline",
+        className: "underline",
+      },
+      // Text links and inline buttons sit in running text; shrinking them would shift the line.
+      {
+        variant: ["link", "warning-link"],
+        className: "motion-safe:active:scale-100",
+      },
+      {
+        size: "inline",
+        className: "motion-safe:active:scale-100",
+      },
+    ],
     defaultVariants: {
       variant: "default",
       size: "default",

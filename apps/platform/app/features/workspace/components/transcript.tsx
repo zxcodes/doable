@@ -41,7 +41,7 @@ export function TranscriptStart({ onIdea }: { onIdea: (idea: string) => void }) 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto px-3.5 pt-4.5 pb-2 md:px-5.5 md:pt-6.5">
       <div className={`${column} my-auto flex flex-col pb-12`}>
-        <h3 className="text-display font-semibold">What should we build?</h3>
+        <h3 className="text-2xl font-semibold">What should we build?</h3>
         <p className="mt-2.5 max-w-[46ch] text-sm text-muted-foreground">
           Describe an app. The agent writes it, runs it in its own sandbox and shows it to you while
           it works.
@@ -51,7 +51,7 @@ export function TranscriptStart({ onIdea }: { onIdea: (idea: string) => void }) 
             <li key={idea} className="border-b">
               <button
                 type="button"
-                className="flex min-h-11 w-full cursor-pointer items-center gap-2.5 px-0.5 py-2 text-left outline-none hover:text-brand-text focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex min-h-11 w-full cursor-pointer items-center gap-2.5 px-0.5 py-2 text-left outline-none hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => onIdea(idea)}
               >
                 <HugeiconsIcon
@@ -74,7 +74,7 @@ export function TranscriptSkeleton() {
   return (
     <div className="min-h-0 flex-1 overflow-hidden px-3.5 pt-4.5 md:px-5.5 md:pt-6.5" aria-busy>
       <div className={column}>
-        <Skeleton className="ml-auto h-10 w-[58%] rounded-bubble" />
+        <Skeleton className="ml-auto h-10 w-[58%] rounded-xl" />
         <Skeleton className="mt-5.5 h-3 w-[92%]" />
         <Skeleton className="mt-3 h-3 w-[84%]" />
         <Skeleton className="mt-3 h-3 w-[40%]" />
@@ -86,7 +86,7 @@ export function TranscriptSkeleton() {
 
 function Prose({ text }: { text: string }) {
   return (
-    <div className="flex max-w-[62ch] min-w-0 flex-col gap-3 text-prose wrap-anywhere [&_a]:underline [&_ol]:list-decimal [&_ol]:pl-6 [&_pre]:overflow-auto [&_ul]:list-disc [&_ul]:pl-6">
+    <div className="flex max-w-[62ch] min-w-0 flex-col gap-3 text-base leading-relaxed wrap-anywhere [&_a]:underline [&_ol]:list-decimal [&_ol]:pl-6 [&_pre]:overflow-auto [&_ul]:list-disc [&_ul]:pl-6">
       <Markdown skipHtml disallowedElements={["img"]}>
         {text}
       </Markdown>
@@ -153,7 +153,7 @@ function Step({ step }: { step: TurnStep }) {
             <Button
               type="button"
               variant="ghost"
-              size="chip"
+              size="xs"
               onClick={() => void navigator.clipboard.writeText(detail).catch(() => undefined)}
             >
               Copy
@@ -258,7 +258,7 @@ function findPush(turns: ChatTurn[], repository?: string, sha?: string) {
 function RepositoryCard({ repository, sha }: { repository: string; sha: string }) {
   const url = `https://github.com/${repository}`;
   return (
-    <div className="flex min-w-0 items-start gap-2.5 rounded-control bg-card px-3 py-2.5 shadow-hairline">
+    <div className="flex min-w-0 items-start gap-2.5 rounded-control bg-card px-3 py-2.5 shadow-panel">
       <HugeiconsIcon icon={GithubIcon} strokeWidth={1.75} className="mt-0.5 size-4 shrink-0" />
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -331,7 +331,7 @@ function TurnContent({
           <StatusMark status="failed" size="sm" />
           <p className="min-w-0 flex-1 wrap-anywhere">{outcome.text}</p>
           {retry ? (
-            <Button type="button" variant="outline" size="chip" onClick={retry}>
+            <Button type="button" variant="outline" size="xs" onClick={retry}>
               Try again
             </Button>
           ) : null}

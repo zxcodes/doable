@@ -23,7 +23,7 @@ export function WorkspaceShell({
         <div className="flex w-sidebar flex-none max-md:hidden">
           <AppSidebar {...sidebar} />
         </div>
-        <main className="flex min-w-0 flex-1 overflow-hidden bg-panel md:my-2 md:mr-2 md:rounded-panel md:shadow-panel">
+        <main className="flex min-w-0 flex-1 overflow-hidden bg-panel md:my-2 md:mr-2 md:rounded-2xl md:shadow-panel">
           {children}
         </main>
         <Sheet open={threadsOpen} onOpenChange={setThreadsOpen}>
