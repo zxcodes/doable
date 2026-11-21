@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { WorkspaceView } from "@/features/workspace/components/workspace-view";
-import { useDelivery, useSendPending, useSendPrompt } from "@/features/workspace/send";
+import { useSendPrompt } from "@/features/workspace/send";
 
 export const Route = createFileRoute("/_authenticated/_workspace/")({
   component: NewThread,
@@ -10,14 +10,18 @@ export const Route = createFileRoute("/_authenticated/_workspace/")({
 
 function NewThread() {
   const send = useSendPrompt();
-  const sending = useSendPending();
-  const delivery = useDelivery();
   return (
     <WorkspaceView
       project={null}
       loading={false}
-      delivery={delivery}
-      onSend={sending ? undefined : (input, onSuccess) => send.mutate(input, { onSuccess })}
+      delivery={
+        send.error && send.variables
+          ? { ...send.variables.submission, state: "failed", error: send.error.message }
+          : undefined
+      }
+      onLaunch={
+        send.isPending ? undefined : (submission, from) => send.mutate({ submission, from })
+      }
     />
   );
 }

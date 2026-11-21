@@ -8,7 +8,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Link } from "@tanstack/react-router";
-import { useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePanelRef } from "react-resizable-panels";
 
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,7 @@ import type { ChatTurn, ComposerSubmission } from "../chat";
 import { threadStatus, type ProjectStatus, type ProjectView } from "../model";
 import { useWorkspaceShell } from "../shell-context";
 import { Composer } from "./composer";
+import { NewTaskBackdrop } from "./new-task-backdrop";
 import { TaskMenu } from "./task-menu";
 import { Transcript, TranscriptSkeleton, TranscriptStart, type Delivery } from "./transcript";
 import { Workbench } from "./workbench";
@@ -65,6 +66,9 @@ type WorkspaceViewProps = {
   turns?: ChatTurn[];
   /** The transcript and workbench are still loading. */
   loading: boolean;
+  starting?: boolean;
+  composerFrom?: { left: number; top: number };
+  onLaunch?: (input: ComposerSubmission, from?: { left: number; top: number }) => void;
   delivery?: Delivery;
   queued?: string | null;
   queueError?: string;
@@ -219,14 +223,15 @@ function ThreadTranscript({
   project,
   turns = [],
   loading,
+  starting,
   delivery,
   error,
   queued,
   onSend,
   onIdea,
 }: WorkspaceViewProps & { onIdea: (idea: string) => void }) {
-  if (loading) return <TranscriptSkeleton />;
-  if (!turns.length && !delivery && !error) return <TranscriptStart onIdea={onIdea} />;
+  if (loading && !starting && !delivery) return <TranscriptSkeleton />;
+  if (!turns.length && !delivery && !error && !starting) return <TranscriptStart onIdea={onIdea} />;
   return (
     <Transcript
       turns={turns}
@@ -234,6 +239,7 @@ function ThreadTranscript({
       repositorySha={project?.repositorySha}
       limit={journalPhase(turns.at(-1), project) === "limited" ? project?.limit : undefined}
       delivery={delivery}
+      starting={starting}
       error={error}
       onRetry={onSend && queued == null ? (input) => onSend(input, () => {}) : undefined}
       onAnswer={onSend && queued == null ? (input) => onSend(input, () => {}) : undefined}
@@ -241,19 +247,71 @@ function ThreadTranscript({
   );
 }
 
-/**
- * The inset panel (DESIGN.md "Shell"): conversation on the left, the workbench on the right,
- * split by a hairline. On phones one of the two fills the panel.
- */
+function useComposerPlacement(composerFrom: WorkspaceViewProps["composerFrom"]) {
+  const placement = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = placement.current;
+    if (!element || !composerFrom || window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+      return;
+    const end = element.getBoundingClientRect();
+    const animation = element.animate(
+      [
+        {
+          transform: `translate(${composerFrom.left - end.left}px, ${composerFrom.top - end.top}px)`,
+        },
+        { transform: "translate(0, 0)" },
+      ],
+      { duration: 250, easing: getComputedStyle(element).getPropertyValue("--ease-out").trim() },
+    );
+    return () => animation.cancel();
+  }, [composerFrom]);
+  return placement;
+}
+
+function WorkspaceComposer({
+  props,
+  ideaDraft,
+  latest,
+}: {
+  props: WorkspaceViewProps;
+  ideaDraft: string | null;
+  latest: ChatTurn | undefined;
+}) {
+  const { project, onLaunch } = props;
+  const placement = useComposerPlacement(props.composerFrom);
+  return (
+    <div ref={placement} className="shrink-0">
+      <Composer
+        key={ideaDraft ?? ""}
+        initialDraft={ideaDraft ?? ""}
+        placeholder={project ? "Message the agent." : "Describe the app you want."}
+        busy={!!latest && !latest.outcome}
+        currentModel={latest?.model ?? props.delivery?.model}
+        currentEffort={latest?.effort ?? props.delivery?.effort}
+        queued={props.queued}
+        queueError={props.queueError}
+        onSend={
+          onLaunch
+            ? (input) => onLaunch(input, placement.current?.getBoundingClientRect())
+            : props.onSend
+        }
+        onStop={props.onStop}
+        onEdit={props.onEdit}
+        onRemove={props.onRemove}
+      />
+    </div>
+  );
+}
+
+/** The inset panel: conversation on the left, workbench on the right. */
 export function WorkspaceView(props: WorkspaceViewProps) {
   const { project } = props;
   const [pane, setPane] = useState<"chat" | "dock">("chat");
   const dock = useDock(project?.id);
   const [ideaDraft, setIdeaDraft] = useState<string | null>(null);
   const latest = props.turns?.at(-1);
-  const busy = !!latest && !latest.outcome;
   const phase = journalPhase(latest, project);
-
+  const composer = <WorkspaceComposer props={props} ideaDraft={ideaDraft} latest={latest} />;
   const conversation = (
     <section
       aria-label="Conversation"
@@ -268,21 +326,18 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         onShowDock={() => setPane("dock")}
         onShip={shipAction(props, latest, phase)}
       />
-      <ThreadTranscript {...props} onIdea={setIdeaDraft} />
-      <Composer
-        key={ideaDraft ?? ""}
-        initialDraft={ideaDraft ?? ""}
-        placeholder={project ? "Message the agent." : "Describe the app you want."}
-        busy={busy}
-        currentModel={latest?.model}
-        currentEffort={latest?.effort}
-        queued={props.queued}
-        queueError={props.queueError}
-        onSend={props.onSend}
-        onStop={props.onStop}
-        onEdit={props.onEdit}
-        onRemove={props.onRemove}
-      />
+      {!project && !props.loading ? (
+        <NewTaskBackdrop
+          opening={props.delivery && <ThreadTranscript {...props} onIdea={setIdeaDraft} />}
+        >
+          {composer}
+        </NewTaskBackdrop>
+      ) : (
+        <>
+          <ThreadTranscript {...props} onIdea={setIdeaDraft} />
+          {composer}
+        </>
+      )}
     </section>
   );
   if (!project) return conversation;

@@ -59,6 +59,21 @@ export type ChatAction =
 
 const chatUrl = (projectId: string) => `/api/projects/${projectId}/chat`;
 
+export async function waitForChat(projectId: string) {
+  const signal = AbortSignal.timeout(180_000);
+  while (!signal.aborted) {
+    const response = await fetch(chatUrl(projectId), {
+      method: "HEAD",
+      cache: "no-store",
+      signal,
+    }).catch(() => null);
+    if (response?.status === 204) return;
+    if (response?.status !== 202) break;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  throw new Error("The workspace did not become ready. Your message was not sent.");
+}
+
 export async function postChatAction(projectId: string, action: ChatAction) {
   const body = JSON.stringify(action);
   if (new TextEncoder().encode(body).byteLength > 16_000) throw new Error("Message is too long.");
@@ -186,7 +201,7 @@ function subscribeChat(client: QueryClient, projectId: string) {
   };
 }
 
-export function useProjectChat(projectId: string) {
+export function useProjectChat(projectId: string, starting: boolean) {
   const client = useQueryClient();
   const { data: snapshot } = useQuery({
     queryKey: ["project-chat", projectId],
@@ -198,6 +213,8 @@ export function useProjectChat(projectId: string) {
     retry: false,
   });
 
-  useEffect(() => subscribeChat(client, projectId), [client, projectId]);
+  useEffect(() => {
+    if (!starting) return subscribeChat(client, projectId);
+  }, [client, projectId, starting]);
   return { ...snapshot, action };
 }

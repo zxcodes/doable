@@ -1,7 +1,15 @@
-export type ProjectStatus = "not-started" | "working" | "ready" | "stopped" | "failed" | "limited";
+export type ProjectStatus =
+  | "not-started"
+  | "starting"
+  | "working"
+  | "ready"
+  | "stopped"
+  | "failed"
+  | "limited";
 
 export const threadStatus = {
   "not-started": { status: "not-started", label: "Not started" },
+  starting: { status: "working", label: "Starting workspace" },
   working: { status: "working", label: "Working" },
   ready: { status: "published", label: "Ready to review" },
   stopped: { status: "published", label: "Ready to review" },

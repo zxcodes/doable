@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/message-scroller";
 import { Shimmer } from "@/components/ui/shimmer";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { StatusMark } from "@/components/ui/status-mark";
 import {
   ToolStep,
@@ -409,9 +410,48 @@ function TurnContent({
   );
 }
 
-export type Delivery =
-  | { prompt: string; state: "sending" }
-  | { prompt: string; state: "failed"; error: string };
+export type Delivery = ComposerSubmission &
+  ({ state: "sending" } | { state: "failed"; error: string });
+
+function OwnerMessage({ prompt, attachments }: ComposerSubmission) {
+  return (
+    <Message align="end">
+      <MessageContent>
+        {attachments?.length ? (
+          <div
+            className="flex max-w-full flex-wrap justify-end gap-2"
+            aria-label="Sent attachments"
+          >
+            {attachments.map((file) => (
+              <Attachment key={file.id} size="xs">
+                <AttachmentMedia>
+                  <HugeiconsIcon icon={Attachment01Icon} strokeWidth={1.75} />
+                </AttachmentMedia>
+                <span
+                  data-slot="attachment-content"
+                  className="max-w-48 truncate"
+                  title={file.name}
+                >
+                  {file.name}
+                </span>
+              </Attachment>
+            ))}
+          </div>
+        ) : null}
+        {prompt ? (
+          <>
+            <Bubble align="end">
+              <BubbleContent>{prompt}</BubbleContent>
+            </Bubble>
+            <MessageActions>
+              <CopyButton value={prompt} label="Copy message" tooltip />
+            </MessageActions>
+          </>
+        ) : null}
+      </MessageContent>
+    </Message>
+  );
+}
 
 function ProviderLimitNotice({ until }: { until: string }) {
   return (
@@ -434,6 +474,7 @@ export function Transcript({
   repositorySha,
   limit,
   delivery,
+  starting,
   onRetry,
   onAnswer,
   error,
@@ -443,6 +484,7 @@ export function Transcript({
   repositorySha?: string;
   limit?: ProjectView["limit"];
   delivery?: Delivery;
+  starting?: boolean;
   onRetry?: (input: ComposerSubmission) => void;
   onAnswer?: (input: ComposerSubmission) => void;
   error?: string;
@@ -462,41 +504,7 @@ export function Transcript({
                   scrollAnchor={last && !delivery}
                 >
                   <article className={column}>
-                    <Message align="end">
-                      <MessageContent>
-                        {turn.attachments?.length ? (
-                          <div
-                            className="flex max-w-full flex-wrap justify-end gap-2"
-                            aria-label="Sent attachments"
-                          >
-                            {turn.attachments.map((file) => (
-                              <Attachment key={file.id} size="xs">
-                                <AttachmentMedia>
-                                  <HugeiconsIcon icon={Attachment01Icon} strokeWidth={1.75} />
-                                </AttachmentMedia>
-                                <span
-                                  data-slot="attachment-content"
-                                  className="max-w-48 truncate"
-                                  title={file.name}
-                                >
-                                  {file.name}
-                                </span>
-                              </Attachment>
-                            ))}
-                          </div>
-                        ) : null}
-                        {turn.prompt ? (
-                          <>
-                            <Bubble align="end">
-                              <BubbleContent>{turn.prompt}</BubbleContent>
-                            </Bubble>
-                            <MessageActions>
-                              <CopyButton value={turn.prompt} label="Copy message" tooltip />
-                            </MessageActions>
-                          </>
-                        ) : null}
-                      </MessageContent>
-                    </Message>
+                    <OwnerMessage {...turn} />
                     <TurnContent
                       turn={turn}
                       onAnswer={
@@ -521,22 +529,24 @@ export function Transcript({
             {delivery ? (
               <MessageScrollerItem messageId="delivery" scrollAnchor>
                 <article className={`${column} flex flex-col gap-1.5`}>
-                  <Message align="end">
-                    <Bubble align="end">
-                      <BubbleContent>{delivery.prompt}</BubbleContent>
-                    </Bubble>
-                  </Message>
-                  {delivery.state === "sending" ? (
-                    <span className="self-end text-xs">
-                      <Shimmer>Sending</Shimmer>
-                    </span>
-                  ) : (
+                  <OwnerMessage {...delivery} />
+                  {delivery.state === "failed" ? (
                     <p role="alert" className="self-end text-right text-xs text-destructive">
                       {delivery.error}
                     </p>
-                  )}
+                  ) : !starting ? (
+                    <span className="self-end text-xs">
+                      <Shimmer>Sending</Shimmer>
+                    </span>
+                  ) : null}
                 </article>
               </MessageScrollerItem>
+            ) : null}
+            {starting ? (
+              <div className={`${column} flex h-6 items-center justify-start gap-2.5`}>
+                <Spinner variant="dot" aria-label="Starting workspace" />
+                <Shimmer>Starting workspace</Shimmer>
+              </div>
             ) : null}
             {error ? (
               <p role="alert" className={`${column} text-ui text-destructive`}>
