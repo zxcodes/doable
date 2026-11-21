@@ -31,6 +31,7 @@ docker image inspect "$dynamo_image" >/dev/null || fail "Pull $dynamo_image firs
 mkdir -p "$state"
 if [[ ! -s $state/chat-session ]]; then uuidgen | tr '[:upper:]' '[:lower:]' > "$state/chat-session"; fi
 if [[ ! -s $state/chat-authority ]]; then (umask 077; openssl rand -hex 32 > "$state/chat-authority"); fi
+if [[ ! -s $state/sandbox-secret ]]; then (umask 077; openssl rand -hex 32 > "$state/sandbox-secret"); fi
 if [[ ! -s $state/auth-secret ]]; then (umask 077; openssl rand -hex 32 > "$state/auth-secret"); fi
 session=$(cat "$state/chat-session")
 [[ $session =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || fail 'Invalid local session UUID'
@@ -78,6 +79,8 @@ preview="http://localhost:${preview_port##*:}"
 export DOABLE_LOCAL_SESSION_ID=$session DOABLE_LOCAL_PREVIEW_ORIGIN=$preview
 runtime="http://$(docker port "$chat" 8080/tcp)"
 export DOABLE_CHAT_URL=$runtime
+export DOABLE_LOCAL_IMAGE=$image DOABLE_LOCAL_TOKEN_FILE=$token DOABLE_LOCAL_SANDBOX_SECRET
+DOABLE_LOCAL_SANDBOX_SECRET=$(cat "$state/sandbox-secret")
 export DOABLE_PROJECTS_TABLE=$name-projects DOABLE_TURNS_TABLE=$name-turns
 ddb() { aws --no-cli-pager --cli-connect-timeout 2 --cli-read-timeout 2 --endpoint-url "$AWS_ENDPOINT_URL_DYNAMODB" dynamodb "$@"; }
 for ((i=0;i<20;i++)); do

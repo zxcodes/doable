@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { readSession } from "../features/auth/auth.server";
+import { resolveProjectSandbox } from "../features/projects/sandbox.server";
 import { getProject } from "../features/projects/store.server";
 
 const action = z.union([
@@ -13,31 +14,26 @@ const action = z.union([
 ]);
 
 async function relay(request: Request, projectId: string) {
-  const runtime = URL.parse(process.env.DOABLE_CHAT_URL ?? "");
   const origin = URL.parse(process.env.BETTER_AUTH_URL ?? "");
-  const authority = process.env.DOABLE_CHAT_AUTHORITY;
-  if (
-    !runtime ||
-    !/^http:\/\/127\.0\.0\.1:[1-9]\d*\/$/u.test(runtime.href) ||
-    !origin ||
-    !authority
-  )
-    return new Response("Local chat is unavailable", { status: 503 });
+  if (!origin) return new Response("Local chat is unavailable", { status: 503 });
+  const site = request.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin" && site !== "none")
+    return new Response("Forbidden", { status: 403 });
   if (request.method === "POST" && request.headers.get("origin") !== origin.origin)
     return new Response("Forbidden", { status: 403 });
   const session = await readSession(request.headers);
   if (!session) return new Response("Sign in to continue", { status: 401 });
   if (!session.enabled) return new Response("Forbidden", { status: 403 });
-  if (
-    projectId !== process.env.DOABLE_LOCAL_SESSION_ID ||
-    !z.uuid().safeParse(projectId).success ||
-    !(await getProject(session.ownerId, projectId))
-  )
+  if (!z.uuid().safeParse(projectId).success)
+    return new Response("Project not found", { status: 404 });
+  const project = await getProject(session.ownerId, projectId);
+  if (!project || (!project.localChat && projectId !== process.env.DOABLE_LOCAL_SESSION_ID))
     return new Response("Project not found", { status: 404 });
 
   const query = new URL(request.url).searchParams;
-  const headers = { authorization: `Bearer ${authority}`, "content-type": "application/json" };
   try {
+    const { runtime, authority } = await resolveProjectSandbox(projectId);
+    const headers = { authorization: `Bearer ${authority}`, "content-type": "application/json" };
     if (request.method === "GET") {
       const after = query.get("after") ?? "0";
       if (!/^\d{1,15}$/u.test(after)) return new Response(null, { status: 400 });

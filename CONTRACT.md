@@ -30,11 +30,19 @@ execution before adding anyone else.
 
 The local web relay at `/api/projects/$projectId/chat` serves these same actions
 and events. It checks the GitHub session, the single operator allowlist, and
-ownership of the configured local chat ID; writes also require the app origin.
-The first New thread creates that DynamoDB project. Subsequent attempts reopen
-the same workspace instead of exposing one sandbox under two project IDs. The
-runtime volume owns the append-only transcript; DynamoDB owns project metadata.
-Old local project and turn records are left in place but not shown in chat.
+ownership of the requested chat project; writes also require the app origin.
+The workbench relay uses the same project-to-sandbox lookup after authorization.
+Each New thread gets a new project UUID, container, network, workspace volume,
+runtime bearer and live preview port. Simultaneous lookup for one project
+shares one startup. The runtime volume owns the append-only transcript;
+DynamoDB owns project metadata. A web restart does not interrupt Claude. After
+a Docker stop, the workspace and journal remain on disk; the live dev server may
+need to be started again by the agent. A Docker startup failure is surfaced as a
+send error, without recycling another thread's sandbox.
+
+The original single-chat proof project remains accessible on its existing
+container and volume. Old published project and turn records are left in place
+but not shown in chat.
 
 ## Previous interface (disabled in local chat)
 

@@ -55,6 +55,7 @@ const projectSchema = z
     title: z.string().trim().min(1).max(200),
     createdAt: timestamp,
     updatedAt: timestamp,
+    localChat: z.literal(true).optional(),
     repository: repositorySchema.optional(),
     preview: previewSchema.optional(),
     lastOutcome: z.enum(["published", "failed"]).optional(),
@@ -152,7 +153,7 @@ async function transact(items: NonNullable<TransactWriteCommandInput["TransactIt
   }
 }
 
-export async function listProjects(ownerId: string): Promise<Project[]> {
+export async function listProjects(ownerId: string, chatOnly = false): Promise<Project[]> {
   const projects: Project[] = [];
   for await (const page of paginateQuery(
     { client: db },
@@ -163,7 +164,12 @@ export async function listProjects(ownerId: string): Promise<Project[]> {
       ConsistentRead: true,
     },
   )) {
-    projects.push(...(page.Items ?? []).map((item) => projectSchema.parse(item)));
+    for (const item of page.Items ?? []) {
+      // Legacy rows contain preview URLs that the chat launcher no longer configures.
+      if (chatOnly && item.localChat !== true && item.id !== process.env.DOABLE_LOCAL_SESSION_ID)
+        continue;
+      projects.push(projectSchema.parse(item));
+    }
   }
   return projects.sort(
     (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id),
@@ -183,7 +189,7 @@ export async function getProject(ownerId: string, projectId: string): Promise<Pr
 
 export async function createProject(
   ownerId: string,
-  input: { title: string },
+  input: { title: string; localChat?: true },
   id: string = crypto.randomUUID(),
 ): Promise<Project> {
   const now = new Date().toISOString();
@@ -194,11 +200,12 @@ export async function createProject(
     createdAt: now,
     updatedAt: now,
   };
-  const project = projectSchema.parse(item);
+  const record = input.localChat ? { ...item, localChat: true } : item;
+  const project = projectSchema.parse(record);
   await db.send(
     new PutCommand({
       TableName: projectsTable,
-      Item: item,
+      Item: record,
       ConditionExpression: "attribute_not_exists(id)",
     }),
   );

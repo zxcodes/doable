@@ -27,7 +27,9 @@ export function useSendPrompt() {
   return useMutation({
     mutationKey: sendKey,
     mutationFn: async ({ prompt }: SendInput) => {
-      const { id } = await createWorkspaceProject({ data: { title: prompt.slice(0, 80) } });
+      const result = await createWorkspaceProject({ data: { title: prompt.slice(0, 80) } });
+      if ("error" in result) throw new Error(result.error);
+      const { id } = result;
       await postChatAction(id, { action: "send", prompt });
       return id;
     },

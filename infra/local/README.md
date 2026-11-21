@@ -13,6 +13,6 @@ docker build --platform linux/arm64 -f runtime/Dockerfile.chat -t doable-runtime
 bash infra/local/run.sh
 ```
 
-Open `http://127.0.0.1:3000`. The launcher builds Nitro's production `node-server` output, or takes the path to an existing output as its sole argument. It starts or reuses DynamoDB Local and one persistent chat workspace. The preview uses a separate loopback port forwarded to the sandbox's port 5173. Restarting the web server does not stop Claude, the preview, or the database. The earlier published-revision projects are kept on disk but are not shown in local chat.
+Open `http://127.0.0.1:3000`. The launcher builds Nitro's production `node-server` output, or takes the path to an existing output as its sole argument. It starts or reuses DynamoDB Local. Each new chat creates its own Docker container and matching `doable-local-thread-<project UUID>` workspace volume and network. The preview uses a separate `localhost` port forwarded to that sandbox's port 5173. Restarting the web server does not stop Claude, the preview, or the database. If Docker stops a sandbox, reopening its thread starts that same container and reads its existing journal; ask the agent to restart the dev server if needed. The original single-chat proof workspace and earlier published-revision projects are kept on disk.
 
 Use only trusted prompts and source: generated code runs as the runtime user and can read the mounted Claude token even though npm does not inherit it. No Bedrock model permission or credential is needed.

@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { readSession } from "../auth/auth.server";
 import type { ProjectView, ThreadSummary } from "../workspace/model";
+import { resolveProjectSandbox } from "./sandbox.server";
 import { createProject, getProject, listProjects } from "./store.server";
 
 async function sessionForRequest() {
@@ -27,22 +28,24 @@ export const readWorkspaceSession = createServerFn().handler(async () => {
 
 export const readWorkspaceProjects = createServerFn().handler(
   async (): Promise<ThreadSummary[]> => {
-    const projects = await listProjects(await owner());
-    return projects
-      .filter(({ id }) => id === process.env.DOABLE_LOCAL_SESSION_ID)
-      .map(({ id, title, status, updatedAt }) => ({ id, title, status, updatedAt }));
+    const projects = await listProjects(await owner(), true);
+    return projects.map(({ id, title, status, updatedAt }) => ({ id, title, status, updatedAt }));
   },
 );
 
 export const createWorkspaceProject = createServerFn({ method: "POST" })
   .validator(z.object({ title: z.string().trim().min(1).max(200) }))
-  .handler(async ({ data }) => {
+  .handler(async ({ data }): Promise<{ id: string } | { error: string }> => {
     const ownerId = await owner();
-    const projectId = z.uuid().safeParse(process.env.DOABLE_LOCAL_SESSION_ID);
-    if (!projectId.success || !process.env.DOABLE_CHAT_URL)
-      throw new Response("Local runtime is not configured", { status: 503 });
-    const existing = await getProject(ownerId, projectId.data);
-    const { id } = existing ?? (await createProject(ownerId, data, projectId.data));
+    const projectId = crypto.randomUUID();
+    try {
+      await resolveProjectSandbox(projectId);
+    } catch {
+      return {
+        error: "Could not start a local sandbox. Check that Docker is running and try again.",
+      };
+    }
+    const { id } = await createProject(ownerId, { ...data, localChat: true }, projectId);
     return { id };
   });
 
@@ -50,9 +53,9 @@ export const readWorkspaceProject = createServerFn()
   .validator(z.object({ projectId: z.uuid() }))
   .handler(async ({ data }): Promise<ProjectView | null> => {
     const ownerId = await owner();
-    if (data.projectId !== process.env.DOABLE_LOCAL_SESSION_ID) return null;
     const project = await getProject(ownerId, data.projectId);
-    if (!project) return null;
+    if (!project || (!project.localChat && project.id !== process.env.DOABLE_LOCAL_SESSION_ID))
+      return null;
     const { id, title, repository, status } = project;
     return { id, title, status, repository };
   });
