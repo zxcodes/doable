@@ -21,7 +21,7 @@ export default defineConfig({
         },
       },
     }),
-    nitro({ awsLambda: { streaming: true } }),
+    nitro({ serveStatic: true, awsLambda: { streaming: true } }),
     viteReact(),
     babel({ presets: [reactCompilerPreset()] }),
   ],

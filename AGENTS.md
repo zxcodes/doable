@@ -1,10 +1,16 @@
 # Doable agent rules
 
+## Project boundaries
+
+- Read `CONTRACT.md` before changing the web, runtime, or storage boundary.
+- Doable is read-only. Copy borrowed files with `cp` or `mv` inside Doable, then edit the copy. Record the source in `DOABLE.md`.
+- Use `aws-hackathon` in `us-west-2` for Doable. Prefix resources with `doable`, and leave workshop and spike resources unchanged. Bedrock invocations use only `us.anthropic.claude-sonnet-4-5-20250929-v1:0`.
+
 ## Mock first
 
 Every UI change or new user-facing feature starts with mocks, then the build:
 
-1. Write a self-contained HTML file in the repo's ignored `.amp/mocks/` folder: Geist, the app's
+1. Write a self-contained HTML file in the repo's ignored `.amp/mocks/` folder: the selected typeface, the app's
    tokens with a dark/light toggle, 2–4 variants side by side or behind a switcher, real copy and
    interactive states (empty, loading, error, many items).
 2. Give the owner the `file://` path (open it in their browser when asked). Never publish mocks as
