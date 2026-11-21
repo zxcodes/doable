@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { findFargateSandbox } from "./sandbox-fargate.server";
 import { resolveProjectSandbox } from "./sandbox.server";
 
 const sandboxStatus = z.object({
@@ -17,7 +18,12 @@ const sandboxStatus = z.object({
 
 export async function readSandboxStatus(projectId: string) {
   try {
-    const { runtime, authority } = await resolveProjectSandbox(projectId);
+    const sandbox =
+      process.env.DOABLE_SANDBOX_DRIVER === "fargate"
+        ? await findFargateSandbox(projectId)
+        : await resolveProjectSandbox(projectId);
+    if (!sandbox) return null;
+    const { runtime, authority } = sandbox;
     const response = await fetch(new URL("/status", runtime), {
       headers: { authorization: `Bearer ${authority}` },
       signal: AbortSignal.timeout(2500),

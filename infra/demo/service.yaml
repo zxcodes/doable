@@ -1,0 +1,166 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Doable demo web service and separate HTTPS app and preview origins.
+Parameters:
+  Foundation: { Type: String, Default: doable-demo }
+  WebImage: { Type: String }
+  ThreadImage: { Type: String }
+  WebSecret: { Type: String }
+  ClaudeSecret: { Type: String }
+  Certificate: { Type: String }
+  SubnetA: { Type: "AWS::EC2::Subnet::Id" }
+  SubnetB: { Type: "AWS::EC2::Subnet::Id" }
+  Cluster: { Type: String }
+  WebGroup: { Type: String }
+  ThreadGroup: { Type: String }
+  Workspace: { Type: String }
+  Uploads: { Type: String }
+  WebRole: { Type: String }
+  WebExecution: { Type: String }
+  ThreadRole: { Type: String }
+  ThreadExecution: { Type: String }
+  BalancerDomain: { Type: String }
+  WebTarget: { Type: String }
+Resources:
+  Definition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: doable-web
+      Cpu: "512"
+      Memory: "1024"
+      NetworkMode: awsvpc
+      RequiresCompatibilities: [FARGATE]
+      RuntimePlatform: { CpuArchitecture: ARM64, OperatingSystemFamily: LINUX }
+      TaskRoleArn: !Ref WebRole
+      ExecutionRoleArn: !Ref WebExecution
+      Volumes:
+        - Name: uploads
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref Workspace
+            TransitEncryption: ENABLED
+            AuthorizationConfig: { AccessPointId: !Ref Uploads, IAM: ENABLED }
+      ContainerDefinitions:
+        - Name: web
+          Image: !Ref WebImage
+          Essential: true
+          PortMappings: [{ ContainerPort: 3000 }]
+          MountPoints: [{ SourceVolume: uploads, ContainerPath: /mnt/uploads }]
+          Environment:
+            - { Name: BETTER_AUTH_URL, Value: "https://doable.farmaan.dev" }
+            - { Name: DOABLE_SANDBOX_DRIVER, Value: fargate }
+            - { Name: DOABLE_UPLOAD_DIRECTORY, Value: /mnt/uploads }
+            - { Name: DOABLE_PREVIEW_SUFFIX, Value: preview.doable.farmaan.dev }
+            - { Name: DOABLE_ECS_CLUSTER, Value: !Ref Cluster }
+            - { Name: DOABLE_ECS_SUBNETS, Value: !Join [",", [!Ref SubnetA, !Ref SubnetB]] }
+            - { Name: DOABLE_ECS_THREAD_SG, Value: !Ref ThreadGroup }
+            - { Name: DOABLE_ECS_THREAD_IMAGE, Value: !Ref ThreadImage }
+            - { Name: DOABLE_ECS_EXECUTION_ROLE, Value: !Ref ThreadExecution }
+            - { Name: DOABLE_ECS_THREAD_ROLE, Value: !Ref ThreadRole }
+            - { Name: DOABLE_EFS_ID, Value: !Ref Workspace }
+            - { Name: DOABLE_CLAUDE_SECRET_ARN, Value: !Ref ClaudeSecret }
+          Secrets:
+            - { Name: CLAUDE_CODE_OAUTH_TOKEN, ValueFrom: !Ref ClaudeSecret }
+            - { Name: GITHUB_CLIENT_ID, ValueFrom: !Sub "${WebSecret}:GITHUB_CLIENT_ID::" }
+            - { Name: GITHUB_CLIENT_SECRET, ValueFrom: !Sub "${WebSecret}:GITHUB_CLIENT_SECRET::" }
+            - {
+                Name: DOABLE_GITHUB_ALLOWLIST,
+                ValueFrom: !Sub "${WebSecret}:DOABLE_GITHUB_ALLOWLIST::",
+              }
+            - { Name: BETTER_AUTH_SECRET, ValueFrom: !Sub "${WebSecret}:BETTER_AUTH_SECRET::" }
+            - {
+                Name: DOABLE_SANDBOX_SECRET,
+                ValueFrom: !Sub "${WebSecret}:DOABLE_SANDBOX_SECRET::",
+              }
+            - {
+                Name: DOABLE_APP_ORIGIN_KEY,
+                ValueFrom: !Sub "${WebSecret}:DOABLE_APP_ORIGIN_KEY::",
+              }
+            - {
+                Name: DOABLE_PREVIEW_ORIGIN_KEY,
+                ValueFrom: !Sub "${WebSecret}:DOABLE_PREVIEW_ORIGIN_KEY::",
+              }
+            - { Name: OPENROUTER_API_KEY, ValueFrom: !Sub "${WebSecret}:OPENROUTER_API_KEY::" }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              { awslogs-group: /doable/web, awslogs-region: us-west-2, awslogs-stream-prefix: web }
+  Web:
+    Type: AWS::ECS::Service
+    Properties:
+      ServiceName: doable-web
+      Cluster: !Ref Cluster
+      DesiredCount: 1
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
+        DeploymentCircuitBreaker: { Enable: true, Rollback: true }
+      LaunchType: FARGATE
+      PlatformVersion: 1.4.0
+      TaskDefinition: !Ref Definition
+      HealthCheckGracePeriodSeconds: 30
+      LoadBalancers: [{ ContainerName: web, ContainerPort: 3000, TargetGroupArn: !Ref WebTarget }]
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: [!Ref SubnetA, !Ref SubnetB]
+          SecurityGroups: [!Ref WebGroup]
+  App:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: doable-app
+        Enabled: true
+        HttpVersion: http2
+        PriceClass: PriceClass_100
+        Aliases: [doable.farmaan.dev]
+        ViewerCertificate:
+          {
+            AcmCertificateArn: !Ref Certificate,
+            SslSupportMethod: sni-only,
+            MinimumProtocolVersion: TLSv1.2_2021,
+          }
+        Origins:
+          - Id: doable-app-origin
+            DomainName: !Ref BalancerDomain
+            CustomOriginConfig: { OriginProtocolPolicy: http-only, OriginReadTimeout: 60 }
+            OriginCustomHeaders:
+              - HeaderName: x-doable-origin
+                HeaderValue: "{{resolve:secretsmanager:doable/web:SecretString:DOABLE_APP_ORIGIN_KEY}}"
+        DefaultCacheBehavior:
+          TargetOriginId: doable-app-origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachedMethods: [GET, HEAD]
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3
+  Preview:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: doable-preview
+        Enabled: true
+        HttpVersion: http2
+        PriceClass: PriceClass_100
+        Aliases: ["*.preview.doable.farmaan.dev"]
+        ViewerCertificate:
+          {
+            AcmCertificateArn: !Ref Certificate,
+            SslSupportMethod: sni-only,
+            MinimumProtocolVersion: TLSv1.2_2021,
+          }
+        Origins:
+          - Id: doable-preview-origin
+            DomainName: !Ref BalancerDomain
+            CustomOriginConfig: { OriginProtocolPolicy: http-only, OriginReadTimeout: 60 }
+            OriginCustomHeaders:
+              - HeaderName: x-doable-origin
+                HeaderValue: "{{resolve:secretsmanager:doable/web:SecretString:DOABLE_PREVIEW_ORIGIN_KEY}}"
+        DefaultCacheBehavior:
+          TargetOriginId: doable-preview-origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachedMethods: [GET, HEAD]
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3
+Outputs:
+  AppDomain: { Value: !GetAtt App.DomainName }
+  PreviewDomain: { Value: !GetAtt Preview.DomainName }

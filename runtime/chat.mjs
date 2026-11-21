@@ -14,7 +14,7 @@ const cwd = `${root}/app`;
 const journal = `${root}/events.jsonl`;
 const socketTokenFile = `${root}/bridge-token`;
 const terminalLog = `${root}/preview.log`;
-const token = (await readFile("/run/secrets/doable-claude-token", "utf8")).trim();
+const token = (process.env.CLAUDE_CODE_OAUTH_TOKEN ?? await readFile("/run/secrets/doable-claude-token", "utf8")).trim();
 if (!/^sk-ant-oat01-[\w-]+$/u.test(token)) throw new Error("Claude subscription not connected");
 const authority = process.env.DOABLE_CHAT_AUTHORITY;
 if (!authority || authority.length < 32) throw new Error("Missing local chat authority");
@@ -50,6 +50,15 @@ let quotaRejected = false;
 const limitWindows = new Map();
 let tail = Promise.resolve();
 const listeners = new Set();
+const idleMs = Number(process.env.DOABLE_IDLE_MS);
+let lastUse = Date.now();
+let requests = 0;
+if (Number.isSafeInteger(idleMs) && idleMs > 0) {
+  setInterval(() => {
+    if (!active && queued === null && listeners.size === 0 && requests === 0 && Date.now() - lastUse >= idleMs)
+      process.exit(0);
+  }, Math.min(idleMs, 10_000)).unref();
+}
 function serial(work) {
   const next = tail.then(work);
   tail = next.catch(() => undefined);
@@ -269,9 +278,15 @@ Bun.serve({
     const url = new URL(request.url);
     if (url.pathname === "/ping") return new Response("ok");
     if (request.headers.get("authorization") !== `Bearer ${authority}`) return new Response(null, { status: 401 });
+    if (url.pathname !== "/status") lastUse = Date.now();
+    if (url.pathname === "/preview-lease" && request.method === "POST") return new Response(null, { status: 204 });
     const attachment = attachmentPath.exec(url.pathname);
-    if (attachment && request.method === "PUT")
-      return receiveAttachment(request, attachment[1], attachment[2]).catch(() => new Response(null, { status: 503 }));
+    if (attachment && request.method === "PUT") {
+      requests++;
+      return receiveAttachment(request, attachment[1], attachment[2])
+        .catch(() => new Response(null, { status: 503 }))
+        .finally(() => { requests--; lastUse = Date.now(); });
+    }
     if (request.method === "POST" && Number(request.headers.get("content-length")) > 32 * 1024)
       return new Response(null, { status: 413 });
     if (url.pathname === "/github" && request.method === "POST") {
@@ -304,6 +319,7 @@ Bun.serve({
       if (!Number.isSafeInteger(after) || after < 0) return new Response(null, { status: 400 });
       const encoder = new TextEncoder();
       let listener;
+      let heartbeat;
       let cancelled = false;
       const stream = new ReadableStream({
         start(controller) {
@@ -316,10 +332,16 @@ Bun.serve({
               controller.enqueue(encoder.encode("event: ready\ndata: {}\n\n"));
               listener = send;
               listeners.add(send);
+              heartbeat = setInterval(() => controller.enqueue(encoder.encode(": keepalive\n\n")), 15_000);
             }
           }).catch((error) => { if (!cancelled) controller.error(error); });
         },
-        cancel() { cancelled = true; listeners.delete(listener); },
+        cancel() {
+          cancelled = true;
+          clearInterval(heartbeat);
+          listeners.delete(listener);
+          lastUse = Date.now();
+        },
       });
       return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
     }

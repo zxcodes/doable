@@ -1,5 +1,7 @@
 import { createMiddleware, createStart } from "@tanstack/react-start";
 
+import { findFargateSandbox } from "./features/projects/sandbox-fargate.server";
+
 const canonicalOrigin = createMiddleware().server(({ next, request }) => {
   if (request.method !== "GET" && request.method !== "HEAD") return next();
 
@@ -17,4 +19,18 @@ const canonicalOrigin = createMiddleware().server(({ next, request }) => {
   });
 });
 
-export const startInstance = createStart(() => ({ requestMiddleware: [canonicalOrigin] }));
+const previewTarget = createMiddleware().server(async ({ next, request }) => {
+  if (process.env.DOABLE_SANDBOX_DRIVER !== "fargate") return next();
+  const url = new URL(request.url);
+  if (url.pathname !== "/_doable/preview-target") return next();
+  const projectId = url.searchParams.get("id");
+  if (!projectId || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(projectId))
+    return new Response(null, { status: 404 });
+  const sandbox = await findFargateSandbox(projectId);
+  if (!sandbox) return new Response(null, { status: 404 });
+  return Response.json({ host: sandbox.runtime.hostname, authority: sandbox.authority });
+});
+
+export const startInstance = createStart(() => ({
+  requestMiddleware: [previewTarget, canonicalOrigin],
+}));

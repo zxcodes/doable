@@ -1,0 +1,280 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Doable demo Fargate, isolated workspace network and durable storage in us-west-2.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+Parameters:
+  Vpc:
+    Type: AWS::EC2::VPC::Id
+  SubnetA:
+    Type: AWS::EC2::Subnet::Id
+  SubnetB:
+    Type: AWS::EC2::Subnet::Id
+  CloudFrontPrefixList:
+    Type: String
+    AllowedPattern: "pl-[0-9a-f]+"
+Resources:
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: doable-demo
+  AlbionGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: doable-alb
+      GroupDescription: Doable accepts origin traffic from CloudFront only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {
+            IpProtocol: tcp,
+            FromPort: 80,
+            ToPort: 80,
+            SourcePrefixListId: !Ref CloudFrontPrefixList,
+          }
+  WebGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: doable-web
+      GroupDescription: Doable web receives requests from its ALB only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, SourceSecurityGroupId: !Ref AlbionGroup }
+  ThreadGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: doable-thread
+      GroupDescription: Doable thread accepts runtime and preview from web only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 8080, ToPort: 8080, SourceSecurityGroupId: !Ref WebGroup }
+        - { IpProtocol: tcp, FromPort: 5173, ToPort: 5173, SourceSecurityGroupId: !Ref WebGroup }
+  FilesGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: doable-efs
+      GroupDescription: Doable filesystem receives NFS only from its clients
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 2049, ToPort: 2049, SourceSecurityGroupId: !Ref WebGroup }
+        - { IpProtocol: tcp, FromPort: 2049, ToPort: 2049, SourceSecurityGroupId: !Ref ThreadGroup }
+  Workspace:
+    Type: AWS::EFS::FileSystem
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Encrypted: true
+      ThroughputMode: bursting
+      FileSystemTags: [{ Key: Name, Value: doable-workspaces }]
+      FileSystemPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Principal: "*"
+            Action: "elasticfilesystem:Client*"
+            Condition: { Bool: { "aws:SecureTransport": false } }
+          - Effect: Deny
+            Principal: "*"
+            Action: "elasticfilesystem:Client*"
+            Condition: { "Null": { "elasticfilesystem:AccessPointArn": true } }
+  MountA:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref Workspace
+      SubnetId: !Ref SubnetA
+      SecurityGroups: [!Ref FilesGroup]
+  MountB:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref Workspace
+      SubnetId: !Ref SubnetB
+      SecurityGroups: [!Ref FilesGroup]
+  Uploads:
+    Type: AWS::EFS::AccessPoint
+    Properties:
+      FileSystemId: !Ref Workspace
+      AccessPointTags: [{ Key: Name, Value: doable-uploads }]
+      PosixUser: { Uid: "1000", Gid: "1000" }
+      RootDirectory:
+        Path: /uploads
+        CreationInfo: { OwnerUid: "1000", OwnerGid: "1000", Permissions: "0700" }
+  Projects:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: doable-projects
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: ownerId, AttributeType: S }
+        - { AttributeName: id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: ownerId, KeyType: HASH }
+        - { AttributeName: id, KeyType: RANGE }
+      SSESpecification: { SSEEnabled: true }
+  WebLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /doable/web, RetentionInDays: 3 }
+  ThreadLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /doable/thread, RetentionInDays: 3 }
+  WebExecution:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: doable-web-execution
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          [
+            {
+              Effect: Allow,
+              Principal: { Service: ecs-tasks.amazonaws.com },
+              Action: "sts:AssumeRole",
+            },
+          ]
+      ManagedPolicyArns:
+        [!Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"]
+      Policies:
+        - PolicyName: doable-read-web-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "secretsmanager:GetSecretValue"
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:doable/web-??????"
+                  - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:doable/claude-??????"
+  ThreadExecution:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: doable-thread-execution
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          [
+            {
+              Effect: Allow,
+              Principal: { Service: ecs-tasks.amazonaws.com },
+              Action: "sts:AssumeRole",
+            },
+          ]
+      ManagedPolicyArns:
+        [!Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"]
+      Policies:
+        - PolicyName: doable-read-claude-secret
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "secretsmanager:GetSecretValue"
+                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:doable/claude-??????"
+  ThreadRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: doable-thread-task
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          [
+            {
+              Effect: Allow,
+              Principal: { Service: ecs-tasks.amazonaws.com },
+              Action: "sts:AssumeRole",
+            },
+          ]
+      Policies:
+        - PolicyName: doable-thread-mount
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"]
+                Resource: !GetAtt Workspace.Arn
+                Condition:
+                  ArnNotEquals: { "elasticfilesystem:AccessPointArn": !GetAtt Uploads.Arn }
+                  "Null": { "elasticfilesystem:AccessPointArn": false }
+  WebRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: doable-web-task
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          [
+            {
+              Effect: Allow,
+              Principal: { Service: ecs-tasks.amazonaws.com },
+              Action: "sts:AssumeRole",
+            },
+          ]
+      Policies:
+        - PolicyName: doable-web-control-plane
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+                Resource: !GetAtt Projects.Arn
+              - Effect: Allow
+                Action: ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"]
+                Resource: !GetAtt Workspace.Arn
+                Condition:
+                  { ArnEquals: { "elasticfilesystem:AccessPointArn": !GetAtt Uploads.Arn } }
+              - Effect: Allow
+                Action: ["elasticfilesystem:CreateAccessPoint", "elasticfilesystem:TagResource"]
+                Resource:
+                  - !GetAtt Workspace.Arn
+                  - !Sub "arn:${AWS::Partition}:elasticfilesystem:${AWS::Region}:${AWS::AccountId}:access-point/*"
+                Condition: { StringLike: { "aws:RequestTag/Name": "doable-thread-*" } }
+              - Effect: Allow
+                Action: ["ecs:ListTasks", "ecs:DescribeTasks"]
+                Resource: "*"
+                Condition: { ArnEquals: { "ecs:cluster": !GetAtt Cluster.Arn } }
+              - Effect: Allow
+                Action: "ecs:RegisterTaskDefinition"
+                Resource: "*"
+              - Effect: Allow
+                Action: "ecs:RunTask"
+                Resource: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/doable-thread-*:*"
+                Condition: { ArnEquals: { "ecs:cluster": !GetAtt Cluster.Arn } }
+              - Effect: Allow
+                Action: "iam:PassRole"
+                Resource: [!GetAtt ThreadExecution.Arn, !GetAtt ThreadRole.Arn]
+                Condition: { StringEquals: { "iam:PassedToService": ecs-tasks.amazonaws.com } }
+  Balancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: doable-demo
+      Scheme: internet-facing
+      Subnets: [!Ref SubnetA, !Ref SubnetB]
+      SecurityGroups: [!Ref AlbionGroup]
+      LoadBalancerAttributes: [{ Key: idle_timeout.timeout_seconds, Value: "120" }]
+  WebTarget:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: doable-web
+      TargetType: ip
+      Protocol: HTTP
+      Port: 3000
+      VpcId: !Ref Vpc
+      HealthCheckPath: /_doable/health
+      HealthCheckIntervalSeconds: 15
+  OriginListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Balancer
+      Protocol: HTTP
+      Port: 80
+      DefaultActions: [{ Type: forward, TargetGroupArn: !Ref WebTarget }]
+Outputs:
+  Cluster: { Value: !Ref Cluster }
+  WebGroup: { Value: !Ref WebGroup }
+  ThreadGroup: { Value: !Ref ThreadGroup }
+  Workspace: { Value: !Ref Workspace }
+  Uploads: { Value: !Ref Uploads }
+  WebRole: { Value: !GetAtt WebRole.Arn }
+  WebExecution: { Value: !GetAtt WebExecution.Arn }
+  ThreadRole: { Value: !GetAtt ThreadRole.Arn }
+  ThreadExecution: { Value: !GetAtt ThreadExecution.Arn }
+  BalancerDomain: { Value: !GetAtt Balancer.DNSName }
+  WebTarget: { Value: !Ref WebTarget }

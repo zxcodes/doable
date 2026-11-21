@@ -30,6 +30,14 @@ function createAuth() {
     baseURL: config.data.BETTER_AUTH_URL,
     secret: config.data.BETTER_AUTH_SECRET,
     telemetry: { enabled: false },
+    ...(config.data.BETTER_AUTH_URL.startsWith("https:") && {
+      advanced: {
+        // Better Auth otherwise prepends __Secure-. Use the stricter host-bound prefix.
+        useSecureCookies: false,
+        cookiePrefix: "__Host-doable",
+        defaultCookieAttributes: { secure: true, sameSite: "lax", path: "/", httpOnly: true },
+      },
+    }),
     session: {
       expiresIn: 60 * 60 * 8,
       cookieCache: { enabled: true, strategy: "jwe", maxAge: 60 * 60 * 8, refreshCache: false },

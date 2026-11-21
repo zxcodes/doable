@@ -25,7 +25,7 @@ export class ComposerUploadError extends Error {
 
 function ownerRoot(ownerId: string) {
   const owner = createHash("sha256").update(ownerId).digest("hex");
-  return resolve(".amp/in/local/uploads", owner);
+  return resolve(process.env.DOABLE_UPLOAD_DIRECTORY ?? ".amp/in/local/uploads", owner);
 }
 
 // Doable's upload boundary checks actual bytes, not only the declared size.

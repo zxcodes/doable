@@ -61,32 +61,49 @@ function normalize(initialized: z.infer<typeof ClaudeInitialize>): ModelCatalog 
  * The subscription token stays in its read-only mount and never enters argv or the response.
  */
 function discover(): Promise<ModelCatalog> {
+  const cloud = process.env.DOABLE_SANDBOX_DRIVER === "fargate";
   const image = process.env.DOABLE_LOCAL_IMAGE;
   const token = process.env.DOABLE_LOCAL_TOKEN_FILE;
-  if (!image || !token) return Promise.reject(new Error("Local sandboxes are unavailable"));
+  if (!cloud && (!image || !token))
+    return Promise.reject(new Error("Local sandboxes are unavailable"));
   const name = `doable-model-discovery-${crypto.randomUUID()}`;
   const requestId = `models-${crypto.randomUUID()}`;
-  const child = spawn(
-    "docker",
-    [
-      "run",
-      "--pull=never",
-      "--rm",
-      "-i",
-      "--name",
-      name,
-      "--memory",
-      "512m",
-      "--mount",
-      `type=bind,src=${token},dst=/run/secrets/doable-claude-token,readonly`,
-      "--entrypoint",
-      "sh",
-      image,
-      "-c",
-      'mkdir -p /tmp/discovery && cd /tmp/discovery && CLAUDE_CONFIG_DIR=/tmp/claude CLAUDE_CODE_OAUTH_TOKEN="$(cat /run/secrets/doable-claude-token)" exec claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode bypassPermissions',
-    ],
-    { stdio: ["pipe", "pipe", "ignore"] },
-  );
+  const child = cloud
+    ? spawn(
+        "claude",
+        ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
+        {
+          cwd: "/tmp",
+          stdio: ["pipe", "pipe", "ignore"],
+          env: {
+            PATH: process.env.PATH,
+            HOME: "/tmp",
+            CLAUDE_CONFIG_DIR: "/tmp/doable-models",
+            CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN,
+          },
+        },
+      )
+    : spawn(
+        "docker",
+        [
+          "run",
+          "--pull=never",
+          "--rm",
+          "-i",
+          "--name",
+          name,
+          "--memory",
+          "512m",
+          "--mount",
+          `type=bind,src=${token},dst=/run/secrets/doable-claude-token,readonly`,
+          "--entrypoint",
+          "sh",
+          image ?? "",
+          "-c",
+          'mkdir -p /tmp/discovery && cd /tmp/discovery && CLAUDE_CONFIG_DIR=/tmp/claude CLAUDE_CODE_OAUTH_TOKEN="$(cat /run/secrets/doable-claude-token)" exec claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode bypassPermissions',
+        ],
+        { stdio: ["pipe", "pipe", "ignore"] },
+      );
   let timer: ReturnType<typeof setTimeout> | undefined;
   return new Promise<ModelCatalog>((resolve, reject) => {
     timer = setTimeout(() => reject(new Error("Model discovery timed out")), 45_000);
@@ -112,7 +129,8 @@ function discover(): Promise<ModelCatalog> {
     clearTimeout(timer);
     child.stdin.end();
     // The container is --rm; killing an already-exited one is harmless.
-    execFile("docker", ["kill", name], () => undefined);
+    if (cloud) child.kill();
+    else execFile("docker", ["kill", name], () => undefined);
   });
 }
 
