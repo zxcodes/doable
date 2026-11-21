@@ -60,6 +60,7 @@ Resources:
             - { Name: DOABLE_ECS_THREAD_ROLE, Value: !Ref ThreadRole }
             - { Name: DOABLE_EFS_ID, Value: !Ref Workspace }
             - { Name: DOABLE_CLAUDE_SECRET_ARN, Value: !Ref ClaudeSecret }
+            - { Name: DOABLE_THREAD_IDLE_MS, Value: "3600000" }
           Secrets:
             - { Name: CLAUDE_CODE_OAUTH_TOKEN, ValueFrom: !Ref ClaudeSecret }
             - { Name: GITHUB_CLIENT_ID, ValueFrom: !Sub "${WebSecret}:GITHUB_CLIENT_ID::" }

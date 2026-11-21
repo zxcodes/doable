@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { readSession } from "../features/auth/auth.server";
-import { resolveProjectSandbox } from "../features/projects/sandbox.server";
+import { forgetProjectSandbox, resolveProjectSandbox } from "../features/projects/sandbox.server";
 import { getProject } from "../features/projects/store.server";
 
 const requestQuery = z.discriminatedUnion("view", [
@@ -59,6 +59,7 @@ async function relay(request: Request, projectId: string) {
     }
     return new Response(response.body, { status: response.status, headers });
   } catch {
+    if (!request.signal.aborted) forgetProjectSandbox(projectId);
     return new Response("Could not reach the local sandbox", { status: 502 });
   }
 }

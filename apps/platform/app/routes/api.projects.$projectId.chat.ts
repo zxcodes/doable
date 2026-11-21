@@ -5,7 +5,12 @@ import { z } from "zod";
 import { readGitHubToken, readSession } from "../features/auth/auth.server";
 import { readCodexAccess } from "../features/projects/codex-connection.server";
 import { validateModelChoice } from "../features/projects/models.server";
-import { resolveProjectSandbox } from "../features/projects/sandbox.server";
+import {
+  forgetProjectSandbox,
+  readinessResponse,
+  resolveProjectSandbox,
+  sandboxPhase,
+} from "../features/projects/sandbox.server";
 import { getProject } from "../features/projects/store.server";
 import { ComposerUploadError, stageUploads } from "../features/projects/uploads.server";
 
@@ -43,10 +48,10 @@ async function relay(request: Request, projectId: string) {
   try {
     if (request.method === "HEAD") {
       const check = await Promise.race([
-        resolveProjectSandbox(projectId).then(() => 204),
-        new Promise<number>((resolve) => setTimeout(resolve, 1500, 202)),
+        resolveProjectSandbox(projectId).then(() => 204 as const),
+        new Promise<202>((resolve) => setTimeout(resolve, 1500, 202)),
       ]);
-      return new Response(null, { status: check, headers: { "cache-control": "no-store" } });
+      return readinessResponse(check, sandboxPhase(projectId));
     }
     const { runtime, authority } = await resolveProjectSandbox(projectId);
     const headers = { authorization: `Bearer ${authority}`, "content-type": "application/json" };
@@ -109,6 +114,7 @@ async function relay(request: Request, projectId: string) {
   } catch (error) {
     if (error instanceof ComposerUploadError)
       return Response.json({ error: error.message }, { status: error.status });
+    if (!request.signal.aborted) forgetProjectSandbox(projectId);
     console.error("Sandbox request failed", projectId, error);
     return new Response("Could not reach the sandbox", { status: 502 });
   }

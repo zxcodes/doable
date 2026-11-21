@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { createClaudeTranscript } from "@doable/agent-drivers/claude-adapter";
-import { JsonValueSchema } from "@doable/protocol/contracts";
+import { JsonValueSchema, type JsonValue } from "@doable/protocol/contracts";
 
 async function recordedFrames(name: string) {
   const source = await Bun.file(new URL(`./fixtures/${name}.jsonl`, import.meta.url)).text();
@@ -53,5 +53,46 @@ test("settles a recorded tool call in place", async () => {
     revision: 1,
   });
   expect(closed?.kind === "tool_call" ? closed.output : null).toMatch(/Unedited Vite template/);
+  expect(adapter.finish()).toEqual([]);
+});
+
+// Constructed from Claude Code 2.1.330's settlement for a Read of an attached image, after the
+// runtime journal drops the base64 (runtime/frames.mjs). It must settle the call, not fail it.
+test("settles an image Read whose result carries only an image block", () => {
+  const adapter = createClaudeTranscript(turn);
+  const [open] = adapter.ingest({
+    type: "assistant",
+    message: {
+      id: "msg_image",
+      role: "assistant",
+      content: [
+        {
+          type: "tool_use",
+          id: "toolu_image",
+          name: "Read",
+          input: { file_path: "/mnt/workspace/chat/attachments/a/b.png" },
+        },
+      ],
+    },
+    parent_tool_use_id: null,
+  });
+  expect(open).toMatchObject({ kind: "tool_call", tool: "Read", status: "running" });
+  const sources: JsonValue[] = [
+    { type: "omitted" },
+    { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" },
+  ];
+  for (const source of sources) {
+    const [closed] = adapter.ingest({
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "toolu_image", content: [{ type: "image", source }] },
+        ],
+      },
+      parent_tool_use_id: null,
+    });
+    expect(closed).toMatchObject({ id: "toolu_image", status: "completed", output: "1 image" });
+  }
   expect(adapter.finish()).toEqual([]);
 });

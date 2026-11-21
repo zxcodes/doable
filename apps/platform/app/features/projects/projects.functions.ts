@@ -6,9 +6,10 @@ import { readGitHubToken, readSession } from "../auth/auth.server";
 import { verifyGitHubRepository } from "../github/repository.server";
 import type { ProjectView, ThreadSummary } from "../workspace/model";
 import { codexConnected } from "./codex-connection.server";
-import { resolveProjectSandbox, sandboxStarting } from "./sandbox.server";
-import { readSandboxStatus } from "./status.server";
+import { resolveProjectSandbox } from "./sandbox.server";
+import { readThreadStatus } from "./status.server";
 import { createProject, getProject, listProjects, ThreadAgentSchema } from "./store.server";
+import { claimWarmProject } from "./warm.server";
 
 async function sessionForRequest() {
   setResponseHeader("Cache-Control", "private, no-store");
@@ -28,6 +29,7 @@ export const readWorkspaceSession = createServerFn().handler(async () => {
     ? {
         ownerId: session.ownerId,
         name: session.user.name,
+        email: session.user.email ?? null,
         image: session.user.image ?? null,
         enabled: session.enabled,
       }
@@ -38,13 +40,12 @@ export const readWorkspaceProjects = createServerFn().handler(
   async (): Promise<ThreadSummary[]> => {
     const projects = await listProjects(await owner());
     return Promise.all(
-      projects.map(async ({ id, title, updatedAt }) => ({
-        id,
-        title,
-        updatedAt,
-        status: sandboxStarting(id)
-          ? "starting"
-          : ((await readSandboxStatus(id))?.status ?? "not-started"),
+      projects.map(async (project) => ({
+        id: project.id,
+        title: project.title,
+        updatedAt: project.updatedAt,
+        agent: project.agent,
+        status: (await readThreadStatus(project)).status,
       })),
     );
   },
@@ -52,13 +53,22 @@ export const readWorkspaceProjects = createServerFn().handler(
 
 export const createWorkspaceProject = createServerFn({ method: "POST" })
   .validator(
-    z.object({ title: z.string().trim().min(1).max(200), agent: ThreadAgentSchema.optional() }),
+    z.object({
+      title: z.string().trim().min(1).max(200),
+      agent: ThreadAgentSchema.optional(),
+      warmId: z.uuid().optional(),
+    }),
   )
   .handler(async ({ data }): Promise<{ id: string } | { error: string }> => {
     const ownerId = await owner();
     if (data.agent === "codex" && !(await codexConnected(ownerId)))
       return { error: "Connect ChatGPT before starting a Codex thread." };
-    const { id } = await createProject(ownerId, data, crypto.randomUUID());
+    // A warm id becomes the project id only when this owner reserved it on the new-thread page.
+    const { id } = await createProject(
+      ownerId,
+      { title: data.title, agent: data.agent },
+      claimWarmProject(ownerId, data.warmId) ?? crypto.randomUUID(),
+    );
     void resolveProjectSandbox(id).catch((error) =>
       console.error("Sandbox startup failed", id, error),
     );
@@ -73,8 +83,7 @@ export const readWorkspaceProject = createServerFn()
     if (!project || (!project.localChat && project.id !== process.env.DOABLE_LOCAL_SESSION_ID))
       return null;
     const { id, title } = project;
-    const sandbox = await readSandboxStatus(id);
-    const status = sandboxStarting(id) ? "starting" : (sandbox?.status ?? "not-started");
+    const { status, sandbox } = await readThreadStatus(project);
     const verified =
       sandbox?.repository && sandbox.head
         ? await verifyGitHubRepository(

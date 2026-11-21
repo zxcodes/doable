@@ -1,6 +1,16 @@
-import { createMiddleware, createStart } from "@tanstack/react-start";
+import { createCsrfMiddleware, createMiddleware, createStart } from "@tanstack/react-start";
 
 import { findFargateSandbox } from "./features/projects/sandbox-fargate.server";
+
+// Defining a custom Start entry replaces its automatic server-function CSRF middleware. Keep
+// that default policy, as Doable does. Behind the gateway the request URL is not the browser
+// origin, so an Origin-only check (browsers without Sec-Fetch-Site) also accepts the app's own.
+const csrfMiddleware = createCsrfMiddleware({
+  filter: (ctx) => ctx.handlerType === "serverFn",
+  origin: (origin, ctx) =>
+    origin === new URL(ctx.request.url).origin ||
+    origin === URL.parse(process.env.BETTER_AUTH_URL ?? "")?.origin,
+});
 
 const canonicalOrigin = createMiddleware().server(({ next, request }) => {
   if (request.method !== "GET" && request.method !== "HEAD") return next();
@@ -38,5 +48,5 @@ const previewTarget = createMiddleware().server(async ({ next, request }) => {
 });
 
 export const startInstance = createStart(() => ({
-  requestMiddleware: [previewTarget, canonicalOrigin],
+  requestMiddleware: [previewTarget, canonicalOrigin, csrfMiddleware],
 }));

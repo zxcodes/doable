@@ -3,15 +3,17 @@ FROM node:24-bookworm-slim
 WORKDIR /opt/doable
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates gh && rm -rf /var/lib/apt/lists/* \
     && git config --system credential.https://github.com.helper '!gh auth git-credential'
-RUN npm install -g @anthropic-ai/claude-code@2.1.330 @openai/codex@0.169.0 && claude --version && codex --version
+RUN npm install -g @anthropic-ai/claude-code@2.1.330 @openai/codex@0.169.0 && claude --version && codex --version \
+    && npm cache clean --force && rm -rf /root/.npm /tmp/*
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
-COPY chat.mjs codex.mjs workbench.mjs ./
+COPY chat.mjs codex.mjs frames.mjs workbench.mjs ./
 COPY bridge/stdio-ws-bridge.ts ./bridge/
 COPY template/package*.json ./chat-template/
 RUN npm ci --prefix chat-template --include=dev \
     && mkdir starter \
     && mv chat-template/node_modules starter/ \
-    && chown -R node:node starter/node_modules
+    && chown -R node:node starter/node_modules \
+    && npm cache clean --force && rm -rf /root/.npm /tmp/*
 COPY template ./chat-template
 USER node
 ENV NODE_ENV=development

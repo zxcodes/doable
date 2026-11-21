@@ -13,6 +13,7 @@ import {
   harnessAttachmentText,
   type ComposerUploadAttachment,
 } from "@doable/protocol/composer-attachment";
+import { z } from "zod";
 
 export class ComposerUploadError extends Error {
   constructor(
@@ -88,6 +89,24 @@ export async function createUpload(request: Request, ownerId: string) {
     throw error;
   }
   return parsed.data;
+}
+
+/** The owner's own upload, checked against its metadata and expiry before the body opens. */
+export async function readUpload(ownerId: string, id: string) {
+  const parsedId = z.uuid().safeParse(id);
+  if (!parsedId.success) throw new ComposerUploadError("Upload not found.", 404);
+  const path = resolve(ownerRoot(ownerId), parsedId.data);
+  const stored = await readFile(`${path}.json`, "utf8").catch(() => null);
+  if (!stored) throw new ComposerUploadError("Upload not found.", 404);
+  const metadata = ComposerUploadAttachmentSchema.safeParse(JSON.parse(stored));
+  if (!metadata.success || metadata.data.id !== parsedId.data)
+    throw new ComposerUploadError("Upload not found.", 404);
+  if (Date.parse(metadata.data.expiresAt) <= Date.now())
+    throw new ComposerUploadError("Upload expired. Uploads are kept for 24 hours.", 410);
+  const body = await openAsBlob(path).catch(() => null);
+  if (!body || body.size !== metadata.data.byteLength)
+    throw new ComposerUploadError("Upload not found.", 404);
+  return { upload: metadata.data, body };
 }
 
 export async function stageUploads(

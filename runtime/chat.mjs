@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { promisify, stripVTControlCharacters } from "node:util";
 
 import { openCodex } from "./codex.mjs";
+import { compactFrame } from "./frames.mjs";
 import { captureTree, inspectProject, listProjectTree, readTerminalTail, turnChanges } from "./workbench.mjs";
 
 // Local, allowlisted operator only. The web server is the sole caller. Browser
@@ -15,6 +16,7 @@ const cwd = `${root}/app`;
 const journal = `${root}/events.jsonl`;
 const socketTokenFile = `${root}/bridge-token`;
 const terminalLog = `${root}/preview.log`;
+const exposedAppFile = `${root}/exposed-app.json`;
 const startup = Date.now();
 console.info("[doable] runtime startup");
 const token = (process.env.CLAUDE_CODE_OAUTH_TOKEN ?? await readFile("/run/secrets/doable-claude-token", "utf8")).trim();
@@ -41,6 +43,9 @@ if ((await readdir(cwd)).length === 0) {
 }
 const socketToken = crypto.randomUUID();
 await writeFile(socketTokenFile, socketToken, { mode: 0o600 });
+// Claude reaches /mcp with this per-boot token only. The runtime bearer never enters its argv
+// or environment, so tools cannot drive /messages, /events or /github with it.
+const mcpToken = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
 
 let active = false;
 let queued = null;
@@ -61,11 +66,14 @@ const limitWindows = new Map();
 let tail = Promise.resolve();
 const listeners = new Set();
 const idleMs = Number(process.env.DOABLE_IDLE_MS);
+// A speculative (warm) sandbox nobody claimed has an empty journal; it never waits the full idle.
+const unclaimedIdleMs = 10 * 60_000;
 let lastUse = Date.now();
 let requests = 0;
 if (Number.isSafeInteger(idleMs) && idleMs > 0) {
   setInterval(() => {
-    if (!active && queued === null && listeners.size === 0 && requests === 0 && Date.now() - lastUse >= idleMs)
+    const limit = last === 0 ? Math.min(idleMs, unclaimedIdleMs) : idleMs;
+    if (!active && queued === null && listeners.size === 0 && requests === 0 && Date.now() - lastUse >= limit)
       process.exit(0);
   }, Math.min(idleMs, 10_000)).unref();
 }
@@ -100,8 +108,10 @@ function finishTurn(data) {
   quotaRejected = false;
 }
 
+let previewUsed = false;
 for await (const event of history()) {
   last = event.index;
+  if (event.kind === "exposed-app") previewUsed = true;
   if (event.kind === "message") active = true;
   if (event.kind === "queue") {
     queued = event.data;
@@ -154,6 +164,7 @@ function redact(text) {
   return text.replaceAll(token, "[redacted]")
     .replaceAll(authority, "[redacted]")
     .replaceAll(socketToken, "[redacted]")
+    .replaceAll(mcpToken, "[redacted]")
     .replace(/(?:gh[opusr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})/gu, "[redacted]");
 }
 async function record(kind, data, choice) {
@@ -168,30 +179,45 @@ if (active) {
   finishTurn(outcome);
 }
 
-const instructions = [
+const commonInstructions = [
   "You are in the Doable app workspace. Use your normal tools to inspect, edit, run installs and run tests.",
   "Dependencies and services are agent-managed, including after a sandbox restart. Prepare them only when the user's request needs them.",
-  "When the request needs a web preview, check that the dev server responds on http://127.0.0.1:5173/. If it does not, start it on 0.0.0.0 with strict port 5173. Run the foreground command as a background task and leave it running. Verify it responds before telling the user to open the Preview tab.",
   "If the dev server cannot start because dependencies are missing, install them and retry in the same turn; do not ask the user to install them.",
-  `For the Vite template, run npm run dev > ${terminalLog} 2>&1 in the background. For any other dev server, redirect its stdout and stderr to that same path so the user can see the live terminal output.`,
   "Commit or push only when asked. If the user authorizes creating a public GitHub repository and there is no remote, use gh repo create NAME --public --source=. --remote=origin --push. For an existing GitHub remote, use git push when asked. The sandbox can only publish to public repositories. Use GH_TOKEN through gh or Git; never print it, write it to disk, or put it in a URL.",
+];
+const instructions = [
+  ...commonInstructions,
+  `When the request needs a web preview, call mcp__doable__expose_app with the foreground dev-server command, a short name and port 5173; for the Vite template the command is npm run dev. It starts or reuses the server, which must bind 0.0.0.0 on strict port 5173, writes its output to ${terminalLog} for the Terminal tab, and adds an Open Preview card to this turn. Do not start the dev server yourself, and do not link 127.0.0.1 or localhost URLs; tell the user to open the Preview card.`,
+  "Only an app registered with expose_app restarts after the sandbox sleeps; a server started any other way stops. Never put credentials in its command.",
+  `If mcp__doable__expose_app is unavailable, start the dev server yourself on 0.0.0.0 with strict port 5173 as a background task with its output redirected to ${terminalLog}, check that it responds, and tell the user to open the Preview tab.`,
+].join(" ");
+// Codex has no Doable MCP server, so it keeps managing the dev server itself.
+const codexInstructions = [
+  ...commonInstructions,
+  "When the request needs a web preview, check that the dev server responds on http://127.0.0.1:5173/. If it does not, start it on 0.0.0.0 with strict port 5173. Run the foreground command as a background task and leave it running. Verify it responds before telling the user to open the Preview tab.",
+  `For the Vite template, run npm run dev > ${terminalLog} 2>&1 in the background. For any other dev server, redirect its stdout and stderr to that same path so the user can see the live terminal output.`,
 ].join(" ");
 
 async function endTurn(outcome) {
   await record("end", outcome);
   finishTurn(outcome);
-  if (queued !== null && !outcome.error) {
-    const next = queued;
-    queued = null;
-    await record("queue", null);
-    try {
-      await sendMessage(next, queuedChoice);
-    } catch {
-      await record("message", { prompt: next, model: queuedChoice.model, effort: queuedChoice.effort, attachments: queuedChoice.attachments });
-      const failure = { error: "Could not start the queued message. It was not replayed." };
-      await record("end", failure);
-      finishTurn(failure);
-    }
+  await sendQueued();
+}
+
+// As in Doable, queued input continues whenever the agent is idle and nobody is holding it:
+// after a turn ends for any reason, and after boot recovery. Nothing else drains the queue.
+async function sendQueued() {
+  if (queued === null || active) return;
+  const next = queued;
+  queued = null;
+  await record("queue", null);
+  try {
+    await sendMessage(next, queuedChoice);
+  } catch {
+    await record("message", { prompt: next, model: queuedChoice.model, effort: queuedChoice.effort, attachments: queuedChoice.attachments });
+    const failure = { error: "Could not start the queued message. It was not replayed." };
+    await record("end", failure);
+    finishTurn(failure);
   }
 }
 
@@ -216,7 +242,11 @@ async function openClaude(choice) {
   const args = [
     "bun", "/opt/doable/bridge/stdio-ws-bridge.ts", "--cwd", cwd,
     "--token-file", socketTokenFile, "--harness", "claude", "--",
-    "--permission-mode", "bypassPermissions", "--append-system-prompt", instructions,
+    "--permission-mode", "bypassPermissions",
+    "--append-system-prompt", instructions,
+    "--strict-mcp-config", "--mcp-config", JSON.stringify({ mcpServers: { doable: {
+      type: "http", url: "http://127.0.0.1:8080/mcp", headers: { Authorization: `Bearer ${mcpToken}` },
+    } } }),
     ...(choice.model ? ["--model", choice.model] : []),
     ...(choice.effort ? ["--effort", choice.effort] : []),
     ...(saved ? ["--resume", saved] : []),
@@ -239,8 +269,8 @@ async function openClaude(choice) {
     ws.addEventListener("message", ({ data }) => {
       void serial(async () => {
         const line = String(data);
-        if (Buffer.byteLength(line) > 256 * 1024) return;
-        const frame = JSON.parse(line);
+        const frame = compactFrame(JSON.parse(line), Buffer.byteLength(line));
+        if (!frame) return;
         if (frame.type === "system" && frame.subtype === "init" && typeof frame.session_id === "string") {
           await Bun.write(sessionFile, frame.session_id);
         }
@@ -260,10 +290,8 @@ async function openClaude(choice) {
       socket = undefined;
       void serial(async () => {
         if (!active) return;
-        const outcome = { error: "Claude disconnected. The message was not replayed." };
-        await record("end", outcome);
-        finishTurn(outcome);
-      });
+        await endTurn({ error: "Claude disconnected. The message was not replayed." });
+      }).catch(() => console.error("Could not finish the disconnected turn"));
     });
     ws.send(JSON.stringify({ type: "doable.attach" }));
     return;
@@ -278,7 +306,7 @@ async function sendMessage(prompt, choice) {
     if (!codexAuth) throw new Error("ChatGPT is not connected");
     const sessionFile = `${root}/codex-session`;
     codexTurn = await openCodex({
-      cwd, home: `${root}/codex`, instructions, auth: codexAuth, githubToken,
+      cwd, home: `${root}/codex`, instructions: codexInstructions, auth: codexAuth, githubToken,
       session: await Bun.file(sessionFile).text().catch(() => null),
       onFrame: (frame) => { void serial(() => record("frame", frame)).catch(() => console.error("Could not persist Codex frame")); },
       onEnd: (outcome) => {
@@ -319,6 +347,132 @@ async function previewRunning() {
   return response !== null;
 }
 
+// The exposed app is the one dev server the runtime owns: Doable's expose_app, trimmed to
+// the single mapped preview port. Its saved command restarts after the sandbox sleeps.
+const appPort = 5173;
+let app = null;
+const appEnv = { HOME: process.env.HOME, PATH: process.env.PATH, NODE_ENV: "development" };
+
+function readTail(text) {
+  return redact(stripVTControlCharacters(text)).trim().slice(-4000);
+}
+
+let appTail = Promise.resolve();
+// Starts are serialized so a boot restore and an agent call never race for the port.
+function startApp(command, logFlags = "w") {
+  const next = appTail.then(() => launchApp(command, logFlags));
+  appTail = next.catch(() => undefined);
+  return next;
+}
+
+async function launchApp(command, logFlags) {
+  if (app && app.exit === undefined) {
+    if (app.command === command && (await previewRunning())) return null;
+    try { process.kill(-app.process.pid, "SIGTERM"); } catch { /* already exited */ }
+    await Promise.race([app.exited, Bun.sleep(5000)]);
+  }
+  if (await previewRunning()) return null;
+  const log = await open(terminalLog, logFlags, 0o600);
+  const child = spawn("/bin/sh", ["-lc", command], {
+    cwd, env: appEnv, detached: true, stdio: ["ignore", log.fd, log.fd],
+  });
+  await log.close();
+  const current = { command, process: child, exit: undefined, exited: undefined };
+  current.exited = new Promise((resolve) => {
+    child.once("exit", (code, signal) => { current.exit = code ?? signal ?? "unknown"; resolve(); });
+    child.once("error", (error) => { current.exit = error.message; resolve(); });
+  });
+  app = current;
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    await Promise.race([current.exited, Bun.sleep(500)]);
+    if (await previewRunning()) return null;
+    if (current.exit !== undefined) return `the command exited (${current.exit})`;
+  }
+  return "it did not respond within 30 seconds";
+}
+
+async function appFailure(reason) {
+  const output = readTail(await readFile(terminalLog, "utf8").catch(() => ""));
+  return [
+    `App did not listen on port ${appPort}: ${reason}.`,
+    "expose_app must own the server: run it in the foreground on 0.0.0.0 with a strict port, and stop any server you started yourself for this port before retrying.",
+    ...(output ? [`Output:\n${output}`] : []),
+  ].join("\n");
+}
+
+async function previewMcp(request) {
+  if (request.method !== "POST") return new Response(null, { status: 405 });
+  if (request.headers.has("origin")) return new Response(null, { status: 403 });
+  const input = await request.json().catch(() => null);
+  if (input?.jsonrpc !== "2.0") return new Response(null, { status: 400 });
+  if (input.id === undefined) return new Response(null, { status: 202 });
+  const reply = (result) => Response.json({ jsonrpc: "2.0", id: input.id, result });
+  const result = (text, isError = false) => reply({ content: [{ type: "text", text }], isError });
+  // Echo the client's protocol version: this tools-only server speaks every revision's subset.
+  if (input.method === "initialize") return reply({
+    protocolVersion: typeof input.params?.protocolVersion === "string" ? input.params.protocolVersion : "2025-06-18",
+    serverInfo: { name: "doable", version: "1.0.0" }, capabilities: { tools: {} },
+  });
+  if (input.method === "ping") return reply({});
+  if (input.method === "tools/list") return reply({ tools: [{
+    name: "expose_app",
+    description: `Start or reuse the web app's dev server and add an Open Preview card for it to this turn. Supply the foreground shell command and a short name; bind 0.0.0.0 on strict port ${appPort}, the only preview port. Its output goes to the Terminal tab. The saved command restarts after the sandbox sleeps, without restarting the agent. Repeating the same command reuses its process. Never put credentials in the command.`,
+    inputSchema: { type: "object", properties: {
+      port: { type: "integer", enum: [appPort] },
+      name: { type: "string", minLength: 1, maxLength: 100 },
+      command: { type: "string", minLength: 1, maxLength: 8000 },
+    }, required: ["port", "name", "command"], additionalProperties: false },
+  }] });
+  if (input.method !== "tools/call" || input.params?.name !== "expose_app") {
+    return Response.json({ jsonrpc: "2.0", id: input.id, error: { code: -32601, message: "Method not found" } });
+  }
+  const { port, name, command, ...extra } = input.params.arguments ?? {};
+  if (port !== appPort || typeof name !== "string" || !name.trim() || name.length > 100 ||
+      typeof command !== "string" || !command.trim() || command.length > 8000 || Object.keys(extra).length)
+    return result(`Use port ${appPort}, a name of 1–100 characters and the foreground command.`, true);
+  if (!active) return result("Expose an app during an active turn.", true);
+  const failure = await startApp(command.trim());
+  if (failure) return result(await appFailure(failure), true);
+  return serial(async () => {
+    if (!active) return result("Expose an app during an active turn.", true);
+    await writeFile(exposedAppFile, JSON.stringify({ port, name: name.trim(), command: command.trim() }), { mode: 0o600 });
+    await record("exposed-app", { port, title: name.trim() });
+    return result(`${name.trim()} is running. Doable added an Open Preview card for it to this turn; tell the user to open it there instead of linking a localhost URL.`);
+  });
+}
+
+// After a sleep, restart the app the owner last previewed. An agent npm install wrote through the
+// node_modules symlink into the previous container's image layer, so reinstall when the lockfile
+// no longer matches the image's starter before starting the server.
+async function restoreApp() {
+  const saved = await readFile(exposedAppFile, "utf8").then(JSON.parse).catch(() => null);
+  const manifest = await readFile(`${cwd}/package.json`, "utf8").then(JSON.parse).catch(() => null);
+  const logged = await Bun.file(terminalLog).exists();
+  const command = typeof saved?.command === "string" && saved.command.trim()
+    ? saved.command
+    : typeof manifest?.scripts?.dev === "string" && (previewUsed || logged) ? "npm run dev" : null;
+  if (!command || (await previewRunning())) return;
+  const [lock, starter] = await Promise.all([
+    readFile(`${cwd}/package-lock.json`, "utf8").catch(() => null),
+    readFile("/opt/doable/chat-template/package-lock.json", "utf8").catch(() => null),
+  ]);
+  const reinstall = manifest !== null && lock !== starter;
+  if (reinstall) {
+    // Inside the start chain, so an expose_app call waits for the install.
+    const installed = appTail.then(async () => {
+      const log = await open(terminalLog, "w", 0o600);
+      const install = spawn("npm", ["install", "--no-audit", "--no-fund"], { cwd, env: appEnv, stdio: ["ignore", log.fd, log.fd] });
+      await log.close();
+      await new Promise((resolve) => { install.once("exit", resolve); install.once("error", resolve); });
+    });
+    appTail = installed.catch(() => undefined);
+  }
+  const failure = await startApp(command, reinstall ? "a" : "w");
+  if (failure) console.error(`[doable] preview restart failed: ${failure}`);
+  else console.info("[doable] preview restarted");
+}
+
 const runtimeServer = Bun.serve({
   port: 8080,
   hostname: "0.0.0.0",
@@ -327,6 +481,12 @@ const runtimeServer = Bun.serve({
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === "/ping") return new Response("ok");
+    // The MCP token is accepted on /mcp only, and the runtime bearer is not accepted there.
+    if (url.pathname === "/mcp") {
+      if (request.headers.get("authorization") !== `Bearer ${mcpToken}`) return new Response(null, { status: 401 });
+      lastUse = Date.now();
+      return previewMcp(request);
+    }
     if (request.headers.get("authorization") !== `Bearer ${authority}`) return new Response(null, { status: 401 });
     if (url.pathname !== "/status") lastUse = Date.now();
     if (url.pathname === "/preview-lease" && request.method === "POST") return new Response(null, { status: 204 });
@@ -461,3 +621,6 @@ const runtimeServer = Bun.serve({
   },
 });
 console.info(`[doable] listening on ${runtimeServer.port} (${Date.now() - startup}ms)`);
+// A prompt queued before the sandbox stopped is sent once recovery ends, never left blocking sends.
+void serial(sendQueued).catch(() => console.error("Could not send the restored queued message"));
+void restoreApp().catch(() => console.error("Could not restore the preview"));

@@ -49,6 +49,10 @@ const textFromContent = (content: WireContentBlock["content"]): string => {
   return parts.join("");
 };
 
+/** A Read of an image settles with image blocks only; keep their bytes out of the transcript. */
+const imageCount = (content: WireContentBlock["content"]) =>
+  Array.isArray(content) ? content.filter((block) => block.type === "image").length : 0;
+
 const FILE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 const FilePathSchema = z.string().min(1).max(4000);
 const CommandTextSchema = z.string();
@@ -367,12 +371,21 @@ class ClaudeTranscript {
               })),
         });
       }
-      case "tool_call":
+      case "tool_call": {
+        const images = imageCount(block.content);
         return this.upsert({
           ...prior,
           status: failed ? "failed" : "completed",
-          output: text !== "" ? text : boundJsonText(block.content),
+          output:
+            text !== ""
+              ? text
+              : images
+                ? images === 1
+                  ? "1 image"
+                  : `${images} images`
+                : boundJsonText(block.content),
         });
+      }
       default:
         return [];
     }

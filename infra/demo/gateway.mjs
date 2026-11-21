@@ -10,6 +10,10 @@ const previewKey = process.env.DOABLE_PREVIEW_ORIGIN_KEY;
 if (![secret, originKey, previewKey].every((value) => value?.length >= 32))
   throw new Error("Missing gateway secrets");
 const cookie = "__Host-doable-preview";
+// The claim link lives 10 minutes; the cookie it becomes slides while the preview is in use, so
+// an open iframe keeps working without a new link. Scope stays one thread host per cookie.
+const cookieSeconds = 3600;
+const slideSeconds = 300;
 
 function previewId(req) {
   const host = req.headers.host ?? "";
@@ -18,11 +22,32 @@ function previewId(req) {
   return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(id) ? id : null;
 }
 
-function validToken(id, token) {
+function sign(id, expires) {
+  return createHmac("sha256", secret).update(`preview:${id}:${expires}`).digest();
+}
+
+/** The token's expiry in seconds, or null when it is malformed, forged or expired. */
+function tokenExpiry(id, token) {
   const parts = /^(\d{1,12})\.([a-f0-9]{64})$/u.exec(token ?? "");
-  if (!parts || Number(parts[1]) <= Math.floor(Date.now() / 1000)) return false;
-  const signature = createHmac("sha256", secret).update(`preview:${id}:${parts[1]}`).digest();
-  return timingSafeEqual(signature, Buffer.from(parts[2], "hex"));
+  if (!parts || Number(parts[1]) <= Math.floor(Date.now() / 1000)) return null;
+  return timingSafeEqual(sign(id, parts[1]), Buffer.from(parts[2], "hex"))
+    ? Number(parts[1])
+    : null;
+}
+
+function validToken(id, token) {
+  return tokenExpiry(id, token) !== null;
+}
+
+function mintCookie(id) {
+  const expires = Math.floor(Date.now() / 1000) + cookieSeconds;
+  const token = `${expires}.${sign(id, String(expires)).toString("hex")}`;
+  return `${cookie}=${token}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=${cookieSeconds}`;
+}
+
+/** A fresh cookie when the current one has less than slideSeconds left, otherwise null. */
+function slidingCookie(id, expires) {
+  return expires - Math.floor(Date.now() / 1000) < slideSeconds ? mintCookie(id) : null;
 }
 
 function previewCookie(req) {
@@ -123,15 +148,17 @@ const gateway = createServer(async (req, res) => {
         location: `https://${req.headers.host}${url.pathname}${url.search}`,
         "cache-control": "no-store",
         "referrer-policy": "no-referrer",
-        "set-cookie": `${cookie}=${claim}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=600`,
+        "set-cookie": mintCookie(id),
       })
       .end();
     return;
   }
-  if (!validToken(id, previewCookie(req))) {
+  const expires = tokenExpiry(id, previewCookie(req));
+  if (expires === null) {
     res.writeHead(403).end();
     return;
   }
+  const renewed = slidingCookie(id, expires);
   const data = await target(id);
   if (!data) {
     res.writeHead(503).end("Preview is not running");
@@ -153,6 +180,7 @@ const gateway = createServer(async (req, res) => {
         "referrer-policy": "no-referrer",
       };
       delete headers["set-cookie"];
+      if (renewed) headers["set-cookie"] = renewed;
       res.writeHead(reply.statusCode, headers);
       reply.pipe(res);
     },
@@ -164,15 +192,12 @@ const gateway = createServer(async (req, res) => {
 
 gateway.on("upgrade", async (req, socket, head) => {
   const id = previewId(req);
-  if (
-    !id ||
-    !validToken(id, previewCookie(req)) ||
-    !req.url?.startsWith("/") ||
-    req.url.startsWith("//")
-  ) {
+  const expires = id ? tokenExpiry(id, previewCookie(req)) : null;
+  if (!id || expires === null || !req.url?.startsWith("/") || req.url.startsWith("//")) {
     socket.destroy();
     return;
   }
+  const renewed = slidingCookie(id, expires);
   const data = await target(id);
   if (!data || socket.destroyed) {
     socket.destroy();
@@ -186,7 +211,12 @@ gateway.on("upgrade", async (req, socket, head) => {
   });
   upstream.on("upgrade", (response, remote, buffered) => {
     socket.write(
-      `HTTP/1.1 101 Switching Protocols\r\n${response.rawHeaders.flatMap((value, i, headers) => (i % 2 || value.toLowerCase() === "set-cookie" ? [] : [`${value}: ${headers[i + 1]}`])).join("\r\n")}\r\n\r\n`,
+      `HTTP/1.1 101 Switching Protocols\r\n${[
+        ...response.rawHeaders.flatMap((value, i, headers) =>
+          i % 2 || value.toLowerCase() === "set-cookie" ? [] : [`${value}: ${headers[i + 1]}`],
+        ),
+        ...(renewed ? [`Set-Cookie: ${renewed}`] : []),
+      ].join("\r\n")}\r\n\r\n`,
     );
     if (head.length) remote.write(head);
     if (buffered.length) socket.write(buffered);
