@@ -1,13 +1,9 @@
 *
-!package*.json
-!server.mjs
 !chat.mjs
 !bridge/
 !bridge/stdio-ws-bridge.ts
 !Dockerfile.chat
-!commit-tree.mjs
 !workbench.mjs
-!invoke.mjs
 !template/
 !template/**
 template/node_modules

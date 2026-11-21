@@ -6,9 +6,7 @@ set -euo pipefail
 for file in runtime/*.mjs runtime/template/*.mjs; do
   node --check "$file"
 done
-for file in runtime/*.sh; do
-  bash -n "$file"
-done
+bash -n runtime/check.sh
 # Pre-commit exports the parent index; fixture repositories must use their own.
 while IFS= read -r name; do
   unset "$name"
