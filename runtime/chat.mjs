@@ -39,6 +39,9 @@ let queued = null;
 let last = 0;
 let socket;
 let bridge;
+let githubToken;
+let bridgeGithubToken;
+let turnStatus = "not-started";
 let tail = Promise.resolve();
 const listeners = new Set();
 function serial(work) {
@@ -57,17 +60,27 @@ for await (const event of history()) {
   last = event.index;
   if (event.kind === "message") active = true;
   if (event.kind === "queue") queued = event.data;
-  if (event.kind === "end") active = false;
+  if (event.kind === "end") {
+    active = false;
+    turnStatus = event.data.stopped ? "stopped" : event.data.error || event.data.failed ? "failed" : "ready";
+  }
+}
+function redact(text) {
+  return text.replaceAll(token, "[redacted]")
+    .replaceAll(authority, "[redacted]")
+    .replaceAll(socketToken, "[redacted]")
+    .replace(/(?:gh[opusr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})/gu, "[redacted]");
 }
 async function record(kind, data) {
-  const text = JSON.stringify({ index: last + 1, at: new Date().toISOString(), kind, data }).replaceAll(token, "[redacted]");
+  const text = redact(JSON.stringify({ index: last + 1, at: new Date().toISOString(), kind, data }));
   await appendFile(journal, `${text}\n`, { mode: 0o600 });
   last++;
   for (const send of listeners) send(text);
 }
 if (active) {
-  await record("end", { error: "The sandbox stopped while Claude was working." });
+  await record("end", { error: "The sandbox stopped while Claude was working.", stopped: true });
   active = false;
+  turnStatus = "stopped";
 }
 
 const instructions = [
@@ -75,16 +88,24 @@ const instructions = [
   "For a web app, start or reuse its dev server listening on 0.0.0.0 port 5173. Use a background tool and leave it running so the user can see their app.",
   "If the dev server cannot start because dependencies are missing, install them and retry in the same turn; do not ask the user to install them.",
   `For the Vite template, run npm run dev > ${terminalLog} 2>&1 in the background. For any other dev server, redirect its stdout and stderr to that same path so the user can see the live terminal output.`,
-  "Do not commit or push merely because you finished replying. Use git as an ordinary tool when appropriate.",
+  "Commit or push only when asked. If the user authorizes creating a public GitHub repository and there is no remote, use gh repo create NAME --public --source=. --remote=origin --push. For an existing GitHub remote, use git push when asked. The sandbox can only publish to public repositories. Use GH_TOKEN through gh or Git; never print it, write it to disk, or put it in a URL.",
 ].join(" ");
 
 async function openClaude() {
+  // Only rotate between turns. The replacement resumes the persisted Claude session.
+  if (bridge && bridgeGithubToken !== githubToken) {
+    socket = undefined;
+    const exited = new Promise((resolve) => bridge.once("exit", resolve));
+    bridge.kill();
+    await exited;
+  }
   if (socket?.readyState === WebSocket.OPEN) return;
   const env = {
     HOME: process.env.HOME,
     PATH: process.env.PATH,
     CLAUDE_CONFIG_DIR: `${root}/claude`,
     CLAUDE_CODE_OAUTH_TOKEN: token,
+    ...(githubToken ? { GH_TOKEN: githubToken } : {}),
   };
   const sessionFile = `${root}/session`;
   const saved = await Bun.file(sessionFile).text().catch(() => null);
@@ -95,6 +116,7 @@ async function openClaude() {
     ...(saved ? ["--resume", saved] : []),
   ];
   if (!bridge) {
+    bridgeGithubToken = githubToken;
     bridge = spawn(args[0], args.slice(1), { env, stdio: "ignore" });
     bridge.once("error", () => { bridge = undefined; });
     bridge.once("exit", () => { bridge = undefined; });
@@ -118,8 +140,11 @@ async function openClaude() {
         if (frame.type.startsWith("doable.")) return;
         await record("frame", frame);
         if (frame.type === "result") {
-          await record("end", { failed: frame.is_error === true });
+          const stopped = ["aborted_streaming", "aborted_tools"].includes(frame.terminal_reason);
+          const failed = frame.is_error === true;
+          await record("end", { failed, ...(stopped ? { stopped } : {}) });
           active = false;
+          turnStatus = stopped ? "stopped" : failed ? "failed" : "ready";
           if (queued) {
             const next = queued;
             queued = null;
@@ -136,6 +161,7 @@ async function openClaude() {
         if (!active) return;
         await record("end", { error: "Claude disconnected. The message was not replayed." });
         active = false;
+        turnStatus = "failed";
       });
     });
     ws.send(JSON.stringify({ type: "doable.attach" }));
@@ -156,6 +182,14 @@ async function sendMessage(prompt) {
   }));
 }
 
+async function previewRunning() {
+  const response = await fetch("http://127.0.0.1:5173/", {
+    signal: AbortSignal.timeout(1000), redirect: "manual",
+  }).catch(() => null);
+  await response?.body?.cancel();
+  return response !== null;
+}
+
 Bun.serve({
   port: 8080,
   hostname: "0.0.0.0",
@@ -165,6 +199,29 @@ Bun.serve({
     const url = new URL(request.url);
     if (url.pathname === "/ping") return new Response("ok");
     if (request.headers.get("authorization") !== `Bearer ${authority}`) return new Response(null, { status: 401 });
+    if (url.pathname === "/github" && request.method === "POST") {
+      const input = await request.json().catch(() => null);
+      if (typeof input?.token !== "string" || !/^(?:gh[opusr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})$/u.test(input.token)) {
+        return new Response(null, { status: 400 });
+      }
+      return serial(() => {
+        githubToken = input.token;
+        return new Response(null, { status: 204 });
+      });
+    }
+    if (url.pathname === "/status" && request.method === "GET") {
+      const [head, origin] = await Promise.all([
+        runGit({}, ["rev-parse", "--verify", "HEAD"]).then(({ stdout }) => stdout.trim()).catch(() => null),
+        runGit({}, ["config", "--get", "remote.origin.url"]).then(({ stdout }) => stdout.trim()).catch(() => ""),
+      ]);
+      const remote = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/u.exec(origin);
+      const previewStopped = !active && turnStatus === "ready" && await Bun.file(terminalLog).exists() && !(await previewRunning());
+      return Response.json({
+        status: active ? "working" : previewStopped && turnStatus === "ready" ? "stopped" : turnStatus,
+        repository: remote?.[1] ?? null,
+        head: head && /^[a-f0-9]{40}$/u.test(head) ? head : null,
+      });
+    }
     if (url.pathname === "/events" && request.method === "GET") {
       const after = Number(url.searchParams.get("after") ?? 0);
       if (!Number.isSafeInteger(after) || after < 0) return new Response(null, { status: 400 });
@@ -208,20 +265,12 @@ Bun.serve({
       }
     }
     if (url.pathname === "/preview" && request.method === "GET") {
-      const response = await fetch("http://127.0.0.1:5173/", {
-        signal: AbortSignal.timeout(1000), redirect: "manual",
-      }).catch(() => null);
-      await response?.body?.cancel();
-      return Response.json({ running: response !== null });
+      return Response.json({ running: await previewRunning() });
     }
     if (url.pathname === "/terminal" && request.method === "GET") {
       try {
         const { output, truncated } = await readTerminalTail(terminalLog);
-        const redacted = stripVTControlCharacters(output)
-          .replaceAll(token, "[redacted]")
-          .replaceAll(authority, "[redacted]")
-          .replaceAll(socketToken, "[redacted]");
-        return Response.json({ output: redacted, truncated });
+        return Response.json({ output: redact(stripVTControlCharacters(output)), truncated });
       } catch {
         return new Response(null, { status: 503 });
       }
