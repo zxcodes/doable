@@ -2,12 +2,27 @@ import {
   ArrowUp02Icon,
   Attachment01Icon,
   Cancel01Icon,
+  MoreHorizontalIcon,
   StopIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type Ref,
+} from "react";
 
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
 
 type QueueProps = {
@@ -22,7 +37,7 @@ function queueEditorKey(
   save: () => void,
   cancel: () => void,
 ) {
-  if (event.nativeEvent.isComposing) return;
+  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
   if (event.key === "Escape") cancel();
   else if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
@@ -30,19 +45,25 @@ function queueEditorKey(
   }
 }
 
-function QueueTray({ queued, queueError, onEdit, onRemove }: QueueProps) {
+function QueueTray({
+  queued,
+  queueError,
+  onEdit,
+  onRemove,
+  ref,
+}: QueueProps & { ref: Ref<{ editNewest: () => void }> }) {
   const [edit, setEdit] = useState<{ original: string; text: string }>();
   const stale = edit && edit.original !== queued;
+  function editNewest() {
+    if (queued && onEdit && !edit) setEdit({ original: queued, text: queued });
+  }
+  useImperativeHandle(ref, () => ({ editNewest }));
   function save() {
     if (edit?.text.trim() && !stale) onEdit?.(edit.text.trim(), () => setEdit(undefined));
   }
   return queued || edit ? (
     <div className="mx-2 mt-2 rounded-control bg-panel py-1.75 pr-1.5 pl-3 text-ui shadow-hairline">
-      <p className="text-2xs text-faint">
-        {queued
-          ? "Queued. The agent reads it when this turn ends."
-          : "This message is no longer queued."}
-      </p>
+      {!queued ? <p className="text-2xs text-faint">This message is no longer queued.</p> : null}
       {edit ? (
         <QueueEditor
           text={edit.text}
@@ -53,28 +74,34 @@ function QueueTray({ queued, queueError, onEdit, onRemove }: QueueProps) {
         />
       ) : queued ? (
         <div className="flex items-center gap-1">
+          <span className="shrink-0 pr-1 text-xs text-muted-foreground">Queued</span>
           <span className="min-w-0 flex-1 truncate" title={queued}>
             {queued}
           </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="chip"
-            disabled={!onEdit}
-            onClick={() => setEdit({ original: queued, text: queued })}
-          >
+          <Button type="button" variant="ghost" size="chip" disabled={!onEdit} onClick={editNewest}>
             Edit
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Remove the queued message"
-            disabled={!onRemove}
-            onClick={onRemove}
-          >
-            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="More queue actions"
+                disabled={!onRemove}
+              >
+                <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuGroup>
+                <DropdownMenuItem variant="destructive" onSelect={onRemove}>
+                  <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
+                  Remove
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       ) : null}
       {queueError ? (
@@ -142,10 +169,31 @@ export function Composer({
   onStop?: () => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
+  const queueTray = useRef<{ editNewest: () => void }>(null);
+  const hardwareKeyboardSeen = useRef(false);
   const canSend = !!onSend && !!draft.trim() && !queue.queued;
   function send() {
     if (!canSend) return;
     onSend(draft.trim(), () => setDraft((current) => (current === draft ? "" : current)));
+  }
+  function onDraftKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || /^(?:Arrow|Escape)/u.test(event.key)) {
+      hardwareKeyboardSeen.current = true;
+    }
+    if (event.altKey && event.key === "ArrowUp" && !draft && queue.queued && queue.onEdit) {
+      event.preventDefault();
+      queueTray.current?.editNewest();
+      return;
+    }
+    if (event.key !== "Enter" || event.shiftKey) return;
+    if (
+      !hardwareKeyboardSeen.current &&
+      window.matchMedia("(pointer: coarse) and (not (any-pointer: fine))").matches
+    )
+      return;
+    event.preventDefault();
+    send();
   }
   return (
     <div className="flex-none px-2.5 pt-2 pb-2.5 md:px-5.5 md:pb-4.5">
@@ -156,19 +204,14 @@ export function Composer({
           send();
         }}
       >
-        <QueueTray {...queue} />
+        <QueueTray {...queue} ref={queueTray} />
         <Textarea
           variant="composer"
           aria-label="Message"
-          placeholder={`${busy ? "Message the agent. It reads this when the turn ends." : placeholder} Enter sends, Shift+Enter adds a line.`}
+          placeholder={`${placeholder} Enter sends, Shift+Enter adds a line.`}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              send();
-            }
-          }}
+          onKeyDown={onDraftKey}
         />
         <div className="flex items-center gap-1 px-1.75 pt-1 pb-1.75">
           <Button

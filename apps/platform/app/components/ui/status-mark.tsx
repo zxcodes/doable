@@ -3,6 +3,7 @@ const statusLabel = {
   working: "Working",
   published: "Published",
   failed: "Failed",
+  limited: "Limited",
 };
 
 /**
@@ -16,6 +17,7 @@ export function StatusMark({
   tone = "current",
   surface = "panel",
   label = statusLabel[status],
+  decorative,
 }: {
   status: keyof typeof statusLabel;
   size?: "sm" | "default" | "lg" | "brand";
@@ -25,6 +27,7 @@ export function StatusMark({
   surface?: "panel" | "canvas" | "plate" | "soft";
   /** A more specific label, such as "Revision 4 did not build". */
   label?: string;
+  decorative?: boolean;
 }) {
   return (
     <span
@@ -33,8 +36,9 @@ export function StatusMark({
       data-size={size}
       data-tone={tone}
       data-surface={surface}
-      role="img"
-      aria-label={label}
+      role={decorative ? undefined : "img"}
+      aria-label={decorative ? undefined : label}
+      aria-hidden={decorative || undefined}
     />
   );
 }

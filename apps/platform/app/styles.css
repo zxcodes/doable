@@ -229,6 +229,10 @@
   --c: var(--signal);
   --tick: var(--on-signal);
 }
+[data-slot="status-mark"][data-status="limited"] {
+  --c: var(--signal-text);
+  background: var(--c);
+}
 /* Failed is always the danger colour, whatever the tone. */
 [data-slot="status-mark"][data-status="failed"] {
   --c: var(--danger);

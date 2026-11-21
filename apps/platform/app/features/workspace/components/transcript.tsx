@@ -1,4 +1,4 @@
-import { ArrowRight01Icon, GitBranchIcon } from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, GithubIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
@@ -27,6 +27,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import type { ChatTurn } from "../chat";
+import type { ProjectView } from "../model";
 import { formatSeconds, stepLabel, stepsSummary, turnSteps, type TurnStep } from "../turn-steps";
 
 const STARTER_IDEAS = [
@@ -258,7 +259,7 @@ function RepositoryCard({ repository, sha }: { repository: string; sha: string }
   const url = `https://github.com/${repository}`;
   return (
     <div className="flex min-w-0 items-start gap-2.5 rounded-control bg-card px-3 py-2.5 shadow-hairline">
-      <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} className="mt-0.5 size-4 shrink-0" />
+      <HugeiconsIcon icon={GithubIcon} strokeWidth={1.75} className="mt-0.5 size-4 shrink-0" />
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <a
@@ -325,15 +326,10 @@ function TurnContent({
           You stopped the agent. The edits it made are still in the sandbox.
         </p>
       ) : null}
-      {outcome && "text" in outcome ? (
+      {outcome?.status === "failed" ? (
         <div role="alert" className="flex items-center gap-2 text-ui text-destructive">
           <StatusMark status="failed" size="sm" />
-          <p className="min-w-0 flex-1 wrap-anywhere">
-            {outcome.text}
-            {outcome.resetsAt !== undefined
-              ? ` It resets on ${formatReset.format(outcome.resetsAt * 1000)}.`
-              : ""}
-          </p>
+          <p className="min-w-0 flex-1 wrap-anywhere">{outcome.text}</p>
           {retry ? (
             <Button type="button" variant="outline" size="chip" onClick={retry}>
               Try again
@@ -349,10 +345,26 @@ export type Delivery =
   | { prompt: string; state: "sending" }
   | { prompt: string; state: "failed"; error: string };
 
+function ProviderLimitNotice({ until }: { until: string }) {
+  return (
+    <div
+      role="status"
+      className={`${column} flex items-center gap-2 text-ui text-muted-foreground`}
+    >
+      <StatusMark status="limited" decorative size="sm" />
+      <p>
+        Provider usage limit reached. It resets{" "}
+        <time dateTime={until}>{formatReset.format(new Date(until))}</time>.
+      </p>
+    </div>
+  );
+}
+
 export function Transcript({
   turns,
   repository,
   repositorySha,
+  limit,
   delivery,
   onRetry,
   error,
@@ -360,6 +372,7 @@ export function Transcript({
   turns: ChatTurn[];
   repository?: string;
   repositorySha?: string;
+  limit?: ProjectView["limit"];
   delivery?: Delivery;
   onRetry?: (prompt: string) => void;
   error?: string;
@@ -418,6 +431,7 @@ export function Transcript({
                 {error}
               </p>
             ) : null}
+            {limit ? <ProviderLimitNotice until={limit.until} /> : null}
           </MessageScrollerContent>
         </MessageScrollerViewport>
       </MessageScroller>

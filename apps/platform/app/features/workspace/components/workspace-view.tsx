@@ -1,5 +1,6 @@
 import {
-  GitBranchIcon,
+  Alert02Icon,
+  GithubIcon,
   LayoutRightIcon,
   Menu01Icon,
   MoreHorizontalIcon,
@@ -21,32 +22,19 @@ import { StatusMark } from "@/components/ui/status-mark";
 import { cn } from "@/lib/utils";
 
 import type { ChatTurn } from "../chat";
-import type { ProjectStatus, ProjectView } from "../model";
+import { threadStatus, type ProjectStatus, type ProjectView } from "../model";
 import { useOpenThreads } from "../shell-context";
 import { Composer } from "./composer";
 import { Transcript, TranscriptSkeleton, TranscriptStart, type Delivery } from "./transcript";
 import { Workbench } from "./workbench";
 
-const statusWord = {
-  "not-started": "Not started",
-  ready: "Ready",
-  working: "Working",
-  stopped: "Stopped",
-  failed: "Failed",
-} satisfies Record<ProjectStatus, string>;
-
-const markStatus = {
-  "not-started": "not-started",
-  ready: "published",
-  working: "working",
-  stopped: "not-started",
-  failed: "failed",
-} as const;
-
-function journalPhase(turn: ChatTurn | undefined): ProjectStatus | undefined {
-  if (!turn) return undefined;
+function journalPhase(
+  turn: ChatTurn | undefined,
+  project: ProjectView | null,
+): ProjectStatus | undefined {
+  if (!turn) return project?.status;
   const status = turn.outcome?.status ?? "working";
-  return status === "limited" ? "failed" : status;
+  return status === "limited" ? (project?.status === "limited" ? "limited" : "ready") : status;
 }
 
 const desktopQuery = "(min-width: 48rem)";
@@ -91,7 +79,7 @@ function ThreadBar({
   onShowDock: () => void;
 }) {
   const openThreads = useOpenThreads();
-  const status = phase;
+  const status = phase ? threadStatus[phase] : null;
   return (
     <header className="flex h-bar min-w-0 flex-none items-center gap-2 border-b pr-2 pl-2 md:pl-4.5">
       <Button
@@ -108,19 +96,12 @@ function ThreadBar({
       </h2>
       {status ? (
         <span className="inline-flex flex-none items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
-          <StatusMark
-            status={markStatus[status]}
-            label={statusWord[status]}
-            size="sm"
-            tone="muted"
-          />
-          {statusWord[status]}
+          <StatusMark status={status.status} decorative size="sm" tone="muted" />
+          {status.label}
         </span>
       ) : null}
-      {connection === "reconnecting" ? (
-        <span role="status" className="truncate text-xs text-muted-foreground">
-          Reconnecting
-        </span>
+      {connection === "reconnecting" || connection === "unavailable" ? (
+        <ConnectionNotice reconnecting={connection === "reconnecting"} />
       ) : null}
       <span className="flex-1" />
       {project?.repository ? (
@@ -131,7 +112,7 @@ function ThreadBar({
           className="min-w-0 flex-[0_8_auto] max-md:hidden"
         >
           <a href={`https://github.com/${project.repository}`} target="_blank" rel="noreferrer">
-            <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} />
+            <HugeiconsIcon icon={GithubIcon} strokeWidth={1.75} />
             <span className="truncate font-mono text-code">{project.repository.split("/")[1]}</span>
           </a>
         </Button>
@@ -143,7 +124,12 @@ function ThreadBar({
       ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label="Thread menu" className="max-md:hidden">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Thread menu"
+            className={project ? "max-md:hidden" : "hidden"}
+          >
             <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} />
           </Button>
         </DropdownMenuTrigger>
@@ -170,12 +156,34 @@ function ThreadBar({
         size="icon"
         aria-label="Show or hide the workbench"
         aria-pressed={dockOpen}
-        className="max-md:hidden"
+        className={project ? "max-md:hidden" : "hidden"}
         onClick={onToggleDock}
       >
         <HugeiconsIcon icon={LayoutRightIcon} strokeWidth={1.75} />
       </Button>
     </header>
+  );
+}
+
+function ConnectionNotice({ reconnecting }: { reconnecting: boolean }) {
+  const label = reconnecting ? "Reconnecting" : "Conversation unavailable";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={label}>
+          <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuGroup>
+          <DropdownMenuItem disabled>
+            {reconnecting
+              ? "Reconnecting to the conversation."
+              : "This conversation is unavailable."}
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -196,6 +204,7 @@ function ThreadTranscript({
       turns={turns}
       repository={project?.repository}
       repositorySha={project?.repositorySha}
+      limit={journalPhase(turns.at(-1), project) === "limited" ? project?.limit : undefined}
       delivery={delivery}
       error={error}
       onRetry={onSend && !queued ? (prompt) => onSend(prompt, () => {}) : undefined}
@@ -216,7 +225,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   const [ideaDraft, setIdeaDraft] = useState<string | null>(null);
   const latest = props.turns?.at(-1);
   const busy = !!latest && !latest.outcome;
-  const phase = journalPhase(latest) ?? project?.status;
+  const phase = journalPhase(latest, project);
 
   const conversation = (
     <section

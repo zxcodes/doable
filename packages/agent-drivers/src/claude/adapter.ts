@@ -136,6 +136,7 @@ class ClaudeTranscript {
         const { terminal_reason: reason, result: text, errors, is_error: failed } = result.data;
         this.interrupted = reason === "aborted_streaming" || reason === "aborted_tools";
         if (failed && !this.interrupted) {
+          this.limited ||= result.data.api_error_status === 429;
           this.error = (text || errors?.join("; ") || this.error)?.slice(0, 4000);
         }
         return this.finish();

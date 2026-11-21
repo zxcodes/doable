@@ -30,9 +30,7 @@ export type ChatTurn = {
   startedAt: string;
   items: TranscriptItem[];
   durations: Record<string, number>;
-  outcome?:
-    | { status: "ready" | "stopped" }
-    | { status: "failed" | "limited"; text: string; resetsAt?: number };
+  outcome?: { status: "ready" | "stopped" | "limited" } | { status: "failed"; text: string };
 };
 
 type ChatSnapshot = {
@@ -127,12 +125,8 @@ function subscribeChat(client: QueryClient, projectId: string) {
         const { error, failed } = event.data;
         turn.outcome = adapter.interrupted
           ? { status: "stopped" }
-          : adapter.limited && failed
-            ? {
-                status: "limited",
-                text: "Claude usage limit reached.",
-                resetsAt: adapter.resetsAt,
-              }
+          : adapter.limited && failed && !error
+            ? { status: "limited" }
             : error || failed
               ? {
                   status: "failed",
