@@ -506,8 +506,25 @@ function usePreview(projectId: string, enabled: boolean) {
   return useQuery(workbenchQueries.preview(projectId, enabled));
 }
 
-export function Workbench({ projectId, onBack }: { projectId: string; onBack?: () => void }) {
+export function Workbench({
+  projectId,
+  onBack,
+  previewRequest,
+}: {
+  projectId: string;
+  onBack?: () => void;
+  previewRequest?: number;
+}) {
   const [tab, setTab] = useState("preview");
+  const [lastPreviewRequest, setLastPreviewRequest] = useState(previewRequest);
+  const previewTrigger = useRef<HTMLButtonElement>(null);
+  if (lastPreviewRequest !== previewRequest) {
+    setLastPreviewRequest(previewRequest);
+    if (previewRequest !== undefined) setTab("preview");
+  }
+  useEffect(() => {
+    if (previewRequest !== undefined) previewTrigger.current?.focus();
+  }, [previewRequest]);
   const preview = usePreview(projectId, tab === "preview" || tab === "terminal");
   const changes = useChanges(projectId);
   const changedFiles = changes.data?.files;
@@ -535,7 +552,9 @@ export function Workbench({ projectId, onBack }: { projectId: string; onBack?: (
           </Button>
         ) : null}
         <TabsList variant="workspace" aria-label="Workbench views">
-          <TabsTrigger value="preview">Preview</TabsTrigger>
+          <TabsTrigger ref={previewTrigger} value="preview">
+            Preview
+          </TabsTrigger>
           <TabsTrigger value="files">Files</TabsTrigger>
           <TabsTrigger value="changes">
             Changes{changedFiles?.length ? <TabsCount>{changedFiles.length}</TabsCount> : null}
