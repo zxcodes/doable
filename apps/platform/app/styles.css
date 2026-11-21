@@ -920,12 +920,21 @@ diffs-container {
   color: transparent;
   animation: shimmer-sweep 1.8s linear infinite;
 }
+.dark [data-slot="shimmer"][data-workspace-starting] {
+  /* Keep the label as text ink so dark-mode extensions don't recolor it as a background. */
+  background: none;
+  color: var(--foreground);
+  mask-image: linear-gradient(90deg, #000c 38%, #000 50%, #000c 62%);
+  mask-size: 200% 100%;
+}
 @keyframes shimmer-sweep {
   from {
     background-position: 150% 0;
+    mask-position: 150% 0;
   }
   to {
     background-position: -50% 0;
+    mask-position: -50% 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -933,6 +942,10 @@ diffs-container {
     animation: none;
     background: none;
     color: var(--muted-foreground);
+  }
+  .dark [data-slot="shimmer"][data-workspace-starting] {
+    mask: none;
+    color: var(--foreground);
   }
 }
 [data-slot="dictation-dock"] {

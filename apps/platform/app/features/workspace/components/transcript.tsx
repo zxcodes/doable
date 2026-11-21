@@ -545,7 +545,7 @@ export function Transcript({
             {starting ? (
               <div className={`${column} flex h-6 items-center justify-start gap-2.5`}>
                 <Spinner variant="dot" aria-label="Starting workspace" />
-                <Shimmer>Starting workspace</Shimmer>
+                <Shimmer data-workspace-starting>Starting workspace</Shimmer>
               </div>
             ) : null}
             {error ? (
