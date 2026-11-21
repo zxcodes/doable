@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+if [[ ${DOABLE_APPROVED_DEPLOY:-} != yes ]]; then
+  echo 'Deployment requires explicit owner approval. Subscription provisioning on AgentCore is not ready.' >&2
+  exit 1
+fi
 source "$(dirname -- "$0")/common.sh"
 
 if [[ -s $state/runtime.json && ${UPDATE_DOABLE_RUNTIME:-} != yes ]]; then
@@ -13,6 +17,17 @@ fi
 if [[ ! -s $state/bucket.json ]]; then
   awsx s3api create-bucket --bucket "$bucket" --create-bucket-configuration LocationConstraint="$region" | tee "$state/bucket.json"
 fi
+if [[ ! -s $state/export-bucket.json ]]; then
+  awsx s3api create-bucket --bucket "$export_bucket" --create-bucket-configuration LocationConstraint="$region" | tee "$state/export-bucket.json"
+fi
+awsx s3api put-public-access-block --bucket "$export_bucket" \
+  --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+jq -n --arg bucket "arn:aws:s3:::$export_bucket" \
+  '{Version:"2012-10-17",Statement:[
+    {Sid:"DenyPlaintextTransport",Effect:"Deny",Principal:"*",Action:"s3:*",Resource:[$bucket,($bucket+"/*")],Condition:{Bool:{"aws:SecureTransport":"false"}}},
+    {Sid:"DenyUnconditionalWrite",Effect:"Deny",Principal:"*",Action:"s3:PutObject",Resource:($bucket+"/commits/*"),Condition:{StringNotEquals:{"s3:if-none-match":"*"}}}
+  ]}' > "$state/export-bucket-policy.json"
+awsx s3api put-bucket-policy --bucket "$export_bucket" --policy "file://$state/export-bucket-policy.json"
 awsx s3api put-public-access-block --bucket "$bucket" \
   --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 awsx s3api put-bucket-tagging --bucket "$bucket" --tagging "TagSet=[{Key=Project,Value=$name}]"
@@ -39,19 +54,17 @@ if [[ ! -s $state/role.json ]]; then
     --tags Key=Project,Value="$name" | tee "$state/role.json"
 fi
 role=$(jq -er .Role.Arn "$state/role.json")
-awsx bedrock get-inference-profile --inference-profile-identifier "$model" > "$state/model.json"
-jq -n --slurpfile model "$state/model.json" --arg ecr "arn:aws:ecr:$region:$account:repository/$name" \
+jq -n --arg ecr "arn:aws:ecr:$region:$account:repository/$name" \
   --arg core "$core:workload-identity-directory/default" --arg runtime "$runtime_name" \
   --arg logs "arn:aws:logs:$region:$account:log-group:" --arg previews "arn:aws:s3:::$bucket/previews/*" \
+  --arg exports "arn:aws:s3:::$export_bucket/commits/*" \
   '{Version:"2012-10-17",Statement:[
     {Effect:"Allow",Action:["ecr:BatchGetImage","ecr:GetDownloadUrlForLayer"],Resource:$ecr},
     {Effect:"Allow",Action:"ecr:GetAuthorizationToken",Resource:"*"},
     {Effect:"Allow",Action:["logs:CreateLogGroup","logs:DescribeLogStreams","logs:CreateLogStream","logs:PutLogEvents"],Resource:($logs+"/aws/bedrock-agentcore/runtimes/"+$runtime+"-*")},
     {Effect:"Allow",Action:"logs:DescribeLogGroups",Resource:($logs+"*")},
     {Effect:"Allow",Action:"bedrock-agentcore:GetWorkloadAccessToken",Resource:[$core,($core+"/workload-identity/"+$runtime+"-*")]},
-    {Effect:"Allow",Action:["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],Resource:([$model[0].inferenceProfileArn]+[$model[0].models[].modelArn])},
-    {Effect:"Allow",Action:"bedrock:GetInferenceProfile",Resource:$model[0].inferenceProfileArn},
-    {Effect:"Allow",Action:"s3:PutObject",Resource:$previews}
+    {Effect:"Allow",Action:"s3:PutObject",Resource:[$previews,$exports]}
   ]}' > "$state/permissions.json"
 awsx iam put-role-policy --role-name "$name" --policy-name "$name" --policy-document "file://$state/permissions.json"
 
@@ -73,10 +86,15 @@ if ! awsx ecr describe-images --repository-name "$name" --image-ids "imageTag=$t
   trap - EXIT
 fi
 digest=$(awsx ecr describe-images --repository-name "$name" --image-ids "imageTag=$tag" --query 'imageDetails[0].imageDigest' --output text)
+runtime_env="PREVIEW_BUCKET=$bucket,PREVIEW_DOMAIN=$domain,EXPORT_BUCKET=$export_bucket"
+if [[ ${DOABLE_TRUSTED_OPERATOR_EDITS:-} == yes ]]; then
+  echo 'Enabling edits for trusted operators ONLY; generated code is not isolated from runtime credentials.' >&2
+  runtime_env+=",DOABLE_TRUSTED_OPERATOR_EDITS=yes"
+fi
 args=(--agent-runtime-artifact "{\"containerConfiguration\":{\"containerUri\":\"$repo@$digest\"}}"
   --role-arn "$role" --network-configuration networkMode=PUBLIC --protocol-configuration serverProtocol=HTTP
   --filesystem-configurations '[{"sessionStorage":{"mountPath":"/mnt/workspace"}}]'
-  --environment-variables "PREVIEW_BUCKET=$bucket,PREVIEW_DOMAIN=$domain")
+  --environment-variables "$runtime_env")
 if [[ ! -s $state/runtime.json ]]; then
   awsx bedrock-agentcore-control create-agent-runtime --agent-runtime-name "$runtime_name" \
     --tags Project="$name" "${args[@]}" | tee "$state/runtime.json"

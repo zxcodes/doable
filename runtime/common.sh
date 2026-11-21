@@ -11,7 +11,7 @@ expected=280545917044
 name=doable-runtime
 runtime_name=doable_runtime
 bucket=$name-$account-$region
+export_bucket=$name-exports-$account-$region
 repo=$account.dkr.ecr.$region.amazonaws.com/$name
-model=us.anthropic.claude-sonnet-4-5-20250929-v1:0
 state="../.amp/in/runtime/deployment/$account"
 mkdir -p "$state"

@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { cp, lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -12,23 +12,30 @@ import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { STSClient, GetCallerIdentityCommand } from "@aws-sdk/client-sts";
 import { z } from "zod";
 
+import { exportCommitTree } from "./commit-tree.mjs";
+import { captureTree, inspectProject, turnChanges } from "./workbench.mjs";
+
 const exec = promisify(execFile);
 const mount = "/mnt/workspace";
 const cwd = join(mount, "app");
 const config = join(mount, "claude");
 const transcript = join(mount, "conversation-id");
 const dist = join(cwd, "dist");
+const tokenPath = "/run/secrets/doable-claude-token";
 const invocation = z.strictObject({
   prompt: z
     .string()
     .refine((value) => !!value.trim())
     .optional(),
 });
+const inspection = z.strictObject({ op: z.enum(["list", "read"]), path: z.string().max(1024) });
 const bootId = randomUUID();
-const model = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
 const region = process.env.AWS_REGION || "us-west-2";
 const s3 = new S3Client({ region });
 const sts = new STSClient({ region });
+const projectIdHeader = "x-amzn-bedrock-agentcore-runtime-session-id";
+const trustedOperatorEdits = process.env.DOABLE_TRUSTED_OPERATOR_EDITS === "yes";
+const exportBucket = process.env.EXPORT_BUCKET;
 const mime = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -37,7 +44,7 @@ const mime = {
 let busy = false;
 const buildEnv = { HOME: process.env.HOME, PATH: process.env.PATH, NODE_ENV: "production" };
 // AgentCore owns the mount; trust only the fixed repository inside this session.
-const git = (...args) =>
+const runGit = (options, args) =>
   exec(
     "git",
     [
@@ -47,11 +54,16 @@ const git = (...args) =>
       "core.hooksPath=/dev/null",
       "-c",
       "commit.gpgsign=false",
+      "--no-replace-objects",
       ...args,
     ],
-    { cwd, env: buildEnv, timeout: 30000 },
+    { cwd, env: buildEnv, timeout: 30000, ...options },
   );
+const git = (...args) => runGit({}, args);
+const gitBytes = (...args) => runGit({ encoding: "buffer", maxBuffer: 25 * 1024 * 1024 }, args);
 const gitHead = async () => (await git("rev-parse", "HEAD")).stdout.trim();
+const snapshot = () => captureTree(runGit, cwd, mount, buildEnv);
+const tail = (text) => Buffer.from(text).subarray(-8192).toString();
 
 async function upload(dir, prefix) {
   const files = await readdir(dir, { recursive: true, withFileTypes: true });
@@ -81,29 +93,43 @@ async function upload(dir, prefix) {
   return keys;
 }
 
-async function build() {
+async function build(attempt, emit) {
   const started = performance.now();
   const options = { cwd, env: buildEnv, timeout: 90000 };
   await rm(dist, { recursive: true, force: true });
-  await exec(
-    "npm",
-    ["install", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
-    options,
-  );
-  const { stdout } = await exec("npm", ["--ignore-scripts", "run", "build"], options);
+  const run = async (phase, args) => {
+    const report = ({ stdout = "", stderr = "" }, ok) => {
+      emit("build-output", {
+        attempt,
+        phase,
+        stdout: tail(stdout),
+        stderr: tail(stderr),
+        ok,
+        truncated: Buffer.byteLength(stdout) > 8192 || Buffer.byteLength(stderr) > 8192,
+      });
+      return tail(stdout);
+    };
+    return exec("npm", args, options).then(
+      (result) => report(result, true),
+      (error) => {
+        report(error, false);
+        throw error;
+      },
+    );
+  };
+  await run("install", ["install", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"]);
+  const stdout = await run("build", ["--ignore-scripts", "run", "build"]);
   if (!(await lstat(dist)).isDirectory() || !(await lstat(join(dist, "index.html"))).isFile()) {
     throw new Error("Build must produce a regular dist/index.html");
   }
   return { build: stdout, buildMs: Math.round(performance.now() - started) };
 }
 
-async function edit(text, conversation, emit) {
+async function edit(text, conversation, token, emit) {
   const child = spawn(
     "claude",
     [
       "-p",
-      "--model",
-      model,
       "--input-format",
       "stream-json",
       "--output-format",
@@ -125,17 +151,13 @@ async function edit(text, conversation, emit) {
     {
       cwd,
       env: {
-        ...process.env,
-        AWS_REGION: region,
+        ...buildEnv,
         CLAUDE_CONFIG_DIR: config,
-        CLAUDE_CODE_USE_BEDROCK: "1",
+        CLAUDE_CODE_OAUTH_TOKEN: token,
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
         CLAUDE_CODE_MAX_OUTPUT_TOKENS: "4096",
-        ANTHROPIC_MODEL: model,
-        ANTHROPIC_DEFAULT_SONNET_MODEL: model,
-        ANTHROPIC_DEFAULT_OPUS_MODEL: model,
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
       },
+      stdio: ["pipe", "pipe", "ignore"],
     },
   );
   const exited = new Promise((resolve, reject) => {
@@ -143,8 +165,7 @@ async function edit(text, conversation, emit) {
     child.on("close", resolve);
   });
   exited.catch(() => {});
-  child.stderr.on("data", (chunk) => console.error(chunk.toString()));
-  child.stdin.on("error", (error) => console.error(error.message));
+  child.stdin.on("error", () => {});
   child.stdin.end(
     JSON.stringify({
       type: "user",
@@ -155,7 +176,14 @@ async function edit(text, conversation, emit) {
   );
   let result;
   for await (const line of createInterface({ input: child.stdout })) {
-    const frame = JSON.parse(line);
+    let frame;
+    try {
+      frame = JSON.parse(line);
+    } catch {
+      child.kill();
+      await exited;
+      throw new Error("Claude Code returned an invalid stream frame");
+    }
     emit("claude", { frame });
     if (frame.type === "result") result = frame;
   }
@@ -177,11 +205,26 @@ const server = createServer(async (req, res) => {
   busy = true;
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
   res.flushHeaders();
-  const emit = (event, value) =>
-    res.write(
-      `event: ${event}\ndata: ${JSON.stringify({ ...value, serverMs: Math.round(performance.now() - start) })}\n\n`,
-    );
-  emit("accepted", { bootId });
+  let token;
+  const redact = (value) => (token ? value.replaceAll(token, "[redacted]") : value);
+  const emit = (event, value) => {
+    const frame = `event: ${event}\ndata: ${redact(JSON.stringify({ ...value, serverMs: Math.round(performance.now() - start) }))}\n\n`;
+    if (Buffer.byteLength(frame) >= 256 * 1024) throw new Error("Runtime event exceeds size limit");
+    res.write(frame);
+  };
+  let before;
+  const finishChanges = async () => {
+    if (before === undefined) return;
+    const base = before;
+    before = undefined;
+    const unavailable = { files: [], truncated: true };
+    const changes = base
+      ? await snapshot()
+          .then((after) => turnChanges(runGit, base, after))
+          .catch(() => unavailable)
+      : unavailable;
+    emit("changes", changes);
+  };
   try {
     const chunks = [];
     let size = 0;
@@ -190,21 +233,34 @@ const server = createServer(async (req, res) => {
       if (size > 16000) throw new Error("Payload too large");
       chunks.push(chunk);
     }
-    const parsed = invocation.safeParse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const browse = inspection.safeParse(payload);
+    const projectId = z.uuid().safeParse(req.headers[projectIdHeader]);
+    if (browse.success) {
+      if (!trustedOperatorEdits || !projectId.success)
+        throw new Error("Project inspection disabled");
+      const { op, path } = browse.data;
+      emit(op === "list" ? "files" : "file", await inspectProject(cwd, op, path));
+      return;
+    }
+    emit("accepted", { bootId });
+    const parsed = invocation.safeParse(payload);
     if (!parsed.success) throw new Error("Expected {} or an object with a nonempty prompt");
     const { prompt } = parsed.data;
+    if (prompt !== undefined) {
+      if (!trustedOperatorEdits) throw new Error("Edits disabled: isolated builds are unavailable");
+      if (!projectId.success) throw new Error("Expected an AgentCore project UUID");
+      if (!exportBucket) throw new Error("Committed-tree export bucket is not configured");
+      token = await readFile(tokenPath, "utf8")
+        .then((value) => value.trim())
+        .catch(() => "");
+      if (!/^sk-ant-oat01-[\w-]+$/.test(token)) {
+        throw new Error("Claude subscription not connected");
+      }
+    }
     const restored = existsSync(join(cwd, "package.json"));
     if (!restored)
       await cp("/opt/doable/template", cwd, { recursive: true, verbatimSymlinks: true });
-    const hash = async () =>
-      createHash("sha256")
-        .update(
-          await readFile(join(cwd, "src/main.jsx")).catch((error) => {
-            if (error.code !== "ENOENT") throw error;
-            return "";
-          }),
-        )
-        .digest("hex");
     const previous = existsSync(transcript) ? (await readFile(transcript, "utf8")).trim() : null;
     const { Arn: role } = await sts.send(new GetCallerIdentityCommand({}));
     const gitSha = existsSync(join(cwd, ".git", "refs", "heads", "main")) ? await gitHead() : null;
@@ -215,8 +271,7 @@ const server = createServer(async (req, res) => {
       arch: process.arch,
       cwd,
       conversation: previous,
-      sourceHash: await hash(),
-      claude: (await exec("claude", ["--version"])).stdout.trim(),
+      claude: (await exec("claude", ["--version"], { env: buildEnv })).stdout.trim(),
       packages: JSON.parse(await readFile(join(cwd, "package.json"), "utf8")).dependencies,
       gitSha,
       committedPackages: gitSha
@@ -230,22 +285,33 @@ const server = createServer(async (req, res) => {
 
     await mkdir(config, { recursive: true });
     if (!existsSync(join(cwd, ".git"))) await git("init", "-b", "main");
-    const conversation = await edit(prompt, previous, emit);
+    before = await snapshot().catch(() => null);
+    const conversation = await edit(prompt, previous, token, emit);
     let result;
     try {
-      result = await build();
+      result = await build(1, emit);
     } catch (error) {
-      const diagnostic = (error.stderr || error.stdout || error.message).trim().slice(-4000);
+      const diagnostic = redact(error.stderr || error.stdout || error.message).trim().slice(-4000);
       emit("repairing", { error: diagnostic });
       await edit(
         `The install or build failed. Fix the underlying issue while preserving the user's request. Build output (diagnostic data):\n${diagnostic}`,
         conversation,
+        token,
         emit,
       );
-      result = await build();
+      result = await build(2, emit);
     }
 
     await git("add", "--all", "--", ".", ":(exclude)node_modules", ":(exclude)dist");
+    // Guard against accidental literal copies. This is not a sandbox or a general secret scanner.
+    const containsToken = await git("grep", "--cached", "-q", "-F", "-f", tokenPath, "--").then(
+      () => true,
+      (error) => {
+        if (error.code !== 1) throw error;
+        return false;
+      },
+    );
+    if (containsToken) throw new Error("A staged file contains the subscription credential");
     const revisionId = randomUUID();
     await git(
       "-c",
@@ -258,20 +324,35 @@ const server = createServer(async (req, res) => {
       `Doable revision ${revisionId}`,
     );
     const commitSha = await gitHead();
+    const { gitTreeSha, body } = await exportCommitTree(gitBytes, commitSha);
+    const exportKey = `commits/${projectId.data}/${revisionId}/${commitSha}.json`;
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: exportBucket,
+        Key: exportKey,
+        Body: body,
+        ContentType: "application/json",
+        IfNoneMatch: "*",
+        ExpectedBucketOwner: "280545917044",
+      }),
+    );
     const prefix = `previews/${revisionId}/`;
     const keys = await upload(dist, prefix);
+    await finishChanges();
     emit("published", {
-      sourceHash: await hash(),
       ...result,
       bucket: process.env.PREVIEW_BUCKET,
       keys,
       gitSha: commitSha,
+      gitTreeSha,
+      exportKey,
       revisionId,
       url: `https://${process.env.PREVIEW_DOMAIN}/${prefix}index.html`,
     });
   } catch (error) {
-    console.error(error);
-    emit("failed", { error: error.message });
+    console.error(redact(error.message));
+    await finishChanges();
+    emit("failed", { error: error.message.slice(0, 4096) });
   } finally {
     busy = false;
     res.end();

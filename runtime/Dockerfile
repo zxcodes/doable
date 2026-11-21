@@ -11,7 +11,7 @@ WORKDIR /opt/doable
 COPY --from=build /opt/doable/ ./
 COPY --from=build /usr/local/ /usr/local/
 RUN claude --version
-COPY server.mjs invoke.mjs ./
+COPY server.mjs commit-tree.mjs invoke.mjs workbench.mjs ./
 ENV NODE_ENV=production
 USER node
 EXPOSE 8080

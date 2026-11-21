@@ -4,7 +4,8 @@
 
 - Read `CONTRACT.md` before changing the web, runtime, or storage boundary.
 - Doable is read-only. Copy borrowed files with `cp` or `mv` inside Doable, then edit the copy. Record the source in `DOABLE.md`.
-- Use `aws-hackathon` in `us-west-2` for Doable. Prefix resources with `doable`, and leave workshop and spike resources unchanged. Bedrock invocations use only `us.anthropic.claude-sonnet-4-5-20250929-v1:0`.
+- Use `aws-hackathon` in `us-west-2` for Doable. Prefix resources with `doable`, and leave the workshop's resources (the `code-editor` stack and its CloudFront distribution) unchanged.
+- The organisers terminate hackathon accounts for heavy use, and one more flagged account can shut down every team's. Never invoke a Bedrock model, and never launch EC2 instances or GPU compute of any kind. Agents reach models through credentials the owner supplies from outside AWS (an OpenAI key for Codex, a Claude subscription), never through AWS. Create, change, or delete an AWS resource only after the owner approves that change in the thread.
 
 ## Mock first
 

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+echo 'Disabled: historical Bedrock model proof. Verify the subscription path locally instead.' >&2
+exit 1
 source "$(dirname -- "$0")/common.sh"
 arn=$(jq -er .agentRuntimeArn "$state/runtime.json")
 session=$(uuidgen | tr '[:upper:]' '[:lower:]')

@@ -7,10 +7,14 @@ Invoke AgentCore `DEFAULT` with `contentType: application/json`, `accept: text/e
 - `accepted`: `{ bootId }`; `workspace`: readiness information.
 - `claude`: `{ frame }`, a raw Claude Code stream-json frame. The web adapter maps this to `agent: { harness: "claude", frame }` before interpreting it. The parser owns conversion to transcript items; routes do not inspect provider fields.
 - `repairing`: optional nonterminal `{ error }` describing the failed build before the single retry.
-- `published`: `{ url, buildMs, sourceHash, keys, bucket, build }`; the Doable runtime adds `gitSha` (40 lowercase hexadecimal characters) and `revisionId` (UUID). `url` is an immutable CloudFront preview.
+- `build-output`: `{ attempt, phase, stdout, stderr, ok, truncated }` for each completed install or build phase, with bounded output tails.
+- `changes`: `{ files: [{ path, status, additions, deletions, patch, truncated }], truncated }`, compared with the pre-turn working tree, including when a build fails.
+- `published`: `{ url, buildMs, gitSha, revisionId, exportKey, gitTreeSha }`. `url` is an immutable CloudFront preview; the trusted web server reads the exact private export key and verifies its Git tree before publishing. The legacy spike may send `sourceHash`; the Doable runtime does not.
 - `failed`: `{ error }`. An edit ending without `published` or `failed` is a transport failure.
 
-The only supported harness is Claude Code on the pinned Bedrock Sonnet 4.5 profile. No client-selected model or credentials. GitHub credentials are never sent to the runtime.
+The current harness is Claude Code authenticated with the trusted operator's subscription. Without its local secret file, edits fail closed; there is no Bedrock model path. No client-selected model or credentials. GitHub credentials are never sent to the runtime.
+
+For trusted workspace inspection, invoke the same session with `{ op: "list", path: "" }` or `{ op: "read", path: "src/main.jsx" }`. The runtime sends one `files` or `file` event (or `failed`) and closes the stream. Paths are project-relative; links, blocked names, binary content, and reads over 128 KiB are rejected. Busy sessions return 409.
 
 ## Project and turn records
 
