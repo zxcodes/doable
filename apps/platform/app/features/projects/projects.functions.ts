@@ -24,7 +24,12 @@ async function owner() {
 export const readWorkspaceSession = createServerFn().handler(async () => {
   const session = await sessionForRequest();
   return session
-    ? { ownerId: session.ownerId, name: session.user.name, enabled: session.enabled }
+    ? {
+        ownerId: session.ownerId,
+        name: session.user.name,
+        image: session.user.image ?? null,
+        enabled: session.enabled,
+      }
     : null;
 });
 

@@ -22,7 +22,7 @@ function WorkspaceLayout() {
         threads: projects.data ?? [],
         currentId: projectId,
         draft: !projectId,
-        owner: { name: session.name },
+        owner: { name: session.name, image: session.image },
         // Ages are relative to when the list was read, so server and client render the same.
         now: projects.dataUpdatedAt,
       }}
