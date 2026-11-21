@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { constants, createReadStream } from "node:fs";
-import { appendFile, cp, mkdir, open, readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, open, readFile, readdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 import { promisify, stripVTControlCharacters } from "node:util";
@@ -31,6 +31,7 @@ if ((await readdir(cwd)).length === 0) {
   const seed = Date.now();
   console.info("[doable] workspace seed started");
   await cp("/opt/doable/chat-template", cwd, { recursive: true, verbatimSymlinks: true });
+  await symlink("/opt/doable/starter/node_modules", `${cwd}/node_modules`);
   await runGit({}, ["init", "-q", "-b", "main"]);
   await runGit({}, ["config", "user.name", "Doable"]);
   await runGit({}, ["config", "user.email", "doable@localhost"]);

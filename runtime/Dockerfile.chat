@@ -8,7 +8,10 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY chat.mjs codex.mjs workbench.mjs ./
 COPY bridge/stdio-ws-bridge.ts ./bridge/
 COPY template/package*.json ./chat-template/
-RUN npm ci --prefix chat-template --include=dev
+RUN npm ci --prefix chat-template --include=dev \
+    && mkdir starter \
+    && mv chat-template/node_modules starter/ \
+    && chown -R node:node starter/node_modules
 COPY template ./chat-template
 USER node
 ENV NODE_ENV=development
