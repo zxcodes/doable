@@ -73,6 +73,7 @@ if (active) {
 const instructions = [
   "You are in the Doable app workspace. Use your normal tools to inspect, edit, run installs and run tests.",
   "For a web app, start or reuse its dev server listening on 0.0.0.0 port 5173. Use a background tool and leave it running so the user can see their app.",
+  "If the dev server cannot start because dependencies are missing, install them and retry in the same turn; do not ask the user to install them.",
   `For the Vite template, run npm run dev > ${terminalLog} 2>&1 in the background. For any other dev server, redirect its stdout and stderr to that same path so the user can see the live terminal output.`,
   "Do not commit or push merely because you finished replying. Use git as an ordinary tool when appropriate.",
 ].join(" ");

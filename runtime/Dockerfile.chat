@@ -5,7 +5,7 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY chat.mjs workbench.mjs ./
 COPY bridge/stdio-ws-bridge.ts ./bridge/
 COPY template/package*.json ./chat-template/
-RUN npm ci --prefix chat-template
+RUN npm ci --prefix chat-template --include=dev
 COPY template ./chat-template
 USER node
 ENV NODE_ENV=development
