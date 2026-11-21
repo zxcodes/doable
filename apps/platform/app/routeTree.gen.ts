@@ -10,11 +10,18 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as OperatorRouteImport } from './routes/operator'
 import { Route as ApiStreamCheckRouteImport } from './routes/api.stream-check'
+import { Route as ApiTurnRouteImport } from './routes/api.turn'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OperatorRoute = OperatorRouteImport.update({
+  id: '/operator',
+  path: '/operator',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiStreamCheckRoute = ApiStreamCheckRouteImport.update({
@@ -22,31 +29,44 @@ const ApiStreamCheckRoute = ApiStreamCheckRouteImport.update({
   path: '/api/stream-check',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTurnRoute = ApiTurnRouteImport.update({
+  id: '/api/turn',
+  path: '/api/turn',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/operator': typeof OperatorRoute
   '/api/stream-check': typeof ApiStreamCheckRoute
+  '/api/turn': typeof ApiTurnRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/operator': typeof OperatorRoute
   '/api/stream-check': typeof ApiStreamCheckRoute
+  '/api/turn': typeof ApiTurnRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/operator': typeof OperatorRoute
   '/api/stream-check': typeof ApiStreamCheckRoute
+  '/api/turn': typeof ApiTurnRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/api/stream-check'
+  fullPaths: '/' | '/operator' | '/api/stream-check' | '/api/turn'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/api/stream-check'
-  id: '__root__' | '/' | '/api/stream-check'
+  to: '/' | '/operator' | '/api/stream-check' | '/api/turn'
+  id: '__root__' | '/' | '/operator' | '/api/stream-check' | '/api/turn'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  OperatorRoute: typeof OperatorRoute
   ApiStreamCheckRoute: typeof ApiStreamCheckRoute
+  ApiTurnRoute: typeof ApiTurnRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -58,6 +78,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/operator': {
+      id: '/operator'
+      path: '/operator'
+      fullPath: '/operator'
+      preLoaderRoute: typeof OperatorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/stream-check': {
       id: '/api/stream-check'
       path: '/api/stream-check'
@@ -65,12 +92,21 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiStreamCheckRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/turn': {
+      id: '/api/turn'
+      path: '/api/turn'
+      fullPath: '/api/turn'
+      preLoaderRoute: typeof ApiTurnRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  OperatorRoute: OperatorRoute,
   ApiStreamCheckRoute: ApiStreamCheckRoute,
+  ApiTurnRoute: ApiTurnRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

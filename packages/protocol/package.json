@@ -1,0 +1,12 @@
+{
+  "name": "@doable/protocol",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./contracts": "./src/contracts.ts",
+    "./transcript": "./src/transcript.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

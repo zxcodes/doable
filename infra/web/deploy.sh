@@ -30,8 +30,20 @@ aws_web logs put-retention-policy --log-group-name "$log_group" --retention-in-d
 aws_web iam put-role-policy --role-name "$function_name" --policy-name "$log_policy" \
   --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"logs:CreateLogStream\",\"logs:PutLogEvents\"],\"Resource\":\"arn:aws:logs:$region:$account:log-group:$log_group:log-stream:*\"}]}"
 
+printf '{"Variables":{}}' > "$scratch/env.json"
+if [[ -n ${DOABLE_OPERATOR_KEY_SHA256:-} ]]; then
+  [[ $DOABLE_OPERATOR_KEY_SHA256 =~ ^[0-9a-f]{64}$ ]]
+  [[ ${DOABLE_SPIKE_SESSION_ID:-} =~ ^[0-9a-f-]{36}$ ]]
+  spike="arn:aws:bedrock-agentcore:$region:$account:runtime/lovable_aws_spike-w4Q3wcFGWA"
+  jq -n --arg arn "$spike" --arg session "$DOABLE_SPIKE_SESSION_ID" --arg digest "$DOABLE_OPERATOR_KEY_SHA256" \
+    '{Variables:{DOABLE_SPIKE_RUNTIME_ARN:$arn,DOABLE_SPIKE_SESSION_ID:$session,DOABLE_OPERATOR_KEY_SHA256:$digest}}' > "$scratch/env.json"
+  jq -n --arg arn "$spike" '{Version:"2012-10-17",Statement:[{Effect:"Allow",Action:"bedrock-agentcore:InvokeAgentRuntime",Resource:[$arn,($arn+"/runtime-endpoint/DEFAULT")]}]}' > "$scratch/spike-policy.json"
+  aws_web iam put-role-policy --role-name "$function_name" --policy-name doable-web-spike --policy-document "file://$scratch/spike-policy.json"
+else
+  allow_aws_error NoSuchEntity iam delete-role-policy --role-name "$function_name" --policy-name doable-web-spike
+fi
 runtime=(--runtime nodejs24.x --handler server/index.handler --role "$role" \
-  --timeout 30 --memory-size 256 --logging-config "LogGroup=$log_group")
+  --timeout 900 --memory-size 256 --logging-config "LogGroup=$log_group" --environment "file://$scratch/env.json")
 existing=$(allow_aws_error ResourceNotFoundException lambda get-function-configuration \
   --function-name "$function_name" --query FunctionName --output text)
 if [[ -z $existing ]]; then
