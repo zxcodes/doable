@@ -58,6 +58,15 @@ export async function postChatAction(projectId: string, action: ChatAction) {
   if (response.status === 204) return;
   if (response.status === 409)
     throw new Error("The conversation changed. Check the latest state and try again.");
+  if (response.status === 502) {
+    const message = await response.text().catch(() => "");
+    if (
+      message === "Could not connect GitHub to the sandbox" ||
+      message === "Could not reach the local sandbox"
+    ) {
+      throw new Error(message);
+    }
+  }
   throw new Error("The sandbox did not confirm this action.");
 }
 

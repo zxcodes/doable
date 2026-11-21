@@ -21,27 +21,33 @@ import { StatusMark } from "@/components/ui/status-mark";
 import { cn } from "@/lib/utils";
 
 import type { ChatTurn } from "../chat";
-import type { ProjectView } from "../model";
+import type { ProjectStatus, ProjectView } from "../model";
 import { useOpenThreads } from "../shell-context";
 import { Composer } from "./composer";
 import { Transcript, TranscriptSkeleton, TranscriptStart, type Delivery } from "./transcript";
 import { Workbench } from "./workbench";
 
 const statusWord = {
+  "not-started": "Not started",
   ready: "Ready",
   working: "Working",
   stopped: "Stopped",
-  limited: "Limit reached",
   failed: "Failed",
-} as const;
+} satisfies Record<ProjectStatus, string>;
 
 const markStatus = {
+  "not-started": "not-started",
   ready: "published",
   working: "working",
   stopped: "not-started",
-  limited: "failed",
   failed: "failed",
 } as const;
+
+function journalPhase(turn: ChatTurn | undefined): ProjectStatus | undefined {
+  if (!turn) return undefined;
+  const status = turn.outcome?.status ?? "working";
+  return status === "limited" ? "failed" : status;
+}
 
 const desktopQuery = "(min-width: 48rem)";
 function subscribeToDesktop(notify: () => void) {
@@ -78,7 +84,7 @@ function ThreadBar({
   onShowDock,
 }: {
   project: ProjectView | null;
-  phase?: keyof typeof statusWord;
+  phase?: ProjectStatus;
   connection: WorkspaceViewProps["connection"];
   dockOpen: boolean;
   onToggleDock: () => void;
@@ -102,7 +108,12 @@ function ThreadBar({
       </h2>
       {status ? (
         <span className="inline-flex flex-none items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
-          <StatusMark status={markStatus[status]} size="sm" tone="muted" />
+          <StatusMark
+            status={markStatus[status]}
+            label={statusWord[status]}
+            size="sm"
+            tone="muted"
+          />
           {statusWord[status]}
         </span>
       ) : null}
@@ -205,7 +216,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   const [ideaDraft, setIdeaDraft] = useState<string | null>(null);
   const latest = props.turns?.at(-1);
   const busy = !!latest && !latest.outcome;
-  const phase = latest ? (latest.outcome?.status ?? "working") : undefined;
+  const phase = journalPhase(latest) ?? project?.status;
 
   const conversation = (
     <section
