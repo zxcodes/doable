@@ -490,6 +490,32 @@ and device persist per app for the session.
   Terminal tab, the header's stage toggle and the phones' Preview toggle, each with "app
   error" in its accessible name. Nothing is added around the composer.
 
+### Voice
+
+`VoiceOrb` (`features/voice/components/voice-orb.tsx`) is reserved for voice mode and is not
+mounted yet; dictation keeps the composer's plain mic. It is the one exception to "no glows":
+a WebGL flame sphere with no shell, ported from the approved mock, as `Button variant="orb"`
+(round, no fill; hover brightens the orb). No card or container around it.
+
+- **States:** idle (cool blue-violet, breathing), listening (follows the live voice: loudness,
+  pitch and three bands from a `VoiceMeter` on the recorder's stream), transcribing (a one-second
+  spin-up, then calm), sending (a 2s ring in `foreground` around the orb while the flames turn to
+  the agent's colours), building (the agent's colours, pulsing: Claude warm, Codex silver, Both
+  intertwined), error (a short red flicker, then dim red).
+- **Sizes:** `hero` 176px (224px from `md`); `compact` the 32px icon-button footprint (44px touch
+  target). The canvas overhangs the button so the glow reaches the page; layout never moves.
+- **Palettes:** the flames keep their own colours. The glow reads the orb's tokens: its outer tail
+  leans toward `--brand`, the ring is `--foreground`, and on light pages a soft glow in the page's
+  `--foreground` sits behind the flames so they read as emitted light without a hard disc.
+- **Cost and access:** pauses while the tab is hidden or the orb is off screen, drops resolution
+  after three seconds under 45fps, frees its GL context on unmount, and shows a still soft
+  gradient without WebGL. Reduced motion slows flow and spin to about a third, shrinks the swell
+  and holds the error flash steady. Its accessible name follows the state ("Talk to Doable",
+  "Stop listening").
+- **Hands-free stop** (`voice-activity.ts`): speech is 250ms over max(0.14, noise floor + 0.1)
+  loudness; recording stops after 1.3s of silence once speech was heard, ends as "no speech" when
+  nothing is said for 8s, and stops at the recorder's 119s limit.
+
 ### Toasts
 
 Sonner, top-right on desktop and top-center on phones, offset below the header so a

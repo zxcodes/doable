@@ -25,6 +25,9 @@ const buttonVariants = cva(
           "bg-destructive/10 text-destructive hover:bg-destructive/15 focus-visible:ring-destructive/30",
         link: "justify-start text-primary hover:text-primary/70",
         "warning-link": "justify-start text-warning hover:text-warning/75",
+        // The voice orb (features/voice): a round hit area with no fill; the canvas inside draws
+        // the orb and its glow past the edge, so hover brightens it instead of tinting a tile.
+        orb: "relative rounded-full text-foreground hover:brightness-110",
         // Over the new-chat wallpaper only; the frosted fill follows the wallpaper's settings.
         // Hover tints an overlay so the frosted fill stays.
         glass:
@@ -50,6 +53,8 @@ const buttonVariants = cva(
         "icon-compact":
           "relative size-8 max-md:after:absolute max-md:after:top-1/2 max-md:after:left-1/2 max-md:after:size-11 max-md:after:-translate-1/2 max-md:after:content-['']",
         "icon-lg": "size-10 max-md:size-11",
+        /** The voice orb's hero size (DESIGN.md "Voice"). */
+        orb: "size-44 md:size-56",
         /** Small control over media (thumbnail remove); the hit area stays touch sized. */
         "icon-overlay":
           "relative size-5 rounded-full shadow-float [&_svg:not([class*='size-'])]:size-3 after:absolute after:top-1/2 after:left-1/2 after:size-8 after:-translate-1/2 after:content-[''] max-md:after:size-11",

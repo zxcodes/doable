@@ -14,7 +14,10 @@
         "app/routes/**/*.{ts,tsx}",
         "app/**/*.test.ts",
         // In-progress preview sharing; trigger removed until its server route exists.
-        "app/features/workspace/components/preview-sharing-dialog.tsx"
+        "app/features/workspace/components/preview-sharing-dialog.tsx",
+        // Voice mode, being built next: the orb and its voice helpers are not mounted yet.
+        "app/features/voice/components/voice-orb.tsx",
+        "app/features/voice/voice-activity.ts"
       ],
       "project": ["app/**/*.{ts,tsx,css}"]
     }

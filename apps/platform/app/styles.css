@@ -1025,6 +1025,85 @@ diffs-container {
     transition: transform 100ms linear;
   }
 }
+/* The voice orb (DESIGN.md "Voice"). The canvas overhangs its button so the glow bleeds onto
+   the page; its size is 1 / the shader's sphere radius (hero 540/320, compact 52/36). */
+[data-slot="voice-orb-canvas"] {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 168.75%;
+  height: 168.75%;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+[data-slot="voice-orb-canvas"][data-size="compact"] {
+  width: 144.4%;
+  height: 144.4%;
+}
+/* Without WebGL: a still, soft sphere in the state's colours, no disc edge. */
+[data-slot="voice-orb-fallback"] {
+  display: none;
+  position: absolute;
+  inset: 8%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle at 50% 45%,
+    oklch(0.78 0.13 235 / 0.9),
+    oklch(0.55 0.2 275 / 0.55) 45%,
+    oklch(0.55 0.2 300 / 0) 72%
+  );
+  pointer-events: none;
+}
+[data-fallback] > [data-slot="voice-orb-canvas"] {
+  display: none;
+}
+[data-fallback] > [data-slot="voice-orb-fallback"] {
+  display: block;
+}
+[data-state="listening"] > [data-slot="voice-orb-fallback"],
+[data-state="transcribing"] > [data-slot="voice-orb-fallback"] {
+  background: radial-gradient(
+    circle at 50% 45%,
+    oklch(0.82 0.13 215 / 0.9),
+    oklch(0.55 0.22 285 / 0.55) 45%,
+    oklch(0.6 0.24 340 / 0) 72%
+  );
+}
+:is([data-state="sending"], [data-state="building"])[data-agent="claude"]
+  > [data-slot="voice-orb-fallback"] {
+  background: radial-gradient(
+    circle at 50% 45%,
+    oklch(0.86 0.13 75 / 0.9),
+    oklch(0.66 0.18 40 / 0.55) 45%,
+    oklch(0.6 0.18 30 / 0) 72%
+  );
+}
+:is([data-state="sending"], [data-state="building"])[data-agent="codex"]
+  > [data-slot="voice-orb-fallback"] {
+  background: radial-gradient(
+    circle at 50% 45%,
+    oklch(0.86 0.02 260 / 0.9),
+    oklch(0.6 0.05 260 / 0.55) 45%,
+    oklch(0.6 0.04 260 / 0) 72%
+  );
+}
+:is([data-state="sending"], [data-state="building"])[data-agent="both"]
+  > [data-slot="voice-orb-fallback"] {
+  background: radial-gradient(
+    circle at 50% 45%,
+    oklch(0.84 0.12 65 / 0.9),
+    oklch(0.68 0.07 245 / 0.55) 45%,
+    oklch(0.6 0.15 45 / 0) 72%
+  );
+}
+[data-state="error"] > [data-slot="voice-orb-fallback"] {
+  background: radial-gradient(
+    circle at 50% 45%,
+    oklch(0.6 0.12 20 / 0.7),
+    oklch(0.45 0.1 10 / 0.4) 45%,
+    oklch(0.45 0.1 0 / 0) 72%
+  );
+}
 .composer-file-icon {
   color: var(--muted-foreground);
 }
