@@ -35,7 +35,7 @@ function useRetryToast(id: string, error: SidebarError | null) {
 function WorkspaceLayout() {
   const { session } = Route.useRouteContext();
   const projects = useQuery({ ...projectsQueryOptions(), refetchInterval: 3000 });
-  const { projectId } = useParams({ strict: false });
+  const { projectId, raceId } = useParams({ strict: false });
   const error: SidebarError | null = projects.isError
     ? {
         message: "Couldn't refresh the app list.",
@@ -49,7 +49,7 @@ function WorkspaceLayout() {
         threads: projects.data ?? [],
         loading: projects.isPending,
         error,
-        currentId: projectId,
+        currentId: raceId ?? projectId,
         owner: { name: session.name, email: session.email, image: session.image },
         // Rows are grouped by day against when the list was read, so server and client agree.
         now: projects.dataUpdatedAt,

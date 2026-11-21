@@ -4,16 +4,39 @@ import { z } from "zod";
 
 import { readGitHubToken, readSession } from "../auth/auth.server";
 import { verifyGitHubRepository } from "../github/repository.server";
-import type { ProjectView, ThreadSummary } from "../workspace/model";
+import type { ProjectRace, ProjectView, RaceView, ThreadSummary } from "../workspace/model";
 import { codexConnected } from "./codex-connection.server";
-import { resolveProjectSandbox } from "./sandbox.server";
+import { resolveProjectSandbox, retireProjectSandbox } from "./sandbox.server";
 import { readThreadStatus } from "./status.server";
-import { createProject, getProject, listProjects, ThreadAgentSchema } from "./store.server";
+import {
+  createProject,
+  createRace,
+  getProject,
+  listProjects,
+  listRace,
+  settleRace,
+  ThreadAgentSchema,
+  type Project,
+} from "./store.server";
 import { claimWarmProject } from "./warm.server";
 
 async function sessionForRequest() {
   setResponseHeader("Cache-Control", "private, no-store");
   return readSession(getRequest().headers);
+}
+
+const codexRequired = "Connect ChatGPT before starting a Codex app.";
+
+function projectRace(project: Project): ProjectRace | undefined {
+  return project.raceId && project.raceSide
+    ? { id: project.raceId, side: project.raceSide }
+    : undefined;
+}
+
+function startSandbox(id: string) {
+  void resolveProjectSandbox(id).catch((error) =>
+    console.error("Sandbox startup failed", id, error),
+  );
 }
 
 async function owner() {
@@ -46,6 +69,7 @@ export const readWorkspaceProjects = createServerFn().handler(
         updatedAt: project.updatedAt,
         agent: project.agent,
         status: (await readThreadStatus(project)).status,
+        race: projectRace(project),
       })),
     );
   },
@@ -61,18 +85,69 @@ export const createWorkspaceProject = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }): Promise<{ id: string } | { error: string }> => {
     const ownerId = await owner();
-    if (data.agent === "codex" && !(await codexConnected(ownerId)))
-      return { error: "Connect ChatGPT before starting a Codex app." };
+    if (data.agent === "codex" && !(await codexConnected(ownerId))) return { error: codexRequired };
     // A warm id becomes the project id only when this owner reserved it on the new-thread page.
     const { id } = await createProject(
       ownerId,
       { title: data.title, agent: data.agent },
       claimWarmProject(ownerId, data.warmId) ?? crypto.randomUUID(),
     );
-    void resolveProjectSandbox(id).catch((error) =>
-      console.error("Sandbox startup failed", id, error),
-    );
+    startSandbox(id);
     return { id };
+  });
+
+/**
+ * Claude and Codex, side by side: one call creates both apps for the owner with the same title
+ * and race. A warm id becomes Claude's project, as on a single send; Codex starts cold.
+ */
+export const createWorkspaceRace = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      title: z.string().trim().min(1).max(200),
+      warmId: z.uuid().optional(),
+    }),
+  )
+  .handler(async ({ data }): Promise<RaceView | { error: string }> => {
+    const ownerId = await owner();
+    if (!(await codexConnected(ownerId))) return { error: codexRequired };
+    const ids = {
+      raceId: crypto.randomUUID(),
+      claude: claimWarmProject(ownerId, data.warmId) ?? crypto.randomUUID(),
+      codex: crypto.randomUUID(),
+    };
+    await createRace(ownerId, { title: data.title }, ids);
+    startSandbox(ids.claude);
+    startSandbox(ids.codex);
+    return { id: ids.raceId, title: data.title, claude: ids.claude, codex: ids.codex };
+  });
+
+export const readWorkspaceRace = createServerFn()
+  .validator(z.object({ raceId: z.uuid() }))
+  .handler(async ({ data }): Promise<RaceView | null> => {
+    const race = await listRace(await owner(), data.raceId);
+    return race
+      ? { id: data.raceId, title: race.claude.title, claude: race.claude.id, codex: race.codex.id }
+      : null;
+  });
+
+/**
+ * Ends a race: `keep` names the side that continues as a normal app (the other is archived and
+ * its sandbox retired, best effort, to free its slot), or `both` keeps both as normal apps.
+ */
+export const settleWorkspaceRace = createServerFn({ method: "POST" })
+  .validator(z.object({ raceId: z.uuid(), keep: z.union([z.uuid(), z.literal("both")]) }))
+  .handler(async ({ data }): Promise<{ kept: string[] } | { error: string }> => {
+    const settled = await settleRace(await owner(), data.raceId, data.keep);
+    if (!settled) return { error: "This race has already ended." };
+    const { race } = settled;
+    if (settled.archived) {
+      const { id } = settled.archived;
+      void retireProjectSandbox(id).catch((error) =>
+        console.error("Could not retire the archived sandbox", id, error),
+      );
+    }
+    const kept = data.keep === "both" ? [race.claude.id, race.codex.id] : [data.keep];
+    return { kept };
   });
 
 export const readWorkspaceProject = createServerFn()
@@ -93,5 +168,13 @@ export const readWorkspaceProject = createServerFn()
             await readGitHubToken(getRequest().headers),
           )
         : null;
-    return { id, title, agent: project.agent, status, limit: sandbox?.limit ?? null, ...verified };
+    return {
+      id,
+      title,
+      agent: project.agent,
+      status,
+      race: projectRace(project),
+      limit: sandbox?.limit ?? null,
+      ...verified,
+    };
   });

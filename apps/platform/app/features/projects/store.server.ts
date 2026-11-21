@@ -4,6 +4,7 @@ import {
   GetCommand,
   paginateQuery,
   PutCommand,
+  TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
@@ -33,9 +34,14 @@ const projectSchema = z.object({
   agent: ThreadAgentSchema.default("claude"),
   // The last status read from the running sandbox, shown while it is stopped.
   lastStatus: ThreadStatusSchema.optional().catch(undefined),
+  // A race: two apps created together from one prompt, one per agent, until one is kept.
+  raceId: idSchema.optional(),
+  raceSide: ThreadAgentSchema.optional(),
+  // The race side that was not kept: never listed again.
+  archived: z.literal(true).optional(),
 });
 
-type Project = z.infer<typeof projectSchema>;
+export type Project = z.infer<typeof projectSchema>;
 
 export async function listProjects(ownerId: string): Promise<Project[]> {
   const projects: Project[] = [];
@@ -49,6 +55,7 @@ export async function listProjects(ownerId: string): Promise<Project[]> {
     },
   )) {
     for (const item of page.Items ?? []) {
+      if (item.archived === true) continue;
       if (item.localChat === true || item.id === process.env.DOABLE_LOCAL_SESSION_ID)
         projects.push(projectSchema.parse(item));
     }
@@ -92,6 +99,104 @@ export async function createProject(
     }),
   );
   return project;
+}
+
+const raceSides = ThreadAgentSchema.options;
+
+/**
+ * Both sides of a race in one transaction, so a race never exists with one app: Claude's and
+ * Codex's projects share the title and `raceId`, and each records its side as its agent.
+ */
+export async function createRace(
+  ownerId: string,
+  input: { title: string },
+  ids: { raceId: string } & Record<Project["agent"], string>,
+) {
+  const now = new Date().toISOString();
+  const projects = raceSides.map((side) =>
+    projectSchema.parse({
+      ownerId,
+      id: ids[side],
+      title: input.title,
+      agent: side,
+      raceId: ids.raceId,
+      raceSide: side,
+      localChat: true,
+      lastStatus: "not-started",
+      createdAt: now,
+      updatedAt: now,
+    }),
+  );
+  await db.send(
+    new TransactWriteCommand({
+      TransactItems: projects.map((project) => ({
+        Put: {
+          TableName: projectsTable,
+          Item: project,
+          ConditionExpression: "attribute_not_exists(id)",
+        },
+      })),
+    }),
+  );
+  return projects;
+}
+
+/** The race's two listed projects, Claude's first; null unless both sides are there. */
+export async function listRace(ownerId: string, raceId: string) {
+  const id = idSchema.parse(raceId);
+  const projects = (await listProjects(ownerId)).filter((project) => project.raceId === id);
+  const claude = projects.find((project) => project.raceSide === "claude");
+  const codex = projects.find((project) => project.raceSide === "codex");
+  return projects.length === 2 && claude && codex ? { claude, codex } : null;
+}
+
+/**
+ * Ends a race. Keeping one side makes it a normal app and archives the other; keeping both makes
+ * both normal apps. Each update requires the project to still be in this race, so a second
+ * settle (another tab) changes nothing. Returns the race and its archived project, if any, or
+ * null when the race is no longer there.
+ */
+export async function settleRace(
+  ownerId: string,
+  raceId: string,
+  /** The project id to keep, or `both`. */
+  keep: string,
+) {
+  const race = await listRace(ownerId, raceId);
+  if (!race) return null;
+  const sides = [race.claude, race.codex];
+  if (keep !== "both" && !sides.some((project) => project.id === keep)) return null;
+  const now = new Date().toISOString();
+  try {
+    await db.send(
+      new TransactWriteCommand({
+        TransactItems: sides.map((project) => {
+          const kept = keep === "both" || project.id === keep;
+          return {
+            Update: {
+              TableName: projectsTable,
+              Key: { ownerId: ownerIdSchema.parse(ownerId), id: project.id },
+              UpdateExpression: kept
+                ? "REMOVE raceId, raceSide SET updatedAt = :now"
+                : "REMOVE raceId, raceSide SET archived = :archived",
+              ConditionExpression: "raceId = :race",
+              ExpressionAttributeValues: kept
+                ? { ":race": project.raceId, ":now": now }
+                : { ":race": project.raceId, ":archived": true },
+            },
+          };
+        }),
+      }),
+    );
+  } catch (error) {
+    // Another settle got there first.
+    if (error instanceof Error && error.name === "TransactionCanceledException") return null;
+    throw error;
+  }
+  return {
+    race,
+    archived: sides.find((project) => keep !== "both" && project.id !== keep) ?? null,
+  };
 }
 
 export async function writeProjectStatus(

@@ -316,7 +316,8 @@ transcript events use the Shimmer label.
 
 Leading icon or dot in the status color, then a muted `AlertDescription` (`text-ui`); an
 optional action sits in the trailing column (`Button variant="link"`, `sm` or `inline`; dismiss
-is a ghost icon button). No fill, border, radius or shadow.
+is a ghost icon button). No fill, border, radius or shadow. The stage's app-error row (see "Stage") is the
+one place a notice is paired with a primary action: its buttons sit beside the `Alert`, not in it.
 
 ### Transcript
 
@@ -397,6 +398,10 @@ inner ring; `Esc` hint (`PickerEscHint`) trailing; `PickerKeyHints` footer on de
   (`text-ui`, truncates), relative time. The current app is the plate.
 - Search: label and placeholder "Search apps"; no match says "No apps match."; a failed load
   with no rows says "Apps unavailable".
+- An active race is one row (and one recent-app card): both status rings overlapping
+  (`RaceStatusRings`, Claude's then Codex's 4px over it, each named "Claude: …" / "Codex: …"),
+  the title with " · race", the newer side's time, linking to the race page. Archived race sides
+  are never listed.
 
 ### App page (Studio)
 
@@ -425,7 +430,38 @@ Closing it is always respected: nothing else reopens it until the owner does. A 
 reads nothing from the sandbox; its views poll only while it is open.
 
 New-app page: a centred hero with no stage: "What are we building?", one muted line, the
-composer, starter prompts that fill the draft (never send), and up to three recent apps.
+composer, starter prompts that fill the draft (never send), and up to three recent apps. Its
+model picker opens with a "Side by side" group: "Claude and Codex, side by side" (both marks
+overlapping); chosen, the trigger shows both marks and "Both". Without ChatGPT it opens the
+Connections dialog instead. Sending with Both starts a race and opens the race page.
+
+### Race page
+
+Layout A of the race mock, at `/race/$raceId`:
+
+- **Header** (the app header): the overlapping rings, the title, a muted "Claude vs Codex"
+  (hidden on phones), the outline `xs` "Keep both" once both sides finished a turn, and a `⋯`
+  menu that opens either side as a normal app page.
+- **Prompt strip:** one muted `text-ui` line under a hairline, truncating: the first prompt in
+  quotes, or `Then: “…”` for the newest follow-up.
+- **Lanes:** two equal panel cards (`bg-card shadow-panel rounded-panel`) on the canvas with a
+  10px gap. Each has a 44px header (agent mark, agent name, muted model, status ring), one 32px
+  step line (the live step from the turn's tool activity, shimmering, or "Working"; then
+  "Worked for 1m 48s · 7 files", "Turn failed · worked 1m 05s", "Stopped after …", "Message not
+  sent" with Retry; "· Queued" while a prompt waits), the preview filling the rest (the
+  workbench frame; "Starting workspace" with the compact start checklist while the sandbox
+  starts; "Building the app" shimmer while a turn runs without a running app; the "No preview
+  yet" Empty otherwise; the stage's app-error row with this side's Fix it above it), and a
+  footer: ghost `xs` Chat (a drawer over the preview with that side's transcript, read-only),
+  Open in new tab, then Stop while it works or the primary `xs` "Keep this one" once a turn has
+  finished.
+- **Composer:** the shared composer, placeholder "Ask both for a change. Keep one when you're
+  sure.", with a muted "Sends to both" and both marks in place of the model picker (each side
+  keeps its own model). Send posts the message to both through each side's chat action; Stop
+  interrupts both; the queue tray edits or removes the queued prompt on both.
+- **Phones:** a Claude / Codex segmented switch under the header shows one lane at a time.
+- Keep this one stops the other side if it runs, ends the race and opens the kept app's page;
+  Keep both opens the side the phone switch shows. A failed settle toasts.
 
 ### Stage
 
@@ -439,6 +475,20 @@ refetch, a failed poll or a paused read never swaps shown content (or the previe
 skeleton or an error. With no running app, Preview is one stable Empty: "No preview yet", "Ask
 Claude to build or run the app. It opens here when it’s ready." The tab, open file, diff layout
 and device persist per app for the session.
+
+- **App error:** while the runtime reports a dev-server error, the Preview tab shows one row
+  above the frame (or above its Empty), ruled off like the stage's other sub-bars: a
+  destructive `Alert` with `AlertCircleIcon`, "The app hit an error" (`font-medium`, foreground)
+  over the summary in mono `text-xs`, truncating with the full line in `title`; then, outside
+  the `Alert`, the primary `xs` "Fix it" (`MagicWand01Icon`) and a ghost `xs` "Details" that
+  switches to Terminal. Fix it is the row's point, so it is a primary button rather than a
+  notice link. It sends a normal message (the composer's send, current model and effort) with
+  the error and the end of the terminal log; while that send or a turn runs it reads "Fixing"
+  with a Spinner and is disabled, and when a message cannot be sent it stays pressable but
+  inert with the reason as tooltip and description, like Ship. The row goes when the error
+  clears (the app recovers or a turn starts). While the error is current a danger dot marks the
+  Terminal tab, the header's stage toggle and the phones' Preview toggle, each with "app
+  error" in its accessible name. Nothing is added around the composer.
 
 ### Toasts
 

@@ -708,14 +708,18 @@ function WorkspaceStarting({ sending }: { sending: boolean }) {
   );
 }
 
-function StartingChecklist({
+/** The sandbox start's three steps with their times; race lanes show it compact. */
+export function StartingChecklist({
   startup,
   agentName,
   sending,
+  compact = false,
 }: {
   startup: ChatStartup;
   agentName: string;
   sending: boolean;
+  /** Without the column width and the note under it. */
+  compact?: boolean;
 }) {
   const current = startup.ready
     ? chatStartPhases.length
@@ -727,7 +731,7 @@ function StartingChecklist({
     phase === "starting" ? `${startSteps.starting} ${agentName}` : startSteps[phase];
   const currentPhase = chatStartPhases[current];
   return (
-    <div className={`${column} flex flex-col gap-2`}>
+    <div className={cn(compact ? "w-full max-w-xs" : column, "flex flex-col gap-2")}>
       <div
         role="status"
         aria-label={currentPhase ? `Starting workspace: ${label(currentPhase)}` : "Workspace ready"}
@@ -786,10 +790,12 @@ function StartingChecklist({
           );
         })}
       </div>
-      <p className="text-xs text-muted-foreground">
-        New apps take about half a minute to start.
-        {sending ? " Your message sends as soon as the sandbox is ready." : null}
-      </p>
+      {compact ? null : (
+        <p className="text-xs text-muted-foreground">
+          New apps take about half a minute to start.
+          {sending ? " Your message sends as soon as the sandbox is ready." : null}
+        </p>
+      )}
     </div>
   );
 }

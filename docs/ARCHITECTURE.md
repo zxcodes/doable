@@ -113,13 +113,15 @@ Transcript, preview and repository come from the sandbox. The Codex credential i
   outdated containers and keeps their volumes.
 
 **Runtime** (`runtime/chat.mjs`, `runtime/codex.mjs`, `runtime/workbench.mjs`,
-`runtime/frames.mjs`, `runtime/retire.mjs`). Owns Claude Code and Codex app-server processes, the append-only journal at
+`runtime/frames.mjs`, `runtime/preview-errors.mjs`, `runtime/retire.mjs`). Owns Claude Code and Codex app-server processes, the append-only journal at
 `/mnt/workspace/chat/events.jsonl`, the app checkout at `/mnt/workspace/chat/app` and staged
 attachments. A new workspace is seeded from `runtime/template` with `node_modules` as a symlink to
 the image's preinstalled starter. Oversized Claude frames are compacted (image bytes dropped, tool
 output trimmed) rather than dropped. One prompt can wait, editable, behind the active turn; a
 prompt queued before the sandbox stopped is sent once recovery ends. Model and effort apply
 between turns; the runtime resumes the saved conversation when it restarts the selected harness.
+It polls the preview log every second and journals dev-server errors seen while no turn runs
+(`preview-errors.mjs`), which the stage offers to fix in one click.
 Turns never build, publish, commit or push on their own; agents do those only when asked, with
 their tools.
 
@@ -129,6 +131,14 @@ server on port 5173; the runtime saves the command in `exposed-app.json` and jou
 `exposed-app` record, shown as an Open Preview card. On boot the runtime restarts the saved app,
 running `npm install` first when the app's lockfile differs from the image starter's. Codex has no
 MCP server and manages its dev server with its own tools.
+
+**Races** ("Claude and Codex, side by side"). Two normal projects, one per agent, created in one
+DynamoDB transaction with a shared `raceId` and their `raceSide`; each has its own sandbox,
+journal and preview, and the race page (`routes/_authenticated/_workspace/race.$raceId.tsx`)
+subscribes to both streams, each pausing on its own when the page is hidden. Keeping one side
+removes the race fields from it and archives the other (`archived: true`, never listed), whose
+sandbox gets a best-effort private `POST /retire` so it frees its slot; keeping both removes
+the race fields from both. A race holds two of the five Fargate sandbox slots.
 
 Codex app-server uses the sandbox's persistent Codex home for native thread history. The runtime
 translates native notifications into the same transcript frames and calls native
@@ -171,8 +181,9 @@ the sandbox and move provider access outside tool reach before adding anyone els
 
 ## Data
 
-- **Journal:** records of kind `message`, `frame`, `queue`, `exposed-app` and `end`, replayed by
-  index. Messages keep the prompt, model, effort and attachment references.
+- **Journal:** records of kind `message`, `frame`, `queue`, `exposed-app`, `preview-error`,
+  `preview-error-cleared` and `end`, replayed by index. A preview error keeps a redacted summary
+  and the last 60 lines of the preview log. Messages keep the prompt, model, effort and attachment references.
 - **Uploads:** staged for 24 hours under the owner's directory in `DOABLE_UPLOAD_DIRECTORY` (the
   EFS `/uploads` access point in production, `.amp/in/local/uploads` locally), then copied into the
   thread workspace under `/mnt/workspace/chat/attachments` when sent. Claude gets the paths.

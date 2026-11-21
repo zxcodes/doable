@@ -395,6 +395,30 @@ function StepRowContent({ item }: { item: ToolActivityItem }) {
   );
 }
 
+/**
+ * One step as a single line, its icon then verb and target, shimmering while it runs: a race
+ * lane's live step.
+ */
+export function ToolStepLine({ item }: { item: ToolActivityItem }) {
+  const { verb, target } = stepPresentation(item);
+  return (
+    <>
+      <HugeiconsIcon
+        icon={categoryIcons[toolActivityCategory(item)]}
+        strokeWidth={1.75}
+        aria-hidden
+        className="size-3.5 shrink-0 text-muted-foreground"
+      />
+      <ToolStepTitle
+        verb={verb}
+        target={target}
+        running={toolActivityStatus(item) === "running"}
+        title={target ? `${verb} ${target}` : verb}
+      />
+    </>
+  );
+}
+
 function stepTitle(item: ToolActivityItem) {
   const { verb, target } = stepPresentation(item);
   return target ? `${verb} ${target}` : verb;

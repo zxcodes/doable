@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { z } from "zod";
 
 import { WorkspaceView } from "@/features/workspace/components/workspace-view";
-import { NewAppChoiceContext, type AgentChoice } from "@/features/workspace/new-app-choice";
-import { useSendPrompt } from "@/features/workspace/send";
+import { NewAppChoiceContext, type NewAppChoice } from "@/features/workspace/new-app-choice";
+import { useSendPrompt, useStartRace } from "@/features/workspace/send";
 
 export const Route = createFileRoute("/_authenticated/_workspace/")({
   component: NewThread,
@@ -44,30 +44,50 @@ function useWarmProject() {
 
 function NewThread() {
   const send = useSendPrompt();
+  const race = useStartRace();
   const warmId = useWarmProject();
-  // The composer's agent and model choice; the agent is fixed when the app is created.
-  const [choice, setChoice] = useState<AgentChoice>();
-  const input = send.variables;
+  // The composer's agent and model choice (or both, side by side); the agent is fixed when the
+  // app is created.
+  const [choice, setChoice] = useState<NewAppChoice>();
+  const sendInput = send.variables;
+  const raceInput = race.variables;
+  const failed =
+    send.error && sendInput
+      ? { submission: sendInput.submission, error: send.error, retry: () => send.mutate(sendInput) }
+      : race.error && raceInput
+        ? {
+            submission: raceInput.submission,
+            error: race.error,
+            retry: () => race.mutate(raceInput),
+          }
+        : undefined;
   return (
     <NewAppChoiceContext value={{ choice, setChoice }}>
       <WorkspaceView
         project={null}
         loading={false}
         delivery={
-          send.error && input
+          failed
             ? {
-                ...input.submission,
+                ...failed.submission,
                 state: "unconfirmed",
-                error: send.error.message,
-                retry: () => send.mutate(input),
+                error: failed.error.message,
+                retry: failed.retry,
               }
             : undefined
         }
         onLaunch={
-          send.isPending
+          send.isPending || race.isPending
             ? undefined
-            : (submission, from) =>
-                send.mutate({ submission, from, warmId, agent: choice?.agent ?? "claude" })
+            : (submission, from) => {
+                if (choice?.agent === "both") {
+                  send.reset();
+                  race.mutate({ submission, from, warmId, choice });
+                } else {
+                  race.reset();
+                  send.mutate({ submission, from, warmId, agent: choice?.agent ?? "claude" });
+                }
+              }
         }
       />
     </NewAppChoiceContext>

@@ -4,6 +4,7 @@ import { useContext } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TranscriptSkeleton } from "@/features/workspace/components/transcript";
 import { ShellContext, stageTabs } from "@/features/workspace/shell-context";
+import { cn } from "@/lib/utils";
 
 /**
  * Pending-state skeletons. Each one mirrors the real rendered layout of the route
@@ -83,6 +84,67 @@ export function TaskConversationSkeleton() {
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function RaceLaneSkeleton({ className }: { className?: string }) {
+  return (
+    <div
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-panel bg-card shadow-panel",
+        className,
+      )}
+    >
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b pr-2.5 pl-3">
+        <Skeleton className="size-4 rounded-sm" />
+        <Skeleton className="h-3.5 w-24" />
+        <span className="min-w-0 flex-1" />
+        <Skeleton className="size-3.5 rounded-full" />
+      </div>
+      <div className="flex h-8 shrink-0 items-center border-b px-3">
+        <Skeleton className="h-3 w-40" />
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col bg-surface-sunken p-4.5">
+        <Skeleton className="h-full rounded-lg" />
+      </div>
+      <div className="flex shrink-0 items-center gap-1 border-t px-2 py-1.5">
+        <Skeleton className="h-6 w-16 rounded-md" />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * /race/$raceId — the race page's layout: the header with both rings, the prompt strip, two
+ * lanes (one on phones, under the Claude / Codex switch) and the shared composer.
+ */
+export function RaceSkeleton() {
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" aria-busy="true">
+      <div className="flex h-(--header-height) min-w-0 shrink-0 items-center gap-1 border-b px-2">
+        <Skeleton className="size-11 rounded-lg md:hidden" />
+        <div className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
+          <Skeleton className="h-3.5 w-6 rounded-sm" />
+          <Skeleton className="h-4 w-40" />
+        </div>
+        <Skeleton className="size-8 rounded-lg max-md:size-11" />
+      </div>
+      <div className="shrink-0 border-b px-3.5 py-2">
+        <Skeleton className="h-4 w-2/3" />
+      </div>
+      <div className="flex justify-center pt-2 md:hidden">
+        <Skeleton className="h-12 w-44 rounded-lg" />
+      </div>
+      <div className="flex min-h-0 flex-1 gap-2.5 bg-background p-2.5">
+        <RaceLaneSkeleton />
+        <RaceLaneSkeleton className="max-md:hidden" />
+      </div>
+      <div className="flex-none px-2.5 pt-2 pb-2.5 md:px-5.5 md:pb-4.5">
+        <div className="mx-auto flex max-w-column flex-col">
+          <ComposerCardSkeleton />
+        </div>
+      </div>
     </div>
   );
 }

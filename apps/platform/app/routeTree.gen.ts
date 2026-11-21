@@ -20,6 +20,7 @@ import { Route as ApiComposerTranscriptionRouteImport } from './routes/api.compo
 import { Route as ApiComposerUploadsRouteImport } from './routes/api.composer.uploads'
 import { Route as ApiProjectsWarmRouteImport } from './routes/api.projects.warm'
 import { Route as AuthenticatedWorkspacePProjectIdRouteImport } from './routes/_authenticated/_workspace/p.$projectId'
+import { Route as AuthenticatedWorkspaceRaceRaceIdRouteImport } from './routes/_authenticated/_workspace/race.$raceId'
 import { Route as ApiComposerUploadsUploadIdRouteImport } from './routes/api.composer.uploads.$uploadId'
 import { Route as ApiProjectsProjectIdChatRouteImport } from './routes/api.projects.$projectId.chat'
 import { Route as ApiProjectsProjectIdWorkbenchRouteImport } from './routes/api.projects.$projectId.workbench'
@@ -80,6 +81,12 @@ const AuthenticatedWorkspacePProjectIdRoute =
     path: '/p/$projectId',
     getParentRoute: () => AuthenticatedWorkspaceRoute,
   } as any)
+const AuthenticatedWorkspaceRaceRaceIdRoute =
+  AuthenticatedWorkspaceRaceRaceIdRouteImport.update({
+    id: '/race/$raceId',
+    path: '/race/$raceId',
+    getParentRoute: () => AuthenticatedWorkspaceRoute,
+  } as any)
 const ApiComposerUploadsUploadIdRoute =
   ApiComposerUploadsUploadIdRouteImport.update({
     id: '/$uploadId',
@@ -109,6 +116,7 @@ export interface FileRoutesByFullPath {
   '/api/composer/uploads': typeof ApiComposerUploadsRouteWithChildren
   '/api/projects/warm': typeof ApiProjectsWarmRoute
   '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
+  '/race/$raceId': typeof AuthenticatedWorkspaceRaceRaceIdRoute
   '/api/composer/uploads/$uploadId': typeof ApiComposerUploadsUploadIdRoute
   '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
   '/api/projects/$projectId/workbench': typeof ApiProjectsProjectIdWorkbenchRoute
@@ -123,6 +131,7 @@ export interface FileRoutesByTo {
   '/api/composer/uploads': typeof ApiComposerUploadsRouteWithChildren
   '/api/projects/warm': typeof ApiProjectsWarmRoute
   '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
+  '/race/$raceId': typeof AuthenticatedWorkspaceRaceRaceIdRoute
   '/api/composer/uploads/$uploadId': typeof ApiComposerUploadsUploadIdRoute
   '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
   '/api/projects/$projectId/workbench': typeof ApiProjectsProjectIdWorkbenchRoute
@@ -140,6 +149,7 @@ export interface FileRoutesById {
   '/api/projects/warm': typeof ApiProjectsWarmRoute
   '/_authenticated/_workspace/': typeof AuthenticatedWorkspaceIndexRoute
   '/_authenticated/_workspace/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
+  '/_authenticated/_workspace/race/$raceId': typeof AuthenticatedWorkspaceRaceRaceIdRoute
   '/api/composer/uploads/$uploadId': typeof ApiComposerUploadsUploadIdRoute
   '/api/projects/$projectId/chat': typeof ApiProjectsProjectIdChatRoute
   '/api/projects/$projectId/workbench': typeof ApiProjectsProjectIdWorkbenchRoute
@@ -156,6 +166,7 @@ export interface FileRouteTypes {
     | '/api/composer/uploads'
     | '/api/projects/warm'
     | '/p/$projectId'
+    | '/race/$raceId'
     | '/api/composer/uploads/$uploadId'
     | '/api/projects/$projectId/chat'
     | '/api/projects/$projectId/workbench'
@@ -170,6 +181,7 @@ export interface FileRouteTypes {
     | '/api/composer/uploads'
     | '/api/projects/warm'
     | '/p/$projectId'
+    | '/race/$raceId'
     | '/api/composer/uploads/$uploadId'
     | '/api/projects/$projectId/chat'
     | '/api/projects/$projectId/workbench'
@@ -186,6 +198,7 @@ export interface FileRouteTypes {
     | '/api/projects/warm'
     | '/_authenticated/_workspace/'
     | '/_authenticated/_workspace/p/$projectId'
+    | '/_authenticated/_workspace/race/$raceId'
     | '/api/composer/uploads/$uploadId'
     | '/api/projects/$projectId/chat'
     | '/api/projects/$projectId/workbench'
@@ -283,6 +296,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedWorkspacePProjectIdRouteImport
       parentRoute: typeof AuthenticatedWorkspaceRoute
     }
+    '/_authenticated/_workspace/race/$raceId': {
+      id: '/_authenticated/_workspace/race/$raceId'
+      path: '/race/$raceId'
+      fullPath: '/race/$raceId'
+      preLoaderRoute: typeof AuthenticatedWorkspaceRaceRaceIdRouteImport
+      parentRoute: typeof AuthenticatedWorkspaceRoute
+    }
     '/api/composer/uploads/$uploadId': {
       id: '/api/composer/uploads/$uploadId'
       path: '/$uploadId'
@@ -310,6 +330,7 @@ declare module '@tanstack/react-router' {
 interface AuthenticatedWorkspaceRouteChildren {
   AuthenticatedWorkspaceIndexRoute: typeof AuthenticatedWorkspaceIndexRoute
   AuthenticatedWorkspacePProjectIdRoute: typeof AuthenticatedWorkspacePProjectIdRoute
+  AuthenticatedWorkspaceRaceRaceIdRoute: typeof AuthenticatedWorkspaceRaceRaceIdRoute
 }
 
 const AuthenticatedWorkspaceRouteChildren: AuthenticatedWorkspaceRouteChildren =
@@ -317,6 +338,8 @@ const AuthenticatedWorkspaceRouteChildren: AuthenticatedWorkspaceRouteChildren =
     AuthenticatedWorkspaceIndexRoute: AuthenticatedWorkspaceIndexRoute,
     AuthenticatedWorkspacePProjectIdRoute:
       AuthenticatedWorkspacePProjectIdRoute,
+    AuthenticatedWorkspaceRaceRaceIdRoute:
+      AuthenticatedWorkspaceRaceRaceIdRoute,
   }
 
 const AuthenticatedWorkspaceRouteWithChildren =

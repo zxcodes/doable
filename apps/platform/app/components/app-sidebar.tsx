@@ -34,7 +34,14 @@ import {
 } from "@/components/ui/sidebar";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { Skeleton } from "@/components/ui/skeleton";
+import { RaceStatusRings } from "@/features/workspace/components/thread-status-glyph";
 import { threadStatus, type ProjectStatus, type ThreadSummary } from "@/features/workspace/model";
+import {
+  appListEntries,
+  entryTitle,
+  entryUpdatedAt,
+  type AppListEntry,
+} from "@/features/workspace/race";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -126,13 +133,52 @@ function ThreadRow({ thread, active }: { thread: ThreadSummary; active: boolean 
   );
 }
 
+/** An active race as one row: both rings, the title marked as a race, to the race page. */
+function RaceRow({
+  race,
+  active,
+}: {
+  race: Extract<AppListEntry, { kind: "race" }>;
+  active: boolean;
+}) {
+  const { setOpenMobile } = useSidebar();
+  const title = entryTitle(race);
+  const status = `Claude ${threadStatus[race.sides.claude.status].label}, Codex ${threadStatus[race.sides.codex.status].label}`;
+  return (
+    <SidebarMenuItem>
+      <SidebarThreadRow isActive={active}>
+        <SidebarThreadLink asChild>
+          <Link
+            to="/race/$raceId"
+            params={{ raceId: race.id }}
+            data-task-link={race.id}
+            data-race-link=""
+            aria-current={active ? "page" : undefined}
+            aria-label={`${title} — ${status}`}
+            title={`${title}\n${status}`}
+            onClick={() => setOpenMobile(false)}
+          >
+            <RaceStatusRings claude={race.sides.claude.status} codex={race.sides.codex.status} />
+            <SidebarThreadText>
+              <SidebarThreadTitle>{title}</SidebarThreadTitle>
+            </SidebarThreadText>
+          </Link>
+        </SidebarThreadLink>
+        <SidebarThreadTrailing>
+          <RelativeThreadTime iso={race.updatedAt} />
+        </SidebarThreadTrailing>
+      </SidebarThreadRow>
+    </SidebarMenuItem>
+  );
+}
+
 function ThreadDayGroup({
   label,
   threads,
   currentId,
 }: {
   label: string;
-  threads: ThreadSummary[];
+  threads: AppListEntry[];
   currentId?: string;
 }) {
   const [open, setOpen] = useState(true);
@@ -152,9 +198,17 @@ function ThreadDayGroup({
         </SidebarProjectHeader>
         <CollapsibleContent>
           <SidebarMenu aria-label={label} className="gap-0.5">
-            {threads.map((thread) => (
-              <ThreadRow key={thread.id} thread={thread} active={thread.id === currentId} />
-            ))}
+            {threads.map((entry) =>
+              entry.kind === "race" ? (
+                <RaceRow key={entry.id} race={entry} active={entry.id === currentId} />
+              ) : (
+                <ThreadRow
+                  key={entry.thread.id}
+                  thread={entry.thread}
+                  active={entry.thread.id === currentId}
+                />
+              ),
+            )}
           </SidebarMenu>
         </CollapsibleContent>
       </SidebarGroup>
@@ -203,7 +257,7 @@ function adjacentThreadLink(event: KeyboardEvent<HTMLElement>) {
   if (!next?.dataset.taskLink) return null;
   event.preventDefault();
   next.focus();
-  return next.dataset.taskLink;
+  return { id: next.dataset.taskLink, race: next.dataset.raceLink !== undefined };
 }
 
 function ThreadList({
@@ -222,14 +276,15 @@ function ThreadList({
   now: number;
 }) {
   const navigate = useNavigate();
+  const entries = appListEntries(threads);
   const visible =
     query === null
-      ? threads
-      : threads.filter((thread) => thread.title.toLowerCase().includes(query.toLowerCase()));
-  const groups = new Map<string, ThreadSummary[]>();
-  for (const thread of visible) {
-    const group = dayGroup(thread.updatedAt, now);
-    groups.set(group, [...(groups.get(group) ?? []), thread]);
+      ? entries
+      : entries.filter((entry) => entryTitle(entry).toLowerCase().includes(query.toLowerCase()));
+  const groups = new Map<string, AppListEntry[]>();
+  for (const entry of visible) {
+    const group = dayGroup(entryUpdatedAt(entry), now);
+    groups.set(group, [...(groups.get(group) ?? []), entry]);
   }
 
   let content;
@@ -248,8 +303,9 @@ function ThreadList({
         aria-label="Apps by day"
         className="flex flex-col gap-1 pb-2"
         onKeyDown={(event) => {
-          const projectId = adjacentThreadLink(event);
-          if (projectId) void navigate({ to: "/p/$projectId", params: { projectId } });
+          const next = adjacentThreadLink(event);
+          if (next?.race) void navigate({ to: "/race/$raceId", params: { raceId: next.id } });
+          else if (next) void navigate({ to: "/p/$projectId", params: { projectId: next.id } });
         }}
       >
         {content}

@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import type { ComponentProps, ReactNode } from "react";
 
 import { Item, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
 
 import { projectsQueryOptions } from "../queries";
-import { ThreadStatusGlyph } from "./thread-status-glyph";
+import { appListEntries, entryTitle, entryUpdatedAt, type AppListEntry } from "../race";
+import { RaceStatusRings, ThreadStatusGlyph } from "./thread-status-glyph";
 
 /** "Just now", "4 min ago", "2 hours ago", "3 days ago", else the date. */
 function relativeTime(iso: string, now: number) {
@@ -19,6 +21,25 @@ function relativeTime(iso: string, now: number) {
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days} ${days === 1 ? "day" : "days"} ago`;
   return new Date(then).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+const entryKey = (entry: AppListEntry) => (entry.kind === "race" ? entry.id : entry.thread.id);
+
+/** An app opens its page; an active race opens the race page. */
+function EntryLink({
+  entry,
+  children,
+  ...props
+}: { entry: AppListEntry; children: ReactNode } & Omit<ComponentProps<"a">, "href">) {
+  return entry.kind === "race" ? (
+    <Link to="/race/$raceId" params={{ raceId: entry.id }} {...props}>
+      {children}
+    </Link>
+  ) : (
+    <Link to="/p/$projectId" params={{ projectId: entry.thread.id }} {...props}>
+      {children}
+    </Link>
+  );
 }
 
 const grid = "grid grid-cols-2 gap-2.5 px-2.5 md:grid-cols-3 md:px-5.5";
@@ -35,8 +56,8 @@ export function RecentApps() {
         ))}
       </div>
     );
-  const recent = [...(projects.data ?? [])]
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+  const recent = appListEntries(projects.data ?? [])
+    .sort((a, b) => Date.parse(entryUpdatedAt(b)) - Date.parse(entryUpdatedAt(a)))
     .slice(0, 3);
   if (!recent.length) return null;
   // Relative to when the list was read, so server and client agree.
@@ -47,26 +68,33 @@ export function RecentApps() {
         Recent apps
       </h2>
       <div className={grid}>
-        {recent.map((thread) => (
-          <Item key={thread.id} asChild variant="outline" size="sm">
-            <Link to="/p/$projectId" params={{ projectId: thread.id }}>
+        {recent.map((entry) => (
+          <Item key={entryKey(entry)} asChild variant="outline" size="sm">
+            <EntryLink entry={entry}>
               <ItemMedia>
-                <ThreadStatusGlyph status={thread.status} />
+                {entry.kind === "race" ? (
+                  <RaceStatusRings
+                    claude={entry.sides.claude.status}
+                    codex={entry.sides.codex.status}
+                  />
+                ) : (
+                  <ThreadStatusGlyph status={entry.thread.status} />
+                )}
               </ItemMedia>
               <ItemContent>
                 <ItemTitle>
-                  <span className="truncate">{thread.title}</span>
+                  <span className="truncate">{entryTitle(entry)}</span>
                 </ItemTitle>
                 <time
-                  dateTime={thread.updatedAt}
-                  title={new Date(thread.updatedAt).toLocaleString()}
+                  dateTime={entryUpdatedAt(entry)}
+                  title={new Date(entryUpdatedAt(entry)).toLocaleString()}
                   suppressHydrationWarning
                   className="text-xs text-muted-foreground tabular-nums"
                 >
-                  {relativeTime(thread.updatedAt, now)}
+                  {relativeTime(entryUpdatedAt(entry), now)}
                 </time>
               </ItemContent>
-            </Link>
+            </EntryLink>
           </Item>
         ))}
       </div>

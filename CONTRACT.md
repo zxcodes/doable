@@ -28,6 +28,26 @@ the app is created with the agent of the chosen model (Claude by default);
 creating a `codex` thread requires a ChatGPT connection. An existing thread's
 picker lists only its own agent.
 
+A race ("Claude and Codex, side by side", trigger label "Both") is two normal
+projects created together by `createWorkspaceRace({ title, warmId? })`, in one
+DynamoDB transaction: both carry the same `raceId` (UUID) and `raceSide`
+(`claude` | `codex`, equal to their `agent`). It answers `{ error }` without
+ChatGPT connected, as a Codex thread does; a valid `warmId` becomes Claude's
+project id and Codex starts cold. The browser then delivers the same submission
+(text and attachments) to each project through the normal first-message path,
+Claude's with the chosen Claude model and Codex's with the chosen Codex model.
+`readWorkspaceRace({ raceId })` returns `{ id, title, claude, codex }` (project
+ids) only while both listed sides are this owner's, else null.
+`settleWorkspaceRace({ raceId, keep })` takes a side's project id or `both`: the
+kept projects lose `raceId` and `raceSide` (and take a new `updatedAt`); the
+other gets `archived: true` and its sandbox is asked to exit through private
+`POST /retire`, best effort (a running turn, queued prompt or request refuses,
+and it idles out instead). Each update is conditional on the race, so a second
+settle answers `{ error }`. Lists never return archived projects; project
+summaries and views carry `race: { id, side }` while the race is active, and
+lists show an active race as one row linking to `/race/$raceId`. Every race
+function resolves the owner from the session, as the other project functions do.
+
 Same-origin `POST /api/projects/warm` (session and allowlist checks as
 for chat) reserves one warm project id per owner for five minutes, starts its
 sandbox and returns `{ warmId }`; repeating it returns the live reservation.
@@ -93,7 +113,25 @@ adding anyone else.
   It replays records after index `N` as SSE, signals `ready`, then streams live
   records. Each record is `{ index, at, kind, data }` with kind `message`,
   `frame`, `queue`, `exposed-app` (`{ port: 5173, title }`, rendered as an
-  Open Preview card on its turn), or `end`. Reconnecting never resends a prompt.
+  Open Preview card on its turn), `preview-error`, `preview-error-cleared`, or
+  `end`. Reconnecting never resends a prompt.
+- `preview-error` (`{ summary, tail }`) is a dev-server error the runtime read
+  in the preview log (`runtime/preview-errors.mjs`): a line with Vite's
+  `Internal server error`, `Failed to resolve import`, `Pre-transform error` or
+  `[plugin:`, a `SyntaxError`, `ReferenceError` or `TypeError`, `Error:` or
+  `npm error` at line start, or the runtime-owned dev server exiting non-zero.
+  A burst of lines settles after 1.5 s of quiet into one record. `summary` is
+  the first error's message without Vite's timestamp and label (at most 200
+  characters); `tail` is the log's last 60 lines (at most 8 KB), stripped of
+  terminal codes and redacted like `/terminal`. It is recorded only while no
+  turn runs (an error during a turn is recorded once the turn ends if the app
+  has not recovered), never in an empty journal, and not again for the same
+  summary until it clears. `preview-error-cleared` (`{ reason: "recovered" |
+  "turn" }`) follows when Vite reports the app serving again (an HMR update,
+  page reload, dependency re-optimization, restart or `ready in`), the
+  runtime's dev server answers after a start, or a turn starts. The current
+  error is the latest `preview-error` with no clear after it; it survives a
+  sandbox restart until the log shows a recovery.
   Claude frames over 256 KiB are journaled without image bytes and with tool
   output cut to its last 64 KiB; other oversized frames are dropped.
   A queued prompt is sent whenever the agent becomes idle, including after a
@@ -216,7 +254,10 @@ matches the image's starter (agent installs land in the previous container's
 image layer through the `node_modules` symlink). Codex has no MCP server and
 starts the preview with its command tools.
 Preview health is independent of thread status. No builds or revisions are
-published automatically.
+published automatically. While a `preview-error` is current the stage shows a
+notice above the preview whose Fix it sends a normal chat `send` with the
+thread's current model and effort: "Fix this error from the dev server:", the
+summary and the tail in a fenced code block.
 
 ## Ownership
 

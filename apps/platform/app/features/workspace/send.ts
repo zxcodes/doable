@@ -2,10 +2,12 @@ import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-q
 import { useRouter } from "@tanstack/react-router";
 import { z } from "zod";
 
-import { createWorkspaceProject } from "../projects/projects.functions";
-import { composerSubmission, postChatAction, waitForChat } from "./chat";
-import type { ProjectView, ThreadSummary } from "./model";
-import { projectQueryOptions, projectsQueryOptions } from "./queries";
+import { createWorkspaceProject, createWorkspaceRace } from "../projects/projects.functions";
+import { composerSubmission, postChatAction, waitForChat, type ComposerSubmission } from "./chat";
+import type { ProjectView, RaceView, ThreadSummary } from "./model";
+import type { RaceChoice } from "./new-app-choice";
+import { projectQueryOptions, projectsQueryOptions, raceQueryOptions } from "./queries";
+import { raceSides } from "./race";
 
 const openingKey = ["opening-message"];
 const opening = z.object({
@@ -34,6 +36,30 @@ function useDeliverOpening() {
   });
 }
 
+/** A new app's title: its prompt, else its first attachment's name. */
+function openingTitle(submission: ComposerSubmission) {
+  return (submission.prompt || submission.attachments?.[0]?.name || "New app").slice(0, 80);
+}
+
+/** Seeds a just-created app's caches so its page and the sidebar show it at once. */
+function seedNewProject(queryClient: ReturnType<typeof useQueryClient>, project: ProjectView) {
+  queryClient.setQueryData<ProjectView | null>(projectQueryOptions(project.id).queryKey, project);
+  const list = projectsQueryOptions().queryKey;
+  void queryClient.cancelQueries({ queryKey: list, exact: true }).then(() => {
+    queryClient.setQueryData<ThreadSummary[]>(list, (projects) => [
+      {
+        id: project.id,
+        title: project.title,
+        status: project.status,
+        updatedAt: new Date().toISOString(),
+        agent: project.agent,
+        race: project.race,
+      },
+      ...(projects ?? []).filter((thread) => thread.id !== project.id),
+    ]);
+  });
+}
+
 export function useSendPrompt() {
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -49,40 +75,60 @@ export function useSendPrompt() {
       warmId?: string;
       agent?: ProjectView["agent"];
     }) => {
-      const title = (submission.prompt || submission.attachments?.[0]?.name || "New app").slice(
-        0,
-        80,
-      );
+      const title = openingTitle(submission);
       const data = { title, warmId, agent };
       const result = await createWorkspaceProject({ data });
       if ("error" in result) throw new Error(result.error);
       const projectId = result.id;
-      const project: ProjectView = {
-        id: projectId,
-        title,
-        status: "starting",
-        agent,
-      };
-      queryClient.setQueryData<ProjectView | null>(
-        projectQueryOptions(projectId).queryKey,
-        project,
-      );
-      const list = projectsQueryOptions().queryKey;
-      void queryClient.cancelQueries({ queryKey: list, exact: true }).then(() => {
-        queryClient.setQueryData<ThreadSummary[]>(list, (projects) => [
-          {
-            id: projectId,
-            title,
-            status: "starting",
-            updatedAt: new Date().toISOString(),
-            agent: project.agent,
-          },
-          ...(projects ?? []).filter((thread) => thread.id !== projectId),
-        ]);
-      });
+      seedNewProject(queryClient, { id: projectId, title, status: "starting", agent });
       deliver.mutate({ projectId, submission, from });
       if (router.state.location.pathname === "/") {
         await router.navigate({ to: "/p/$projectId", params: { projectId } });
+      }
+    },
+  });
+}
+
+/**
+ * Claude and Codex, side by side: creates both apps of a race, delivers the same submission
+ * (text and attachments) to each with its own model through the opening-message path, and opens
+ * the race page. Only Claude's app claims the warm start.
+ */
+export function useStartRace() {
+  const queryClient = useQueryClient();
+  const router = useRouter();
+  const deliver = useDeliverOpening();
+  return useMutation({
+    retry: false,
+    mutationFn: async ({
+      submission,
+      from,
+      warmId,
+      choice,
+    }: Omit<z.infer<typeof opening>, "projectId"> & { warmId?: string; choice: RaceChoice }) => {
+      const title = openingTitle(submission);
+      const race = await createWorkspaceRace({ data: { title, warmId } });
+      if ("error" in race) throw new Error(race.error);
+      queryClient.setQueryData<RaceView | null>(raceQueryOptions(race.id).queryKey, race);
+      for (const side of raceSides) {
+        const projectId = race[side];
+        seedNewProject(queryClient, {
+          id: projectId,
+          title,
+          status: "starting",
+          agent: side,
+          race: { id: race.id, side },
+        });
+        // Claude's model alias is "default"; Codex without a model uses its own default.
+        const model = choice[side]?.model ?? (side === "claude" ? "default" : undefined);
+        deliver.mutate({
+          projectId,
+          submission: { ...submission, model, effort: choice[side]?.effort },
+          from: side === "claude" ? from : undefined,
+        });
+      }
+      if (router.state.location.pathname === "/") {
+        await router.navigate({ to: "/race/$raceId", params: { raceId: race.id } });
       }
     },
   });

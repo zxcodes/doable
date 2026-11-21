@@ -54,7 +54,13 @@ import type { ComposerSubmission } from "../chat";
 import { useComposerDictation } from "../composer-dictation";
 import { useDraftFiles, type DraftFile, type PreviewImage } from "../composer-draft-files";
 import { formatComposerBytes } from "../composer-uploads";
-import { NewAppChoiceContext, type AgentChoice } from "../new-app-choice";
+import {
+  NewAppChoiceContext,
+  raceFrom,
+  type AgentChoice,
+  type ModelChoice,
+  type NewAppChoice,
+} from "../new-app-choice";
 import { AttachmentImageDialog } from "./attachment-image-dialog";
 import { ComposerChip } from "./composer-chip";
 import { ModelPicker } from "./model-picker";
@@ -834,8 +840,33 @@ function ComposerFooter({
 }
 
 /**
- * A new app chooses its agent with the model (the page keeps that choice for the launch); an
- * existing app's agent is fixed at creation.
+ * The agent and model a send uses. Codex has no "default" alias: without a model the send omits
+ * it and Codex uses its own. A race applies each side's model when it delivers, so its
+ * submission names none.
+ */
+function composerChoice(
+  agent: AgentChoice["agent"] | undefined,
+  selection: NewAppChoice | undefined,
+  currentModel: string | undefined,
+  currentEffort: string | undefined,
+) {
+  if (selection?.agent === "both") {
+    const choice: ModelChoice = {};
+    return { selectedAgent: agent ?? "claude", choice, racing: true };
+  }
+  const selectedAgent = agent ?? selection?.agent ?? "claude";
+  const choice = selection
+    ? { model: selection.model, effort: selection.effort }
+    : {
+        model: currentModel ?? (selectedAgent === "codex" ? undefined : "default"),
+        effort: currentEffort,
+      };
+  return { selectedAgent, choice, racing: false };
+}
+
+/**
+ * A new app chooses its agent with the model (the page keeps that choice for the launch), or
+ * both agents side by side; an existing app's agent is fixed at creation.
  */
 function useComposerChoice(
   agent: AgentChoice["agent"] | undefined,
@@ -844,22 +875,23 @@ function useComposerChoice(
 ) {
   const newApp = useContext(NewAppChoiceContext);
   const [localSelection, setLocalSelection] = useState<AgentChoice>();
-  const selection = agent ? localSelection : newApp?.choice;
   const setSelection = agent ? setLocalSelection : (newApp?.setChoice ?? setLocalSelection);
-  const selectedAgent = agent ?? selection?.agent ?? "claude";
-  // Codex has no "default" alias: without a model the send omits it and Codex uses its own.
-  const choice = selection
-    ? { model: selection.model, effort: selection.effort }
-    : {
-        model: currentModel ?? (selectedAgent === "codex" ? undefined : "default"),
-        effort: currentEffort,
-      };
+  const { selectedAgent, choice, racing } = composerChoice(
+    agent,
+    agent ? localSelection : newApp?.choice,
+    currentModel,
+    currentEffort,
+  );
   const offered: readonly AgentChoice["agent"][] = agent
     ? [agent]
     : newApp
       ? ["claude", "codex"]
       : ["claude"];
-  return { selectedAgent, choice, setSelection, offered };
+  const race =
+    !agent && newApp
+      ? { selected: racing, onSelect: () => newApp.setChoice(raceFrom(newApp.choice)) }
+      : undefined;
+  return { selectedAgent, choice, setSelection, offered, race };
 }
 
 export function Composer({
@@ -874,9 +906,15 @@ export function Composer({
   onDraftChange,
   onSend,
   onStop,
+  toolbarHint,
   ...queue
 }: QueueProps & {
   agent?: "claude" | "codex";
+  /**
+   * Shown in place of the model picker where the composer has no one model to choose (a race:
+   * each side keeps its own model).
+   */
+  toolbarHint?: ReactNode;
   initialDraft?: string;
   placeholder: string;
   busy: boolean;
@@ -903,7 +941,7 @@ export function Composer({
   const { dropActive, dropProps } = useDropZone(addFiles);
   const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
   const previewOpener = useRef<HTMLButtonElement | null>(null);
-  const { selectedAgent, choice, setSelection, offered } = useComposerChoice(
+  const { selectedAgent, choice, setSelection, offered, race } = useComposerChoice(
     agent,
     currentModel,
     currentEffort,
@@ -989,12 +1027,15 @@ export function Composer({
             dictation={dictation}
             addFiles={addFiles}
             picker={
-              <ModelPicker
-                agent={selectedAgent}
-                agents={offered}
-                {...choice}
-                onChange={setSelection}
-              />
+              toolbarHint ?? (
+                <ModelPicker
+                  agent={selectedAgent}
+                  agents={offered}
+                  {...choice}
+                  race={race}
+                  onChange={setSelection}
+                />
+              )
             }
             onStop={onStop}
             onStartDictation={startDictation}

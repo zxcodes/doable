@@ -1,4 +1,4 @@
-import { ModelCatalogSchema, type ModelCatalog } from "@doable/protocol/models";
+import type { ModelCatalog } from "@doable/protocol/models";
 import { ArrowDown01Icon, Settings02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
@@ -20,31 +20,36 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { codexConnectionQueryOptions } from "@/features/connections/codex-connection";
 import { ConnectionsDialog } from "@/features/connections/connections-dialog";
 
+import { effortDisplayName, modelCatalogQueryOptions, modelDisplayName } from "../model-catalog";
 import { HarnessMark } from "./harness-mark";
 
 const MODEL_DEFAULT = "model_default";
 
-function effortDisplayName(value: string) {
-  return value.charAt(0).toUpperCase() + value.slice(1);
-}
-
 type Agent = "claude" | "codex";
 
 const agentNames = { claude: "Claude Code", codex: "Codex" } satisfies Record<Agent, string>;
+const raceLabel = "Claude and Codex, side by side";
 
-async function readModels(agent: Agent) {
-  const response = await fetch(`/api/models?agent=${agent}`);
-  if (!response.ok) throw new Error(`Could not load ${agentNames[agent]} models.`);
-  return ModelCatalogSchema.parse(await response.json());
+/** Both agents' marks, overlapping, for the side-by-side choice. */
+export function RaceMarks() {
+  return (
+    <span aria-hidden="true" className="flex shrink-0 items-center">
+      <HarnessMark harness="claude" className="size-4" />
+      <HarnessMark harness="codex" className="-ml-1 size-4" />
+    </span>
+  );
 }
 
 function ModelPickerTrigger({
   agent,
+  race,
   name,
   effortLabel,
   ...triggerProps
 }: Omit<ComponentProps<typeof Button>, "children"> & {
   agent: Agent;
+  /** Claude and Codex side by side is chosen. */
+  race: boolean;
   name: string;
   effortLabel: string | null;
 }) {
@@ -55,10 +60,14 @@ function ModelPickerTrigger({
       variant="ghost"
       size="sm"
       className="min-w-0 shrink"
-      aria-label={`Choose model: ${name}${effortLabel ? `, ${effortLabel} effort` : ""}`}
+      aria-label={
+        race
+          ? `Choose model: ${raceLabel}`
+          : `Choose model: ${name}${effortLabel ? `, ${effortLabel} effort` : ""}`
+      }
     >
-      <HarnessMark harness={agent} className="size-4" />
-      <span className="min-w-0 truncate">{name}</span>
+      {race ? <RaceMarks /> : <HarnessMark harness={agent} className="size-4" />}
+      <span className="min-w-0 truncate">{race ? "Both" : name}</span>
       {effortLabel ? (
         <span className="hidden text-muted-foreground sm:inline">{effortLabel}</span>
       ) : null}
@@ -252,6 +261,45 @@ function AgentModels({
 }
 
 /**
+ * The new-app picker's side-by-side choice: one app per agent from the same prompt. It needs
+ * ChatGPT for Codex, so without a connection it opens Connections instead.
+ */
+function RaceOption({
+  checked,
+  connected,
+  onSelect,
+  onConnect,
+}: {
+  checked: boolean;
+  /** Codex's ChatGPT connection; undefined while it loads. */
+  connected: boolean | undefined;
+  onSelect: () => void;
+  onConnect: () => void;
+}) {
+  return (
+    <CommandGroup heading="Side by side">
+      <CommandItem
+        value="race:both"
+        keywords={["both", "race", "compare", "side by side", "claude", "codex"]}
+        data-checked={checked || undefined}
+        disabled={connected === undefined}
+        onSelect={connected ? onSelect : onConnect}
+      >
+        <RaceMarks />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate">{raceLabel}</span>
+          <span className="line-clamp-2 text-xs font-normal text-muted-foreground">
+            {connected === false
+              ? "Connect ChatGPT to race Codex against Claude"
+              : "Both build it from the same prompt; keep the one you like"}
+          </span>
+        </span>
+      </CommandItem>
+    </CommandGroup>
+  );
+}
+
+/**
  * Doable's model picker: each agent's models in its own group with its mark. A new app
  * offers both agents, and picking a model picks its agent; an app's agent is fixed once it
  * exists, so its picker lists that agent only. Codex without a ChatGPT connection offers
@@ -262,12 +310,15 @@ export function ModelPicker({
   agents,
   model,
   effort,
+  race,
   onChange,
 }: {
   agent: Agent;
   agents: readonly Agent[];
   model?: string;
   effort?: string;
+  /** The new-app page's side-by-side choice; absent where an app's agent is fixed. */
+  race?: { selected: boolean; onSelect: () => void };
   onChange: (choice: { agent: Agent; model: string; effort?: string }) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -280,16 +331,16 @@ export function ModelPicker({
   const connected = (entry: Agent) => (entry === "codex" ? codex.data?.connected : true);
   const catalogs = useQueries({
     queries: agents.map((entry) => ({
-      queryKey: ["models", entry],
-      queryFn: () => readModels(entry),
-      staleTime: 300_000,
+      ...modelCatalogQueryOptions(entry),
       enabled: open && connected(entry) === true,
     })),
   });
   const catalog = catalogs[agents.indexOf(agent)];
-  const selected = catalog?.data?.models.find((entry) => entry.id === model);
-  const name =
-    selected?.name ?? (!model || model === "default" ? "Default" : effortDisplayName(model));
+  const raceSelected = !!race?.selected;
+  const selected = raceSelected
+    ? undefined
+    : catalog?.data?.models.find((entry) => entry.id === model);
+  const name = modelDisplayName(catalog?.data, model);
   const effortLabel = effort ? effortDisplayName(effort) : null;
   const openConnections = () => {
     setOpen(false);
@@ -304,7 +355,14 @@ export function ModelPicker({
         side="top"
         align="end"
         className="w-[min(22rem,calc(100vw-2rem))]"
-        trigger={<ModelPickerTrigger agent={agent} name={name} effortLabel={effortLabel} />}
+        trigger={
+          <ModelPickerTrigger
+            agent={agent}
+            race={raceSelected}
+            name={name}
+            effortLabel={raceSelected ? null : effortLabel}
+          />
+        }
       >
         <Command variant="palette" aria-label="Models" className="min-h-0 flex-1">
           <CommandInput
@@ -314,6 +372,17 @@ export function ModelPicker({
           />
           <CommandList className="max-h-none min-h-0 flex-1 overscroll-contain">
             <CommandEmpty>No matching models</CommandEmpty>
+            {race ? (
+              <RaceOption
+                checked={raceSelected}
+                connected={codex.isError && !codex.data ? false : codex.data?.connected}
+                onConnect={openConnections}
+                onSelect={() => {
+                  race.onSelect();
+                  setOpen(false);
+                }}
+              />
+            ) : null}
             {agents.map((entry, index) => {
               const entryCatalog = catalogs[index];
               return entryCatalog ? (
@@ -324,10 +393,10 @@ export function ModelPicker({
                   connected={connected(entry)}
                   connectionError={entry === "codex" && codex.isError && !codex.data}
                   onRetryConnection={() => void codex.refetch()}
-                  selected={entry === agent ? model : undefined}
+                  selected={entry === agent && !raceSelected ? model : undefined}
                   onConnect={openConnections}
                   onSelect={(option) => {
-                    if (entry !== agent || option.id !== model)
+                    if (raceSelected || entry !== agent || option.id !== model)
                       onChange({ agent: entry, model: option.id });
                     setOpen(false);
                   }}

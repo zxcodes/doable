@@ -15,10 +15,16 @@ import { ThreadStatusGlyph } from "./thread-status-glyph";
 export function AppHeader({
   title,
   status,
+  mark,
+  subtitle,
   children,
 }: {
   title?: string;
   status?: ProjectStatus;
+  /** Drawn in place of the status ring (a race's two rings). */
+  mark?: ReactNode;
+  /** Muted words after the title, hidden on phones. */
+  subtitle?: string;
   children?: ReactNode;
 }) {
   const { open, isMobile } = useSidebar();
@@ -33,11 +39,14 @@ export function AppHeader({
     >
       {trigger ? <SidebarTrigger /> : null}
       <div className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
-        {status ? <ThreadStatusGlyph status={status} /> : null}
+        {mark ?? (status ? <ThreadStatusGlyph status={status} /> : null)}
         {title ? (
           <h1 className="truncate text-ui font-medium" title={title}>
             {title}
           </h1>
+        ) : null}
+        {subtitle ? (
+          <span className="shrink-0 text-xs text-faint-foreground max-md:hidden">{subtitle}</span>
         ) : null}
       </div>
       {children}

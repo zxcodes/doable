@@ -23,13 +23,22 @@ export type ThreadSummary = {
   status: ProjectStatus;
   updatedAt: string;
   agent: ProjectView["agent"];
+  /** Set while the app is one side of an active race; lists show the race as one row. */
+  race?: ProjectRace;
 };
+
+/** One side of an active race: two apps from one prompt, Claude's and Codex's. */
+export type ProjectRace = { id: string; side: ProjectView["agent"] };
+
+/** An active race: its title and the two apps, one per agent. */
+export type RaceView = { id: string; title: string } & Record<ProjectView["agent"], string>;
 
 export type ProjectView = {
   id: string;
   title: string;
   agent: "claude" | "codex";
   status: ProjectStatus;
+  race?: ProjectRace;
   limit?: { until: string; resumeAtReset: false } | null;
   repository?: string;
   repositorySha?: string;

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { startDockerSandbox } from "./sandbox-docker.server";
 import {
+  findFargateSandbox,
   SandboxCapacityError,
   sandboxBusyMessage,
   startFargateSandbox,
@@ -158,4 +159,27 @@ export function resolveProjectSandbox(projectId: string, speculative = false): P
     });
   pending.set(projectId, { start: result, speculative });
   return result;
+}
+
+/**
+ * Asks a running sandbox to exit through the private `POST /retire`, so an archived race side
+ * frees its slot at once. Best effort and read-only otherwise: it never starts a sandbox, and the
+ * runtime refuses while a turn, a queued prompt or a request is in flight (it then idles out).
+ */
+export async function retireProjectSandbox(projectId: string) {
+  if (!z.uuid().safeParse(projectId).success) throw new Error("Invalid sandbox ID");
+  const sandbox =
+    cachedProjectSandbox(projectId) ??
+    (process.env.DOABLE_SANDBOX_DRIVER === "fargate" ? await findFargateSandbox(projectId) : null);
+  if (!sandbox) return false;
+  const response = await fetch(new URL("/retire", sandbox.runtime), {
+    method: "POST",
+    headers: { authorization: `Bearer ${sandbox.authority}` },
+    signal: AbortSignal.timeout(5000),
+    redirect: "error",
+  }).catch(() => null);
+  await response?.body?.cancel();
+  if (response?.status !== 202) return false;
+  forgetProjectSandbox(projectId);
+  return true;
 }
