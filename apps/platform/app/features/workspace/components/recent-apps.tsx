@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 import { projectsQueryOptions } from "../queries";
 import { appListEntries, entryTitle, entryUpdatedAt, type AppListEntry } from "../race";
-import { RaceStatusRings, ThreadStatusGlyph } from "./thread-status-glyph";
+import { AgentStatusRing, RaceStatusPill } from "./thread-status-glyph";
 
 /** "Just now", "4 min ago", "2 hours ago", "3 days ago", else the date. */
 function relativeTime(iso: string, now: number) {
@@ -73,12 +73,12 @@ export function RecentApps() {
             <EntryLink entry={entry}>
               <ItemMedia>
                 {entry.kind === "race" ? (
-                  <RaceStatusRings
+                  <RaceStatusPill
                     claude={entry.sides.claude.status}
                     codex={entry.sides.codex.status}
                   />
                 ) : (
-                  <ThreadStatusGlyph status={entry.thread.status} />
+                  <AgentStatusRing agent={entry.thread.agent} status={entry.thread.status} />
                 )}
               </ItemMedia>
               <ItemContent>

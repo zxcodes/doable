@@ -206,8 +206,10 @@ function CaptionLine({ caption }: { caption: VoiceCaption }) {
 }
 
 /**
- * The conversation as captions under the orb. Lines start under it and, once the space is full,
- * older ones glide up and fade; the newest few stay.
+ * The conversation as captions under the orb: every line of it, newest last. Lines start under
+ * it and, once the space is full, older ones glide up under a top fade; the owner can scroll
+ * back (wheel, touch, or the keys once it has focus), and it follows new lines only while it
+ * sits at the bottom.
  */
 function CaptionStream({
   captions,
@@ -219,56 +221,87 @@ function CaptionStream({
   /** Drops the sentence voice is holding until it can be sent. */
   onDiscardHeld: () => void;
 }) {
-  const stream = useRef<HTMLDivElement>(null);
-  // Layout is an external system: fade the top edge only once lines overflow it.
+  const viewport = useRef<HTMLDivElement>(null);
+  const lines = useRef<HTMLDivElement>(null);
+  // Scroll position and layout are an external system: follow the newest line while the stream
+  // sits at the bottom, stop once the owner scrolls up, and pick up again at the bottom.
   useLayoutEffect(() => {
-    const element = stream.current;
-    if (!element) return;
-    const measure = () =>
-      element.toggleAttribute("data-full", element.scrollHeight > element.clientHeight + 6);
-    measure();
-    element.addEventListener("animationend", measure);
-    return () => element.removeEventListener("animationend", measure);
-  });
+    const element = viewport.current;
+    const content = lines.current;
+    if (!element || !content) return;
+    let following = true;
+    let top = element.scrollTop;
+    const mark = () => {
+      element.toggleAttribute("data-faded", element.scrollTop > 1);
+      element.toggleAttribute("data-reading", !following);
+    };
+    const follow = () => {
+      if (following) element.scrollTop = element.scrollHeight;
+      top = element.scrollTop;
+      mark();
+    };
+    const onScroll = () => {
+      // Moving up from a place that still exists is the owner; lines that shrink as they enter
+      // only pull the end (and the scroll position with it) under where it was.
+      const end = element.scrollHeight - element.clientHeight;
+      if (end - element.scrollTop < 8) following = true;
+      else if (element.scrollTop < top - 1 && top <= end + 1) following = false;
+      top = element.scrollTop;
+      mark();
+    };
+    const observer = new ResizeObserver(follow);
+    observer.observe(content);
+    observer.observe(element);
+    follow();
+    element.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      element.removeEventListener("scroll", onScroll);
+    };
+  }, []);
   const failed = deliveries.filter(({ delivery }) => delivery.state !== "sending");
   return (
-    <div className="flex min-h-0 w-full flex-1 flex-col">
+    <div className="flex min-h-0 w-full flex-1 flex-col rounded-lg has-focus-visible:ring-2 has-focus-visible:ring-ring/50">
+      {/* Focusable so the keys scroll it; Space scrolls here instead of pausing the orb. */}
       <div
-        ref={stream}
+        ref={viewport}
         role="log"
         aria-label="Conversation"
         aria-live="off"
+        tabIndex={0}
         data-slot="voice-captions"
-        className="flex max-h-full min-h-0 flex-col items-center justify-end gap-0 overflow-hidden text-center"
+        className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto text-center outline-none"
       >
-        {captions.map((caption, index) => (
-          <div
-            key={caption.key}
-            data-slot="voice-caption"
-            data-kind={caption.kind}
-            data-age={Math.min(3, captions.length - 1 - index)}
-            className="flex max-w-full min-w-0 flex-col items-center"
-          >
-            <div className="flex max-w-full min-w-0 flex-col items-center gap-1 overflow-hidden py-1.5">
-              <CaptionLine caption={caption} />
-              {caption.key === "delivery"
-                ? failed.map(({ agent, delivery }) => (
-                    <span key={agent ?? "only"} className="flex items-center gap-1">
-                      <AgentLabel agent={agent} />
-                      <DeliveryState delivery={delivery} />
-                    </span>
-                  ))
-                : null}
-              {caption.key === "held" ? (
-                <MessageDeliveryNote label="Not sent yet">
-                  <Button size="xs" variant="ghost" onClick={onDiscardHeld}>
-                    Discard
-                  </Button>
-                </MessageDeliveryNote>
-              ) : null}
+        <div ref={lines} className="mt-auto flex w-full flex-col items-center">
+          {captions.map((caption, index) => (
+            <div
+              key={caption.key}
+              data-slot="voice-caption"
+              data-kind={caption.kind}
+              data-age={Math.min(3, captions.length - 1 - index)}
+              className="flex max-w-full min-w-0 flex-col items-center"
+            >
+              <div className="flex max-w-full min-w-0 flex-col items-center gap-1 overflow-hidden py-1.5">
+                <CaptionLine caption={caption} />
+                {caption.key === "delivery"
+                  ? failed.map(({ agent, delivery }) => (
+                      <span key={agent ?? "only"} className="flex items-center gap-1">
+                        <AgentLabel agent={agent} />
+                        <DeliveryState delivery={delivery} />
+                      </span>
+                    ))
+                  : null}
+                {caption.key === "held" ? (
+                  <MessageDeliveryNote label="Not sent yet">
+                    <Button size="xs" variant="ghost" onClick={onDiscardHeld}>
+                      Discard
+                    </Button>
+                  </MessageDeliveryNote>
+                ) : null}
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -446,7 +479,7 @@ function streamCaptions(
   const extra: VoiceCaption[] = [];
   if (pending) extra.push({ kind: "user", key: "delivery", text: pending.delivery.prompt });
   if (held) extra.push({ kind: "user", key: "held", text: held });
-  return [...voiceCaptions(lanes), ...extra].slice(-6);
+  return [...voiceCaptions(lanes), ...extra];
 }
 
 /** The headline under the orb, and a polite announcement of each finished reply. */

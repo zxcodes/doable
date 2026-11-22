@@ -4,12 +4,13 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { cn } from "@/lib/utils";
 
-import type { ProjectStatus } from "../model";
-import { ThreadStatusGlyph } from "./thread-status-glyph";
+import type { ProjectStatus, ThreadSummary } from "../model";
+import { AgentStatusRing } from "./thread-status-glyph";
 
 /**
  * The chat column's header (the whole panel's bar on phones): the sidebar toggle while the
- * sidebar is hidden, the app's status and title, then its controls. Without a title (the new-app
+ * sidebar is hidden, the app's agent in its status ring (as its sidebar row shows it) and title,
+ * then its controls. Without a title (the new-app
  * page) it draws no rule.
  */
 export function AppHeader({
@@ -20,8 +21,9 @@ export function AppHeader({
   children,
 }: {
   title?: string;
-  status?: ProjectStatus;
-  /** Drawn in place of the status ring (a race's two rings). */
+  /** The app's agent and status, drawn as its status ring. */
+  status?: { agent: ThreadSummary["agent"]; status: ProjectStatus };
+  /** Drawn in place of the status ring (a race's pill). */
   mark?: ReactNode;
   /** Muted words after the title, hidden on phones. */
   subtitle?: string;
@@ -39,7 +41,7 @@ export function AppHeader({
     >
       {trigger ? <SidebarTrigger /> : null}
       <div className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
-        {mark ?? (status ? <ThreadStatusGlyph status={status} /> : null)}
+        {mark ?? (status ? <AgentStatusRing agent={status.agent} status={status.status} /> : null)}
         {title ? (
           <h1 className="truncate text-ui font-medium" title={title}>
             {title}

@@ -477,7 +477,10 @@ function AppStudio({ project, ...props }: WorkspaceViewProps & { project: Projec
         pane === "stage" && "max-md:h-auto max-md:flex-none",
       )}
     >
-      <AppHeader title={project.title} status={phase}>
+      <AppHeader
+        title={project.title}
+        status={phase ? { agent: project.agent, status: phase } : undefined}
+      >
         <ConnectionGlyph online={online} streamLost={props.connection === "reconnecting"} />
         <TaskShip
           projectId={project.id}

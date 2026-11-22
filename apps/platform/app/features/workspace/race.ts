@@ -1,7 +1,12 @@
 import { z } from "zod";
 
 import type { ChatTurn } from "./chat";
-import type { ProjectStatus, ProjectView, ThreadSummary } from "./model";
+import {
+  agentStatusLabel,
+  type ProjectStatus,
+  type ProjectView,
+  type ThreadSummary,
+} from "./model";
 import { isPlanItem } from "./transcript-plan";
 import {
   isToolActivity,
@@ -16,6 +21,32 @@ export const raceAgentNames = {
   claude: "Claude",
   codex: "Codex",
 } as const satisfies Record<ProjectView["agent"], string>;
+
+/**
+ * A race's one status for its pill: working while either side works, then failed, limited,
+ * ready, and not started only when neither side has started.
+ */
+const raceStatusOrder = [
+  "starting",
+  "working",
+  "failed",
+  "limited",
+  "ready",
+  "stopped",
+  "not-started",
+] as const satisfies readonly ProjectStatus[];
+
+export function raceStatus(sides: Record<ProjectView["agent"], ProjectStatus>) {
+  return (
+    raceStatusOrder.find((status) => raceSides.some((side) => sides[side] === status)) ??
+    "not-started"
+  );
+}
+
+/** "Claude Code · Working, Codex · Ready to review": both sides, as a race's pill is named. */
+export function raceStatusLabel(sides: Record<ProjectView["agent"], ProjectStatus>) {
+  return raceSides.map((side) => agentStatusLabel(side, sides[side])).join(", ");
+}
 
 /** A row in an app list: one app, or an active race shown once for both of its apps. */
 export type AppListEntry =

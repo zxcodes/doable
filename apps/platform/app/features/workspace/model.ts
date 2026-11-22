@@ -17,6 +17,16 @@ export const threadStatus = {
   limited: { status: "limited", label: "Limited" },
 } as const satisfies Record<ProjectStatus, { status: string; label: string }>;
 
+const agentNames = { claude: "Claude Code", codex: "Codex" } as const satisfies Record<
+  ThreadSummary["agent"],
+  string
+>;
+
+/** "Claude Code · Working": an app's agent and state, as its status ring is named. */
+export function agentStatusLabel(agent: ThreadSummary["agent"], status: ProjectStatus) {
+  return `${agentNames[agent]} · ${threadStatus[status].label}`;
+}
+
 export type ThreadSummary = {
   id: string;
   title: string;

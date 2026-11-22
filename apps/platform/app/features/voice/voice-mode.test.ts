@@ -277,7 +277,7 @@ test("captions read replies as plain sentences", () => {
   expect(captionText("Edit snake_case_name *now*")).toBe("Edit snake_case_name now");
 });
 
-test("the caption stream shows the newest exchanges, both sides interleaved and labelled", () => {
+test("the caption stream shows the whole conversation, both sides interleaved and labelled", () => {
   const claude: VoiceLane = {
     agent: "claude",
     queued: null,
@@ -323,6 +323,24 @@ test("the caption stream shows the newest exchanges, both sides interleaved and 
     "outcome",
     "queued",
   ]);
+  const long: VoiceLane = {
+    ...claude,
+    turns: Array.from({ length: 12 }, (_, index) =>
+      turn(String(index), {
+        items: [
+          reply(
+            `r${index}`,
+            `Reply ${index}.`,
+            `2026-11-22T10:${String(index).padStart(2, "0")}:00.000Z`,
+          ),
+        ],
+        outcome: { status: "ready" },
+      }),
+    ),
+  };
+  // Every exchange stays, oldest first, so the owner can scroll back through it.
+  expect(voiceCaptions([long]).filter((caption) => caption.kind === "user")).toHaveLength(12);
+  expect(voiceCaptions([long])[0]).toMatchObject({ kind: "user", key: "user:claude:0" });
 });
 
 test("in a race, a spoken request opens the side it names, else the newest exposed app", () => {

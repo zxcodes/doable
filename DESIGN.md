@@ -423,14 +423,16 @@ shows the reason in a destructive `Alert` below the group.
   with no rows says "Apps unavailable".
 - An active race is one row: both agents' marks in one pill ring with the race's status, named
   "Claude Code · …, Codex · …", the title with " · race", then Building, Failed or the newer
-  side's time, linking to the race page. Its recent-app card and the race header keep both
-  status rings overlapping (`RaceStatusRings`, Claude's then Codex's 4px over it, each named
-  "Claude: …" / "Codex: …"). Archived race sides are never listed.
+  side's time, linking to the race page. Archived race sides are never listed.
+- Everywhere an app or race stands for itself beside its title (the app header, the race header,
+  the recent-app cards) it shows the same ring as its row: `AgentStatusRing` (the agent's mark in
+  its status ring) or `RaceStatusPill` (both marks in the race's pill), with the same names. Pure
+  state marks (a race lane's own status at the end of its header, empties) keep the plain ring.
 
 ### App page (Studio)
 
 The stage is hidden by default: the chat fills the inset panel, its transcript and composer
-centred at the transcript's 768px column. The chat's 52px header carries the status ring, the app
+centred at the transcript's 768px column. The chat's 52px header carries the agent's status ring (as its sidebar row), the app
 title (`h1`, truncating), the connection glyph, the primary `xs` Ship button (icon only on
 phones, "Ship" as its name; its reason is the accessible description, a tooltip and a popover on
 press when Ship is unavailable), the `⋯` app menu (only when it has an item) and, last, the stage
@@ -476,7 +478,7 @@ mounted whether or not Both is chosen, so closing any of these lists returns foc
 
 Layout A of the race mock, at `/race/$raceId`:
 
-- **Header** (the app header): the overlapping rings, the title, a muted "Claude vs Codex"
+- **Header** (the app header): the race's pill (as its sidebar row), the title, a muted "Claude vs Codex"
   (hidden on phones), the outline `xs` "Keep both" once both sides finished a turn, and a `⋯`
   menu that opens either side as a normal app page.
 - **Prompt strip:** one muted `text-ui` line under a hairline, truncating: the first prompt in
@@ -616,7 +618,7 @@ dictation endpoint, the builder is the app's own agent through the normal send, 
   sent yet. Waiting for the connection" (or "Try again to send it"), and a primary Try again (also
   the orb and Space). Nothing else drops it: only sending it or Discard. End voice mode or Type
   instead with a held sentence asks "Discard the unsent sentence?" (Keep it / Discard and leave).
-- **Captions:** the two newest exchanges, newest last, as one pair in `text-base leading-relaxed`
+- **Captions:** the whole conversation (up to 400 lines), newest last, as one pair in `text-base leading-relaxed`
   (max 520px): the owner's sentence `font-medium` muted, as the prompt; reply text regular in
   `foreground` (word by word as it streams, Markdown flattened to plain words),
   each tool step as one quiet `text-ui` row (the step's icon and verb + mono target, shimmering
@@ -624,7 +626,7 @@ dictation endpoint, the builder is the app's own agent through the normal send, 
   "Queued “…”" while a prompt waits. A question the agent asks (AskUserQuestion) is a `text-base`
   line with the question and its options ("Which style? Modern, Rustic or Minimal?"), to answer
   aloud; its checklist (TodoWrite) is one quiet row, "Step 2 of 5: …", the newest replacing the
-  older. At most six lines; older lines fade (0.5, 0.26, 0.12; the owner's lines more slowly: 1, 0.5, 0.25) and, once the space is full, glide up under a top fade. A race
+  older. Older lines fade (0.5, 0.26, 0.12; the owner's lines more slowly: 1, 0.5, 0.25) and, once the space is full, glide up under a top fade. The stream scrolls inside its fixed slot (wheel, touch, and the keys once focused: a focusable "Conversation" log with a focus ring, where Space scrolls rather than pausing); it follows new lines while at the bottom, stays put once the owner scrolls up, and follows again back at the bottom. Scrolled up, every line is at full strength and the top fade narrows. A race
   labels each line Claude or Codex and interleaves both by time. Delivery failures sit under the
   owner's line with the transcript's own note, Retry and Discard.
 - **Controls:** tapping the orb or Space (outside a field or control; the orb itself counts)

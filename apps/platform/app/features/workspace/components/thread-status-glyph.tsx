@@ -2,7 +2,11 @@ import type { ComponentProps } from "react";
 
 import { SidebarStatusRing } from "@/components/ui/sidebar";
 
-import { threadStatus, type ProjectStatus } from "../model";
+import { agentStatusLabel, threadStatus, type ProjectStatus, type ThreadSummary } from "../model";
+import { raceStatus, raceStatusLabel } from "../race";
+import { HarnessMark } from "./harness-mark";
+
+type Agent = ThreadSummary["agent"];
 
 const glyphState = {
   "not-started": "not_started",
@@ -29,24 +33,43 @@ export function ThreadStatusGlyph({
 }
 
 /**
- * A race's two statuses as overlapping rings, Claude's then Codex's, each with its own name, so
- * the header and lists show the race once (DESIGN.md "Race page").
+ * An app as the sidebar row shows it (DESIGN.md "Status rings"): the agent's mark inside the
+ * ring of its status, named for both.
  */
-export function RaceStatusRings({
-  claude,
-  codex,
+export function AgentStatusRing({
+  agent,
+  status,
+  className,
 }: {
-  claude: ProjectStatus;
-  codex: ProjectStatus;
+  agent: Agent;
+  status: ProjectStatus;
+  /** Placement only. */
+  className?: string;
 }) {
   return (
-    <span className="flex shrink-0 items-center">
-      <ThreadStatusGlyph status={claude} label={`Claude: ${threadStatus[claude].label}`} />
-      <ThreadStatusGlyph
-        status={codex}
-        label={`Codex: ${threadStatus[codex].label}`}
-        className="-ml-1"
-      />
-    </span>
+    <SidebarStatusRing
+      state={glyphState[status]}
+      aria-label={agentStatusLabel(agent, status)}
+      className={className}
+    >
+      <HarnessMark harness={agent} />
+    </SidebarStatusRing>
+  );
+}
+
+/**
+ * A race as its sidebar row shows it (DESIGN.md "Status rings"): both marks in one pill ring with
+ * the race's status, named for both sides.
+ */
+export function RaceStatusPill({ claude, codex }: Record<Agent, ProjectStatus>) {
+  return (
+    <SidebarStatusRing
+      state={glyphState[raceStatus({ claude, codex })]}
+      shape="pill"
+      aria-label={raceStatusLabel({ claude, codex })}
+    >
+      <HarnessMark harness="claude" />
+      <HarnessMark harness="codex" />
+    </SidebarStatusRing>
   );
 }

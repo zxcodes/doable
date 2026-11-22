@@ -76,7 +76,7 @@ import { AppHeader } from "./app-header";
 import { Composer } from "./composer";
 import { HarnessMark } from "./harness-mark";
 import { RaceMarks, SideModelPicker } from "./model-picker";
-import { RaceStatusRings, ThreadStatusGlyph } from "./thread-status-glyph";
+import { RaceStatusPill, ThreadStatusGlyph } from "./thread-status-glyph";
 import { ToolStepLine } from "./tool-activity";
 import { StartingChecklist, Transcript, type Delivery } from "./transcript";
 import { AppErrorNotice, LivePreview } from "./workbench";
@@ -730,7 +730,7 @@ export function RaceView({
     <section aria-label="Race" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <AppHeader
         title={race.title}
-        mark={<RaceStatusRings claude={statusOf(claudeLane)} codex={statusOf(codexLane)} />}
+        mark={<RaceStatusPill claude={statusOf(claudeLane)} codex={statusOf(codexLane)} />}
         subtitle="Claude vs Codex"
       >
         {lanes.every((lane) => lane.finished) ? (
@@ -905,7 +905,7 @@ export function RaceVoiceView({
     <section aria-label="Race" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <AppHeader
         title={race.title}
-        mark={<RaceStatusRings claude={statusOf(claudeLane)} codex={statusOf(codexLane)} />}
+        mark={<RaceStatusPill claude={statusOf(claudeLane)} codex={statusOf(codexLane)} />}
         subtitle="Claude vs Codex"
       >
         <RaceMenu race={race} />

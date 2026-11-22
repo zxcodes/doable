@@ -472,7 +472,8 @@ export function useSpaceToggle(enabled: boolean, onToggle: () => void) {
       if (
         target instanceof HTMLElement &&
         target.closest(
-          "button, a, input, textarea, select, [contenteditable], [role=dialog], [role=alertdialog]",
+          // A caption stream reached by keyboard scrolls with Space instead.
+          "button, a, input, textarea, select, [contenteditable], [role=dialog], [role=alertdialog], [data-slot=voice-captions]:focus-visible",
         ) &&
         !target.closest("[data-voice-orb] > button")
       )

@@ -1118,9 +1118,19 @@ diffs-container {
   );
 }
 /* Voice mode's captions (DESIGN.md "Voice"): each line grows in, words fade in as they stream,
-   and older lines fade by age. Once lines overflow the space, the top edge fades out. */
-[data-slot="voice-captions"][data-full] {
+   and older lines fade by age. Once lines sit above the visible space, the top edge fades out;
+   the mask only paints, so the stream still scrolls under it. Scrolled back to read, every line
+   is at full strength and the fade narrows. */
+/* The stream keeps its own place (following the newest line, or where the owner scrolled):
+   the browser's scroll anchoring would pull it to the top as entering lines grow. */
+[data-slot="voice-captions"] {
+  overflow-anchor: none;
+}
+[data-slot="voice-captions"][data-faded] {
   mask-image: linear-gradient(to bottom, transparent 0, #000 42%);
+}
+[data-slot="voice-captions"][data-faded][data-reading] {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22%);
 }
 [data-slot="voice-caption"] {
   display: grid;
@@ -1147,6 +1157,9 @@ diffs-container {
 }
 [data-slot="voice-caption"][data-kind="user"][data-age="3"] {
   opacity: 0.25;
+}
+[data-slot="voice-captions"][data-reading] [data-slot="voice-caption"] {
+  opacity: 1;
 }
 @keyframes voice-line-in {
   from {

@@ -392,10 +392,8 @@ export function planText(plan: TranscriptPlan | undefined) {
     : `Planned ${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
 }
 
-/** Turns shown: the newest exchange and the one before it, for context. */
-const TURN_WINDOW = 2;
-/** Lines kept: about two or three reply lines and a few status rows. */
-const CAPTION_LIMIT = 6;
+/** Lines kept: the whole conversation within reason; the stream scrolls back through them. */
+const CAPTION_LIMIT = 400;
 
 /** The newest turn of a lane that is running or finished. */
 export function isRunning(lane: VoiceLane) {
@@ -411,10 +409,16 @@ export function isRunning(lane: VoiceLane) {
 export function voiceCaptions(lanes: readonly VoiceLane[], limit = CAPTION_LIMIT) {
   const labelled = lanes.length > 1;
   const captions: VoiceCaption[] = [];
-  for (let back = TURN_WINDOW - 1; back >= 0; back--) {
-    const turns = lanes.flatMap((lane) => {
+  // Each lane's checklist states, once: a later turn's plan carries Claude's earlier tasks.
+  const planned = lanes.map((lane) => ({
+    lane,
+    plans: planStates(lane.turns.flatMap((entry) => entry.items)),
+  }));
+  const depth = Math.max(0, ...lanes.map((lane) => lane.turns.length));
+  for (let back = depth - 1; back >= 0; back--) {
+    const turns = planned.flatMap(({ lane, plans }) => {
       const turn = lane.turns.at(-1 - back);
-      return turn ? [{ lane, turn }] : [];
+      return turn ? [{ lane, plans, turn }] : [];
     });
     const first = turns[0];
     if (!first) continue;
@@ -424,9 +428,8 @@ export function voiceCaptions(lanes: readonly VoiceLane[], limit = CAPTION_LIMIT
       text: first.turn.prompt,
     });
     const items: { at: string; caption: VoiceCaption }[] = [];
-    for (const { lane, turn } of turns) {
+    for (const { lane, plans, turn } of turns) {
       const agent = labelled ? lane.agent : undefined;
-      const plans = planStates(lane.turns.flatMap((entry) => entry.items));
       for (const item of turn.items) {
         const key = `${lane.agent}:${turn.id}:${item.id}`;
         const question = questionText(item);

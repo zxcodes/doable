@@ -178,7 +178,10 @@ function ProjectVoice({
     <section aria-label="App" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <AppHeader
         title={project.title}
-        status={starting ? "starting" : laneStatus(turns.at(-1), project)}
+        status={{
+          agent: project.agent,
+          status: starting ? "starting" : laneStatus(turns.at(-1), project),
+        }}
       />
       <VoiceModeView
         agent={project.agent}

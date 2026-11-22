@@ -23,7 +23,6 @@ import {
   SidebarProjectHeader,
   SidebarProjectLabel,
   SidebarSeparator,
-  SidebarStatusRing,
   SidebarThreadLink,
   SidebarThreadRow,
   SidebarThreadStatus,
@@ -35,20 +34,24 @@ import {
 } from "@/components/ui/sidebar";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { Skeleton } from "@/components/ui/skeleton";
-import { HarnessMark } from "@/features/workspace/components/harness-mark";
-import { threadStatus, type ProjectStatus, type ThreadSummary } from "@/features/workspace/model";
+import {
+  AgentStatusRing,
+  RaceStatusPill,
+} from "@/features/workspace/components/thread-status-glyph";
+import {
+  agentStatusLabel,
+  type ProjectStatus,
+  type ThreadSummary,
+} from "@/features/workspace/model";
 import {
   appListEntries,
   entryTitle,
   entryUpdatedAt,
   raceSides,
+  raceStatus,
+  raceStatusLabel,
   type AppListEntry,
 } from "@/features/workspace/race";
-
-const agentNames = { claude: "Claude Code", codex: "Codex" } as const satisfies Record<
-  ThreadSummary["agent"],
-  string
->;
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -71,37 +74,6 @@ function relativeTime(iso: string, now: number) {
   if (delta < 86_400_000) return `${Math.floor(delta / 3_600_000)}h`;
   if (delta < 7 * 86_400_000) return `${Math.floor(delta / 86_400_000)}d`;
   return new Date(then).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-const statusRing = {
-  "not-started": "not_started",
-  starting: "working",
-  working: "working",
-  ready: "ready",
-  stopped: "ready",
-  failed: "failed",
-  limited: "limited",
-} as const satisfies Record<ProjectStatus, ComponentProps<typeof SidebarStatusRing>["state"]>;
-
-/**
- * A race's one status for its pill: working while either side works, then failed, limited,
- * ready, and not started only when neither side has started.
- */
-const raceStatusOrder = [
-  "starting",
-  "working",
-  "failed",
-  "limited",
-  "ready",
-  "stopped",
-  "not-started",
-] as const satisfies readonly ProjectStatus[];
-
-function raceStatus(sides: Record<"claude" | "codex", { status: ProjectStatus }>) {
-  return (
-    raceStatusOrder.find((status) => raceSides.some((side) => sides[side].status === status)) ??
-    "not-started"
-  );
 }
 
 /** A failed list load: its toast offers Retry; the empty list says apps are unavailable. */
@@ -141,7 +113,7 @@ function ThreadTrailing({ status, iso }: { status: ProjectStatus; iso: string })
 
 function ThreadRow({ thread, active }: { thread: ThreadSummary; active: boolean }) {
   const { setOpenMobile } = useSidebar();
-  const status = `${agentNames[thread.agent]} · ${threadStatus[thread.status].label}`;
+  const status = agentStatusLabel(thread.agent, thread.status);
   return (
     <SidebarMenuItem>
       <SidebarThreadRow isActive={active}>
@@ -155,9 +127,7 @@ function ThreadRow({ thread, active }: { thread: ThreadSummary; active: boolean 
             title={`${thread.title}\n${status}`}
             onClick={() => setOpenMobile(false)}
           >
-            <SidebarStatusRing state={statusRing[thread.status]} aria-label={status}>
-              <HarnessMark harness={thread.agent} />
-            </SidebarStatusRing>
+            <AgentStatusRing agent={thread.agent} status={thread.status} />
             <SidebarThreadText>
               <SidebarThreadTitle>{thread.title}</SidebarThreadTitle>
             </SidebarThreadText>
@@ -181,8 +151,9 @@ function RaceRow({
 }) {
   const { setOpenMobile } = useSidebar();
   const title = entryTitle(race);
-  const status = `${agentNames.claude} · ${threadStatus[race.sides.claude.status].label}, ${agentNames.codex} · ${threadStatus[race.sides.codex.status].label}`;
-  const combined = raceStatus(race.sides);
+  const sides = { claude: race.sides.claude.status, codex: race.sides.codex.status };
+  const status = raceStatusLabel(sides);
+  const combined = raceStatus(sides);
   return (
     <SidebarMenuItem>
       <SidebarThreadRow isActive={active}>
@@ -197,10 +168,7 @@ function RaceRow({
             title={`${title}\n${status}`}
             onClick={() => setOpenMobile(false)}
           >
-            <SidebarStatusRing state={statusRing[combined]} shape="pill" aria-label={status}>
-              <HarnessMark harness="claude" />
-              <HarnessMark harness="codex" />
-            </SidebarStatusRing>
+            <RaceStatusPill {...sides} />
             <SidebarThreadText>
               <SidebarThreadTitle>{title}</SidebarThreadTitle>
             </SidebarThreadText>
