@@ -285,6 +285,8 @@ function speakReplies(texts: readonly string[]) {
   for (const text of texts) {
     words += text.split(" ").length;
     const utterance = new SpeechSynthesisUtterance(text);
+    // Speak in English like the transcription, not in whatever the system voice defaults to.
+    utterance.lang = "en-US";
     utterance.rate = 1.05;
     utterance.addEventListener("end", settle);
     utterance.addEventListener("error", settle);

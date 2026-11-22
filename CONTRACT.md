@@ -328,7 +328,9 @@ adding anyone else.
 - `GET /api/composer/transcription` reports `{ configured }` for the authorized
   operator. Same-origin `POST` accepts TanStack AI transcription input and
   `x-doable-audio-duration-ms`, verifies WebM or MP4 audio (10 MiB and 120 seconds
-  maximum), and streams the transcription as SSE. Without `OPENROUTER_API_KEY`
+  maximum), and streams the transcription as SSE. The language is pinned to English
+  (`language: "en"`), not auto-detected, and voice mode reads replies aloud in
+  `en-US`. Without `OPENROUTER_API_KEY`
   (`.amp/in/local.env` locally, the `doable/web` secret in production), POST
   returns 503. Dictation does not send a chat turn.
 - Before each send, when a GitHub token is available, the web sends `{ token }`

@@ -16,6 +16,7 @@ import { readSession } from "../features/auth/auth.server";
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const MAX_REQUEST_BYTES = Math.ceil(MAX_AUDIO_BYTES / 3) * 4 + 4096;
 const DICTATION_MODEL = "openai/gpt-4o-mini-transcribe";
+const DICTATION_LANGUAGE = "en";
 const headers = { "cache-control": "no-store" };
 
 const TranscriptionResponseSchema = z.object({ text: z.string() });
@@ -39,6 +40,9 @@ class OpenRouterTranscription extends BaseTranscriptionAdapter<typeof DICTATION_
       body: JSON.stringify({
         model: this.model,
         input_audio: { data: match[2], format: match[1] === "mp4" ? "m4a" : "webm" },
+        // Pinned: auto-detection hears short or accented English clips as Urdu or Arabic and
+        // writes them in that script, and the agent then answers in that language.
+        language: DICTATION_LANGUAGE,
       }),
       signal: options.abortSignal,
     });
