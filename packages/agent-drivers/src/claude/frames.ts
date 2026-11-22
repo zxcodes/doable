@@ -2,7 +2,7 @@ import { JsonValueSchema } from "@doable/protocol/contracts";
 import { z } from "zod";
 
 /**
- * Read-only subset of Claude Code stream-json, copied from Doable and replayed against
+ * Read-only subset of Claude Code stream-json, replayed against
  * the AgentCore spike's Claude Code 2.1.330 recordings. Unknown fields must not break decode.
  */
 

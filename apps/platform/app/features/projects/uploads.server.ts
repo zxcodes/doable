@@ -29,7 +29,7 @@ function ownerRoot(ownerId: string) {
   return resolve(process.env.DOABLE_UPLOAD_DIRECTORY ?? ".amp/in/local/uploads", owner);
 }
 
-// Doable's upload boundary checks actual bytes, not only the declared size.
+// The upload boundary checks actual bytes, not only the declared size.
 function boundedComposerUploadStream(expected: number) {
   let received = 0;
   return new TransformStream<Uint8Array, Uint8Array>({

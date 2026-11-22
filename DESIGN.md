@@ -46,7 +46,7 @@ applies in both modes. `THEME_COLORS` (the server-rendered `theme-color`) follow
 | `paper`           | Cream; warm charcoal dark             | Ink-blue          |
 | `mint`            | Cool grey-black                       | Mint              |
 
-**Plain** is Doable's identity on top of the Doable system: canvas `#efefef` / `#080808`,
+**Plain** is Doable's own identity: canvas `#efefef` / `#080808`,
 panel `#ffffff` / `#111111`, sunken `#f6f6f6` / `#1a1a1a`, muted `#666666` / `#9a9a9a`, faint
 `#8f8f8f` / `#6e6e6e`. Its brand is the foreground (as in Ink), so primary buttons, the send
 button and the selection accent are near-black on light and near-white on dark, with
@@ -112,7 +112,7 @@ Hairline dividers inside a surface use `border-border` 1px, preferably `divide-y
 ### Effects
 
 - `--control-sheen` (top-lit gradient) belongs to the primary button only.
-- `glass` (translucent panel, 20px blur, lit edge) is kept from Doable for controls over busy
+- `glass` (translucent panel, 20px blur, lit edge) is kept for controls over busy
   content; Doable has no wallpaper, so no current screen uses it.
 - `[data-slot="shimmer"]` labels running transcript work; reduced motion shows plain muted text.
 - No other gradients, glows, patterns or textures in the workspace.
@@ -435,7 +435,7 @@ title (`h1`, truncating), the connection glyph, the primary `xs` Ship button (ic
 phones, "Ship" as its name; its reason is the accessible description, a tooltip and a popover on
 press when Ship is unavailable), the `⋯` app menu (only when it has an item) and, last, the stage
 toggle (ghost `icon-sm`, `PanelRight`, `aria-pressed`, tooltip "Show preview" /
-"Hide preview", Doable's dock toggle); a small success dot on it marks a running preview. There
+"Hide preview"); a small success dot on it marks a running preview. There
 is no tab bar. Open on desktop, the stage sits beside the chat in a resizable split, the stage at
 45% by default, each side at least 360px. Phones: the same header is the top bar, with a Chat /
 Preview toggle under it; Preview shows the stage in place of the chat, and Chat is the hidden

@@ -15,7 +15,7 @@ const bounded = (value, max) => (typeof value === "string" ? value.slice(0, max)
 /** What a turn ends with when ChatGPT refuses the sign-in mid-turn. */
 export const codexRefused = "ChatGPT refused the sign-in. Reconnect Codex in Connections.";
 
-// Codex reports commands as `/bin/bash -lc '<script>'` (Doable's codex-0.155.1 recordings),
+// Codex reports commands as `/bin/bash -lc '<script>'` (recorded Codex 0.155.1 frames),
 // quoting a ' inside as '"'"'. The script is what ran, and what the row shows and Ship's push
 // detection reads.
 const shellWrapper = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh\s+-l?c\s+(?=["'])/u;
@@ -111,7 +111,7 @@ function codexFrames(item, completed) {
         return [start, toolResult(id, { failed: item.status !== "completed", result: { codexChange: { kind, diff } } })];
       });
     }
-    // Doable's generic rows: the same names Claude's web tools and image viewer use.
+    // Generic rows: the same names Claude's web tools and image viewer use.
     case "webSearch": {
       if (!completed) return [];
       const action = item.action ?? {};
@@ -144,7 +144,7 @@ function codexFrames(item, completed) {
   }
 }
 
-// An mcpToolCall item (wire shape from Doable's codex-0.162.1 recordings) becomes the same
+// An mcpToolCall item (wire shape from recorded Codex 0.162.1 frames) becomes the same
 // tool_use/tool_result pair Claude journals, under Claude's mcp__<server>__<tool> name.
 function mcpFrames(item, completed) {
   if (typeof item.server !== "string" || typeof item.tool !== "string") return [];
@@ -159,7 +159,7 @@ function mcpFrames(item, completed) {
   })];
 }
 
-// Doable's MCP server (expose_app), as Doable stages its own servers in Codex's config:
+// Doable's MCP server (expose_app), staged in Codex's config:
 // streamable HTTP, and its tools approved up front, so a full-access turn never waits on (or,
 // under approvalPolicy never, silently declines) a tool approval. The per-boot token reaches
 // app-server in an environment variable only, never argv, and is kept out of its shell tools.
@@ -277,7 +277,7 @@ export async function openCodex({ cwd, home, instructions, auth, githubToken, mc
       onFrame(display);
     }
   }
-  // request_user_input (enabled by features.default_mode_request_user_input, as in Doable)
+  // request_user_input (enabled by features.default_mode_request_user_input)
   // shows as Claude's AskUserQuestion card. The answer tells Codex the owner replies in the next
   // message, so the turn ends and the card's answer becomes that message.
   function answerQuestion(requestId, params) {
@@ -308,7 +308,7 @@ export async function openCodex({ cwd, home, instructions, auth, githubToken, mc
   // A usage-limit failure is Claude's rejected rate_limit_event, which /status reports as the
   // provider limit until it resets. Only the failure counts: a window at 100% on a turn that
   // still completed (another model's bucket, overage) does not limit the thread. Windows as in
-  // Doable's quotaFromCodexSnapshot: rateLimitsByLimitId, when sent, sits beside rateLimits.
+  // As in a Codex quota snapshot, rateLimitsByLimitId, when sent, sits beside rateLimits.
   function observeWindows(snapshot) {
     const byLimit = snapshot?.rateLimitsByLimitId;
     const buckets = byLimit && typeof byLimit === "object"
@@ -401,7 +401,7 @@ export async function openCodex({ cwd, home, instructions, auth, githubToken, mc
       }
       stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: delta } });
     }
-    // Each update_plan call is the whole plan (Doable's codex-0.162.1 plan.jsonl), journaled
+    // Each update_plan call is the whole plan (recorded Codex 0.162.1 plan frames), journaled
     // as Claude's TodoWrite so the checklist and voice read it unchanged.
     if (frame.method === "turn/plan/updated" && Array.isArray(frame.params.plan)) {
       const statuses = { pending: "pending", inProgress: "in_progress", completed: "completed" };
@@ -429,7 +429,7 @@ export async function openCodex({ cwd, home, instructions, auth, githubToken, mc
       config: { "features.default_mode_request_user_input": true },
     };
     // A thread whose rollout was never written (it failed before its first turn saved one)
-    // cannot resume; it starts over, and the caller saves the new thread (Doable's fallback).
+    // cannot resume; it starts over, and the caller saves the new thread.
     const resumed = session
       ? await request("thread/resume", { ...config, threadId: session, excludeTurns: true }).catch((error) => {
           if (error.rpcMessage?.startsWith("no rollout found for thread id ")) return null;

@@ -2,7 +2,7 @@ import { SandboxCapacityError } from "./sandbox-fargate.server";
 import { resolveProjectSandbox } from "./sandbox.server";
 
 /**
- * Speculative start, after Doable's speculative boot: opening the new-thread page reserves
+ * Speculative start: opening the new-thread page reserves
  * one project id per owner and starts its sandbox, and the first send claims it. Reservations
  * live in this web process only; an unclaimed sandbox has an empty journal and exits on its own
  * after the runtime's unclaimed idle (10 minutes), so a reservation never outlives it.

@@ -255,7 +255,7 @@ async function endTurn(outcome) {
   await sendQueued();
 }
 
-// As in Doable, queued input continues whenever the agent is idle and nobody is holding it:
+// Queued input continues whenever the agent is idle and nobody is holding it:
 // after a turn ends for any reason, and after boot recovery. Nothing else drains the queue.
 async function sendQueued() {
   if (queued === null || active) {
@@ -485,7 +485,7 @@ async function previewRunning() {
   return response !== null;
 }
 
-// The exposed app is the one dev server the runtime owns: Doable's expose_app, trimmed to
+// The exposed app is the one dev server the runtime owns: expose_app, bound to
 // the single mapped preview port. Its saved command restarts after the sandbox sleeps.
 const appPort = 5173;
 let app = null;

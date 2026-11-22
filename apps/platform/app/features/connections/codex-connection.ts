@@ -56,7 +56,7 @@ function codexPollQueryKey(attemptId: string | undefined) {
 }
 
 /**
- * Next poll delay, as in Doable: terminal statuses and the challenge's own expiry stop the
+ * Next poll delay: terminal statuses and the challenge's own expiry stop the
  * schedule; a failed poll keeps the last pending data and retries on the provider interval.
  */
 function codexPollInterval(poll: Poll | undefined, challenge: Challenge | undefined) {
@@ -72,7 +72,7 @@ function codexTerminalError(status: Poll["status"]) {
 }
 
 /**
- * Doable's ChatGPT device-authorization flow against Doable's `/api/codex`: start shows the
+ * The ChatGPT device-authorization flow against Doable's `/api/codex`: start shows the
  * user code, a poll query runs one server step per provider interval, and the challenge's
  * expiry ends the flow locally even when polls keep failing.
  */

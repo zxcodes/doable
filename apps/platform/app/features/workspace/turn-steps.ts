@@ -22,7 +22,7 @@ export function questionPrompts(item: TranscriptItem) {
   return QuestionInput.safeParse(item.input).data?.questions;
 }
 
-/** Tool work in a turn: what Doable's tool activity groups and step rows render. */
+/** Tool work in a turn: what the tool activity groups and step rows render. */
 export type ToolActivityItem = Extract<
   TranscriptItem,
   { kind: "command" | "file_change" | "tool_call" }
@@ -62,7 +62,7 @@ export function compactPath(path: string) {
 }
 
 /**
- * Codex's native items with no Claude equivalent (Doable's labelled tools): a step and a group
+ * Codex's native items with no Claude equivalent (labelled tools): a step and a group
  * of one read as the sentence, not as the tool's name.
  */
 const labelledTools = new Map<string, readonly [running: string, done: string]>([

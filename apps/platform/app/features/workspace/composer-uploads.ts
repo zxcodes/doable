@@ -33,7 +33,7 @@ export function composerUploadUrl(upload: ComposerUploadAttachment): string {
   return `/api/composer/uploads/${encodeURIComponent(ComposerUploadAttachmentSchema.parse(upload).id)}`;
 }
 
-/** Compact byte label for attachment chips (Doable's composer scale). */
+/** Compact byte label for attachment chips (the composer's scale). */
 export function formatComposerBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KiB`;

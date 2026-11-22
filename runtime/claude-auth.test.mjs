@@ -27,7 +27,7 @@ test("accepts only a setup token, or null for the server token", () => {
   ]) assert.equal(claudeAccessOf(value), null, JSON.stringify(value));
 });
 
-// The shapes Claude Code 2.1.278 recorded for a refused credential (Doable's fixtures).
+// The shapes Claude Code 2.1.278 recorded for a refused credential (recorded fixtures).
 test("recognises Claude's refused-credential frames and nothing else", () => {
   assert.equal(claudeAuthFailed({
     type: "assistant", error: "authentication_failed", is_api_error_message: true,

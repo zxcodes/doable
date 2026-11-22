@@ -49,7 +49,7 @@ type ClaudeConnection = ReturnType<typeof useClaudeConnection>;
 
 const setupTokenCommand = <code className="font-mono text-foreground">claude setup-token</code>;
 
-/** Doable's Codex subscription login block: the device code, its page, Copy and Cancel. */
+/** The Codex subscription login block: the device code, its page, Copy and Cancel. */
 function CodexSubscriptionAuth({
   challenge,
   onCancelLogin,
@@ -255,7 +255,7 @@ function ClaudeConnectionActions({
   );
 }
 
-/** Doable's Claude subscription field: paste the `claude setup-token` result. */
+/** The Claude subscription field: paste the `claude setup-token` result. */
 function ClaudeTokenForm({
   claude,
   draft,
@@ -502,7 +502,7 @@ function ConnectionsPanel() {
 }
 
 /**
- * Doable's Connections: Doable's connection settings trimmed to Doable's two agents, Claude
+ * Doable's Connections: connection settings for Doable's two agents, Claude
  * Code on a pasted `claude setup-token` and Codex on the owner's ChatGPT subscription. Closing
  * the dialog ends a login in progress and drops a token not yet saved.
  */

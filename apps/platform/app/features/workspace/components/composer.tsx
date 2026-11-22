@@ -212,7 +212,7 @@ function QueuedMessageRow({
   );
 }
 
-/** Doable keeps one editable queued prompt behind the active turn (Doable's queue tray). */
+/** Doable keeps one editable queued prompt behind the active turn (the queue tray). */
 function QueueTray({
   queued,
   queueError,
@@ -425,7 +425,7 @@ function AttachMenu({
   );
 }
 
-/** Doable's composerPresentation, trimmed to Doable's Send, Queue and Interrupt. */
+/** What the composer's action shows: Send, Queue or Interrupt. */
 function composerPresentation({
   busy,
   draft,
@@ -653,7 +653,7 @@ function SendControl({
   );
 }
 
-/** Files dragged over the composer show Doable's drop overlay and attach on drop. */
+/** Files dragged over the composer show a drop overlay and attach on drop. */
 function useDropZone(addFiles: (files: File[]) => void) {
   const [dropActive, setDropActive] = useState(false);
   const dropProps = {

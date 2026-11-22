@@ -379,7 +379,7 @@ function liveExposure(turns: readonly ChatTurn[] | undefined) {
 }
 
 /**
- * The chat header's stage toggle (Doable's dock toggle); a dot marks a running preview, or
+ * The chat header's stage toggle; a dot marks a running preview, or
  * an app error.
  */
 function StageToggle({

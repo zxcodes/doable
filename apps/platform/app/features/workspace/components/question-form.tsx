@@ -32,7 +32,7 @@ function promptId(index: number) {
   return String(index);
 }
 
-/** The first prompt without an answer, as the error Doable's validation reports. */
+/** The first prompt without an answer, as the validation error reports it. */
 function answersError(prompts: readonly Prompt[], values: Answers) {
   for (const [index] of prompts.entries()) {
     const given = values[promptId(index)] ?? [];

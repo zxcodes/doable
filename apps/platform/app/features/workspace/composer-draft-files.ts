@@ -15,7 +15,7 @@ export type PreviewImage = { name: string; dataUrl: string };
 export type DraftFile = {
   key: string;
   file: File;
-  /** Local data URL for a renderable image, read from the file itself (Doable's preview). */
+  /** Local data URL for a renderable image, read from the file itself. */
   preview?: PreviewImage;
   upload?: ComposerUploadAttachment;
   error?: string;

@@ -17,7 +17,7 @@ const TodoWriteSchema = z.object({
     }),
   ),
 });
-// Doable's recording of Claude 2.1.296 (test/claude/fixtures/claude-2.1.296/plan.jsonl):
+// A recording of Claude 2.1.296 (packages/agent-drivers/test/fixtures/claude-2.1.296-plan.jsonl):
 // TaskCreate/TaskUpdate build the list one call at a time, and each update names a task by the
 // id its create result returned.
 const TaskCreateSchema = z.object({ subject: z.string().min(1) });

@@ -84,7 +84,7 @@ export const workbenchQueries = {
 
 /**
  * Changes when a step that can touch the sandbox settles (a command, tool call or file change
- * finishes) or a turn ends, like Doable's review version.
+ * finishes) or a turn ends: the review version.
  */
 export function workbenchVersion(turns: readonly ChatTurn[]) {
   const parts: string[] = [];

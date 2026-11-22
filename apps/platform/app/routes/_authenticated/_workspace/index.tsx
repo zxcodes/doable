@@ -31,7 +31,7 @@ export const Route = createFileRoute("/_authenticated/_workspace/")({
 const warmResponse = z.object({ warmId: z.uuid() });
 
 /**
- * Speculative start, as in Doable: opening a visible new-thread page reserves this owner's
+ * Speculative start: opening a visible new-thread page reserves this owner's
  * warm project id and starts its sandbox before the first keystroke. Best effort; a failure
  * only means the first send starts cold.
  */

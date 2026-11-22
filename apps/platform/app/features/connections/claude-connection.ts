@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 
 /**
- * Doable's native `claude setup-token` result: not an API key or a copied browser session.
+ * The native `claude setup-token` result: not an API key or a copied browser session.
  * Real tokens are about a hundred characters; the cap keeps a send within the runtime's 64 KiB.
  */
 export const ClaudeSetupTokenSchema = z
@@ -61,7 +61,7 @@ async function claudeAction(body: { action: "connect"; token: string } | { actio
 }
 
 /**
- * Doable's pasted Claude subscription connection against Doable's `/api/claude`: the server
+ * The pasted Claude subscription connection against Doable's `/api/claude`: the server
  * checks the token's shape and stores it encrypted; the browser only ever reads the status.
  */
 export function useClaudeConnection() {

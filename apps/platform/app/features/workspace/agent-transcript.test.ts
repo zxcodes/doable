@@ -129,7 +129,7 @@ test("Codex plans, questions, searches, images and compaction read as Claude's d
   ]);
 });
 
-// Doable's recording of Claude Code 2.1.296 building its task list (TaskCreate/TaskUpdate).
+// A recording of Claude Code 2.1.296 building its task list (TaskCreate/TaskUpdate).
 test("Claude's recorded TaskCreate and TaskUpdate calls build one checklist across turns", async () => {
   const source = await Bun.file(
     new URL(

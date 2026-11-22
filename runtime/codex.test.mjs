@@ -9,7 +9,7 @@ import { codexRefused, openCodex, unwrapShell } from "./codex.mjs";
 test("Codex emits transcript frames and interrupts the native turn, not the process", { timeout: 5000 }, async () => {
   const cwd = await mkdtemp(join(tmpdir(), "doable-codex-test-"));
   const path = process.env.PATH;
-  // Wire shapes from Doable's command.jsonl and interrupt.jsonl recordings.
+  // Wire shapes from recorded Codex command and interrupt frames.
   const fixture = `#!${process.execPath}
 const { createInterface } = require('node:readline');
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
@@ -145,7 +145,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 test("a failed Codex MCP tool call journals as Claude's failed tool result", { timeout: 5000 }, async () => {
   const cwd = await mkdtemp(join(tmpdir(), "doable-codex-test-"));
   const path = process.env.PATH;
-  // mcpToolCall wire shape from Doable's codex-0.162.1 recordings, with app-server's error field.
+  // mcpToolCall wire shape from recorded Codex 0.162.1 frames, with app-server's error field.
   const fixture = `#!${process.execPath}
 const { createInterface } = require('node:readline');
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
@@ -229,11 +229,11 @@ const results = (frames) => frames.flatMap((frame) => (frame.message?.content[0]
 
 test("unwraps one outer shell wrapper, keeping its quoting, and leaves anything else alone", () => {
   assert.equal(unwrapShell("/bin/bash -lc 'git push -u origin main'"), "git push -u origin main");
-  // Recorded in Doable's codex-0.155.1 question.jsonl and file_edit.jsonl.
+  // Recorded from Codex 0.155.1 question and file-edit frames.
   assert.equal(unwrapShell(`/bin/bash -lc "printf 'ok' > b.md"`), "printf 'ok' > b.md");
   assert.equal(unwrapShell(String.raw`/bin/bash -lc "printf 'hello\\n' > /workspace/repo/hello.md"`), String.raw`printf 'hello\n' > /workspace/repo/hello.md`);
   assert.equal(unwrapShell(String.raw`bash -lc 'echo '\''hi'\'' && git push'`), "echo 'hi' && git push");
-  // Codex quotes a ' as '"'"' (Doable's codex-0.155.1 interrupt.jsonl).
+  // Codex quotes a ' as '"'"' (recorded Codex 0.155.1 interrupt frames).
   assert.equal(unwrapShell(`/bin/bash -lc 'git commit -m '"'"'Initial commit'"'"''`), "git commit -m 'Initial commit'");
   assert.equal(unwrapShell(`/bin/bash -lc "bash -lc 'npm run build'"`), "bash -lc 'npm run build'");
   // Adjacent quoted parts are one word, as the shell reads them.
@@ -285,7 +285,7 @@ test("a usage limit with no known reset still shows Codex's sentence, and a full
   done('completed');`);
   assert.deepEqual(full.outcome, { failed: false });
   assert.equal(full.frames.some((frame) => frame.type === "rate_limit_event"), false);
-  // rateLimitsByLimitId sits beside rateLimits (Doable's CodexQuotaSnapshotSchema).
+  // rateLimitsByLimitId sits beside rateLimits (the Codex quota snapshot's shape).
   const byLimit = await runCodex(`${answer}
   if (method !== 'turn/start') return;
   send({ method: 'account/rateLimits/updated', params: { rateLimits: { limitId: 'codex', primary: { usedPercent: 10, resetsAt: ${resetsAt} } }, rateLimitsByLimitId: { codex: { primary: { usedPercent: 100, resetsAt: ${resetsAt + 60} } } } } });
@@ -318,7 +318,7 @@ test("app-server refusing turn/start ends the turn with its reason, not a discon
 });
 
 test("Codex commands show the script, not its shell wrapper", { timeout: 5000 }, async () => {
-  // commandExecution as recorded in Doable's codex-0.155.1 command.jsonl.
+  // commandExecution as recorded from Codex 0.155.1.
   const { frames } = await runCodex(`${answer}
   if (method !== 'turn/start') return;
   const c = { type: 'commandExecution', id: 'exec-1', command: "/bin/bash -lc 'git push -u origin main'", cwd: '/mnt/workspace/chat/app', status: 'inProgress', commandActions: [{ type: 'unknown', command: 'git push -u origin main' }], aggregatedOutput: null, exitCode: null };
@@ -356,7 +356,7 @@ test("Codex file changes carry their kind and diff", { timeout: 5000 }, async ()
 });
 
 test("each Codex plan update journals the whole plan as Claude's TodoWrite", { timeout: 5000 }, async () => {
-  // turn/plan/updated as recorded in Doable's codex-0.162.1 plan.jsonl.
+  // turn/plan/updated as recorded from Codex 0.162.1.
   const { frames } = await runCodex(`${answer}
   if (method !== 'turn/start') return;
   send({ method: 'turn/plan/updated', params: { ...at, explanation: 'Fix the retry, then cover it', plan: [{ step: 'Reproduce the flaky retry', status: 'completed' }, { step: 'Back off and re-resolve the endpoint', status: 'inProgress' }, { step: 'Run the suite 200 times', status: 'pending' }] } });
@@ -373,7 +373,7 @@ test("each Codex plan update journals the whole plan as Claude's TodoWrite", { t
 });
 
 test("a Codex question shows as AskUserQuestion and is answered so the owner replies next", { timeout: 5000 }, async () => {
-  // item/tool/requestUserInput as recorded in Doable's codex-0.155.1 question.jsonl.
+  // item/tool/requestUserInput as recorded from Codex 0.155.1.
   const { frames, outcome } = await runCodex(`
   if (method === 'thread/start' && params.config?.['features.default_mode_request_user_input'] !== true) process.exit(7);
   if (id === 0) {
@@ -422,7 +422,7 @@ test("Codex web searches, images and compaction get rows; reasoning and image by
 });
 
 test("a saved Codex thread without a rollout starts a new thread instead of failing every turn", { timeout: 10_000 }, async () => {
-  // thread/resume's error for a missing rollout, as Doable recorded it on 0.162.1.
+  // thread/resume's error for a missing rollout, as recorded on Codex 0.162.1.
   const missing = await runCodex(`
   if (method === 'thread/resume') { send({ id, error: { code: -32600, message: 'no rollout found for thread id ' + params.threadId } }); return; }
   if (method === 'thread/start') { send({ id, result: { thread: { id: 'thread-1' } } }); return; }

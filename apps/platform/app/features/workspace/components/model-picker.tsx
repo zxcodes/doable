@@ -260,7 +260,7 @@ function AgentModels({
     );
   const models = catalog.data?.models ?? [];
   const current = models.find((entry) => entry.id === selected);
-  // The current model leads its group, as in Doable.
+  // The current model leads its group.
   const listed = current ? [current, ...models.filter((entry) => entry !== current)] : models;
   return (
     <CommandGroup heading={heading}>
@@ -650,7 +650,7 @@ type ModelPickerProps = {
 };
 
 /**
- * Doable's model picker: each agent's models in its own group with its mark. A new app
+ * The model picker: each agent's models in its own group with its mark. A new app
  * offers both agents, and picking a model picks its agent; an app's agent is fixed once it
  * exists, so its picker lists that agent only. Codex without a ChatGPT connection offers
  * Connect ChatGPT instead of models.

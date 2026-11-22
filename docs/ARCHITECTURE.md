@@ -4,7 +4,7 @@ How Doable fits together today. `CONTRACT.md` is the wire contract between the w
 sandbox runtime and storage. `AGENTS.md` holds the rules, and `DESIGN.md` owns the UI. Update this
 file when a change moves a boundary, a credential or a data owner.
 
-Doable is a trimmed Doable: one owner chats with Claude Code or Codex about a React/Vite app, and each
+Doable is a single-owner app builder: one owner chats with Claude Code or Codex about a React/Vite app, and each
 thread gets its own sandbox, preview and workbench. The same web app and runtime run in two
 places, chosen by `DOABLE_SANDBOX_DRIVER`:
 
@@ -186,7 +186,7 @@ primitives:
   and the thread menu (`task-menu.tsx`; Ship, behind a confirm dialog, in `task-ship.tsx`);
 - error, not-found and per-route skeleton screens (`error-boundary.tsx`, `not-found.tsx`,
   `route-skeletons.tsx`);
-- the transcript: Doable markdown, tool activity groups, `TranscriptCard`, delivery notes on
+- the transcript: markdown, tool activity groups, `TranscriptCard`, delivery notes on
   owner messages and image previews of attachments;
 - the `InputGroup` composer with model picker (per-side pickers in a race), uploads and
   dictation;

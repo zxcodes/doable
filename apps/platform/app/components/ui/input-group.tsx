@@ -99,7 +99,7 @@ function InputGroupInput({ className, ...props }: React.ComponentProps<"input">)
 }
 
 /**
- * Doable's composer writes in a textarea where Doable mounts its rich editor; inside the
+ * Doable's composer writes in a plain textarea rather than a rich editor; inside the
  * composer it takes the editor's place (no own fill, padding or ring; the group shows focus).
  */
 function InputGroupTextarea({ className, ...props }: React.ComponentProps<"textarea">) {

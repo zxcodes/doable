@@ -27,7 +27,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 
 // A Codex app-server that, like Codex 0.169.0 does for a model's call, reaches Doable's MCP
 // server from the -c config it was started with and the bearer named by bearer_token_env_var,
-// calls expose_app, and reports it as an mcpToolCall item (Doable's codex-0.162.1 shape).
+// calls expose_app, and reports it as an mcpToolCall item (the recorded Codex 0.162.1 shape).
 // It notes its argv and that bearer for the test to look for.
 const codexMcpFixture = `#!${process.execPath}
 const { writeFileSync } = require('node:fs');

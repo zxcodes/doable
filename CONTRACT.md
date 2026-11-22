@@ -268,8 +268,8 @@ adding anyone else.
   the sandbox never holds a refresh token. The journal contains translated
   display frames, never account RPC frames.
 - Codex app-server events are journaled as the Claude frames the web already
-  reads (`runtime/codex.mjs`, recorded shapes of Doable's codex-0.155.1 and
-  0.162.1 fixtures and app-server 0.169.0's schema). A `commandExecution` is a
+  reads (`runtime/codex.mjs`, recorded Codex 0.155.1 and
+  0.162.1 frames and app-server 0.169.0's schema). A `commandExecution` is a
   `Bash` call whose command is the script inside one outer `sh|bash|zsh -c`/`-lc`
   wrapper whose argument is one shell word (Codex writes a quote as `'"'"'`),
   unquoted; anything else, or an empty script, stays verbatim. Each `fileChange` change is
@@ -315,8 +315,8 @@ adding anyone else.
 - `GET /api/claude` returns `{ status: "connected" | "rejected" |
   "not-connected" }` for the allowlisted owner. Same-origin JSON `POST` accepts
   `{ action: "connect", token }` and `{ action: "remove" }` and answers the new
-  `{ status }`. Connect checks the token's shape only, as Doable does for a
-  Claude subscription (`sk-ant-oat01-` and at least 27 more of `[A-Za-z0-9_-]`,
+  `{ status }`. Connect checks only that the token has the shape of a
+  Claude subscription setup token (`sk-ant-oat01-` and at least 27 more of `[A-Za-z0-9_-]`,
   at most 4096 characters, surrounding whitespace trimmed); anything else
   answers 400 `{ error: "That isn't a Claude setup token. Run claude setup-token
   and paste what it prints." }` and stores nothing. The token is stored

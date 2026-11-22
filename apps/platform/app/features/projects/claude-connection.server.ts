@@ -58,7 +58,7 @@ export async function claudeConnectionStatus(owner: string) {
   return credential.rejected ? ("rejected" as const) : ("connected" as const);
 }
 
-/** Doable's check for a Claude subscription: the setup token's shape, then storage. */
+/** The check for a Claude subscription: the setup token's shape, then storage. */
 export function saveClaudeToken(owner: string, token: string) {
   const parsed = ClaudeSetupTokenSchema.parse(token);
   return serial(owner, () =>

@@ -525,7 +525,7 @@ function subscribeChat(client: QueryClient, projectId: string) {
     });
   }
 
-  // After Doable: a hidden page closes its stream on purpose, which is not a lost connection.
+  // A hidden page closes its stream on purpose, which is not a lost connection.
   // An open stream keeps the sandbox awake, so a background tab must not pin a sandbox slot;
   // after a short grace (quick tab switches keep it) the stream closes until the page is shown.
   function pause() {

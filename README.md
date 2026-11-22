@@ -4,12 +4,18 @@ Describe an app. A real coding agent builds it in its own Linux sandbox while yo
 
 **Live:** <https://doable.farmaan.dev> (single owner for now)
 
-Doable is a Lovable-style app builder with one big difference: the agent is Claude Code on
-**your own Claude subscription** or Codex on **your own ChatGPT subscription**, so you pay for the machine the agent runs on, not for tokens. A sandbox is a 1 vCPU / 2 GB ARM Fargate
-task, about $0.04 an hour while it's awake.
+Doable takes [Lovable](https://lovable.dev) as the bar and changes what sits behind the chat:
 
-It is a trimmed copy of [Doable](https://doable.sh), the owner's own product: same design
-system and components, its own identity and a smaller feature set.
+- **Your subscription, not credits.** The agent is Claude Code on **your own Claude
+  subscription** or Codex on **your own ChatGPT subscription**, so you pay for the machine the
+  agent runs on, not for tokens. A sandbox is a 1 vCPU / 2 GB ARM Fargate task, about $0.04 an
+  hour while it's awake.
+- **A real agent in a real sandbox.** The actual Claude Code or Codex CLI runs in its own Linux
+  box with a shell, a dev server and a workspace that survives sleep.
+- **A glass box.** Every plan step, command, diff and terminal line is on screen.
+- **Races.** The same prompt builds with Claude and Codex side by side; keep the better one.
+- **Voice mode.** Build by talking, with replies read aloud.
+- **Your repo.** Ship pushes to a GitHub repository that is yours from the first commit.
 
 ## What it does
 
@@ -162,6 +168,6 @@ once with `infra/demo/secrets.sh`, which writes `doable/web` with an empty `OPEN
 
 ## Credits
 
-Built on [Doable](https://doable.sh)'s design system and components. Agents:
+Benchmarked against [Lovable](https://lovable.dev). Agents:
 [Claude Code](https://www.anthropic.com/claude-code) and [Codex](https://github.com/openai/codex).
 Code views by Pierre (`@pierre/diffs`, `@pierre/trees`).

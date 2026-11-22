@@ -85,7 +85,7 @@ export function pollCodexConnection(owner: string) {
 }
 
 /**
- * Doable's Remove connection. The record is overwritten with an empty value, which reads
+ * Remove connection. The record is overwritten with an empty value, which reads
  * as not connected; turns already running keep their in-memory token until it expires.
  */
 export function disconnectCodex(owner: string) {
