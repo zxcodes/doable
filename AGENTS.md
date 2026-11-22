@@ -1,76 +1,79 @@
-# Doable agent rules
+# Doable: set up, run and use
 
-## Project boundaries
+**Live:** https://doable.farmaan.dev · **Deck:** https://doable.farmaan.dev/deck (public, no login) · Video and slides: in the submission zip
 
-- Read `CONTRACT.md` before changing the web, runtime, or storage boundary.
-- Never copy, export or load the owner's browser cookies: no `state save`, `state load`, `--state` or cookie commands against his Brave. `state save` copies every site's cookies, not only Doable's; on 2026-11-21 the owner was signed out of all his Google accounts after agents loaded such copies into other browsers. Signed-in checks run in the owner's Brave itself (owner decision 2026-11-21): attach with `agent-browser --session <name> --cdp 9222`, open your own tab with `tab new http://127.0.0.1:3000/…`, work only in that tab, and close only that tab with `tab close`. Never navigate, reload or close his other tabs, never run a browser-wide `close`, and never visit any site except Doable's own origins: `127.0.0.1` and its local preview origin, and in production `https://doable.farmaan.dev` and `*.preview.doable.farmaan.dev`. GitHub's Authorize consent page for the Doable OAuth app is the owner's to click.
-- Use `aws-hackathon` in `us-west-2` for Doable. Prefix resources with `doable`, and leave the workshop's resources (the `code-editor` stack and its CloudFront distribution) unchanged.
-- The organisers terminate hackathon accounts for heavy use, and one more flagged account can shut down every team's. Never invoke a Bedrock model, and never launch EC2 instances or GPU compute of any kind. Models are reached only through credentials the owner supplies from outside AWS (his Claude subscription or pasted Claude token, his ChatGPT sign-in for Codex, and an optional OpenRouter key for dictation and read-aloud), never through AWS. Create, change, or delete an AWS resource only after the owner approves that change in the thread.
+Doable is an app builder: describe an app by typing or by voice, and a real coding agent (Claude Code or Codex) builds it in its own sandbox with a live preview. You can race both agents on one prompt and keep the better app. It runs on the user's own Claude or ChatGPT subscription, not credits.
 
-## Mock first
+**About the video:** The demo video (in the submission zip) runs 7:00 at normal speed, a little over the 5-minute guideline. It is one continuous, unedited walkthrough of the live product (sign-in, voice mode, building an app, a Claude vs Codex race, preview); please watch it through, since the live site has no reviewer login.
 
-Every UI change or new user-facing feature starts with mocks, then the build:
+Internal engineering rules for coding agents working on this repo are in `docs/AGENT-RULES.md`.
 
-1. Write a self-contained HTML file in the repo's ignored `.amp/mocks/` folder: the selected typeface, the app's
-   tokens with a dark/light toggle, 2–4 variants side by side or behind a switcher, real copy and
-   interactive states (empty, loading, error, many items).
-2. Give the owner the `file://` path (open it in their browser when asked). Never publish mocks as
-   hosted artifacts.
-3. Build only the variant the owner picks.
+## Read this first: what a reviewer can and cannot run
 
-## Code and UI
+- **The live site signs in with GitHub and only admits the owner's account.** There is no public or test login yet (reviewer accounts are built but not shipped; see "Not finished"). Without the owner you can view `/deck` and the sign-in page; use the video for the full product.
+- **Running locally needs real credentials; there is no mock mode.** You need a GitHub OAuth app (free, 2 minutes) and a Claude subscription token from `claude setup-token` (Claude Pro/Max). No API key is bundled. With those, the whole product runs on one machine with Docker.
 
-- Strict TypeScript checked by tsrs inside oxlint (`bun run check`; `bun run typecheck` alone
-  is the fast `tsrs -b`), Zod at trust boundaries (reuse
-  existing schemas; keep each boundary's strictness), Oxfmt/Oxlint, Hugeicons, feature-first
-  folders, no barrel files or thin wrappers.
-- No lint suppressions (`oxlint-disable`, `eslint-disable`) and no warnings: `bun run check`
-  fails on either. Fix the code; if a rule is wrong for a context, scope it in `oxlint.config.ts`
-  with a comment saying why.
-- `DESIGN.md` is the binding visual contract. Primitives own appearance, consumers own placement;
-  never restyle primitives or silence the `@shadcn/lint` rules. Use shadcn equivalents first
-  (Card, Empty, Alert, Field).
-- Copy: no decorative `...`/`…`; use the shared Spinner (Shimmer for transcript events); stable
-  action labels; keep Queued and delivery failures visible.
-- The composer stays clean: no notice, warning, error or action above, below or beside it
-  unless it concerns the input being written right now and cannot live elsewhere (the queue,
-  an attachment or dictation failure). App state goes to the sidebar, thread state to the
-  transcript or thread header, delivery state to the message it belongs to. See `DESIGN.md`
-  "Composer".
+## Prerequisites
 
-## TanStack routing and data (hard rule)
+| Tool | Version |
+| --- | --- |
+| Bun | 1.4.4 |
+| Node | 24 |
+| Docker | any recent (arm64 or amd64) |
+| AWS CLI v2, jq, curl | used only against DynamoDB Local with dummy credentials |
+| Claude Code CLI | to run `claude setup-token` once |
 
-Changing this contract needs the owner's approval and an update here. Load the TanStack intent
-skills (`bunx @tanstack/intent@latest list`) before editing routes or server functions.
+No database to install: DynamoDB Local runs in Docker. No AWS account is needed locally.
 
-- One `QueryClient` in `app/router.tsx` owns server data (`defaultPreload: "intent"`,
-  `defaultPreloadStaleTime: 0`, SSR query integration). No router-level caching options on routes.
-- Workspace loaders only warm the cache with `ensureQueryData(xQueryOptions())`; components read
-  the same options. Never call server functions from those loaders. Query factories live with their
-  feature. Side-effect public routes may call their server function with `preload: false`.
-- Refresh by invalidating query keys; `router.invalidate()` only re-runs access gates, side-effect
-  routes and error retries.
-- `_authenticated.tsx` `beforeLoad` reads small cached access queries (session, compute access)
-  and redirects only to sign in. Setup never gates a path; the sidebar checklist shows it. Its loader
-  only starts non-blocking prefetches.
-- Skeletons are immediate (`defaultPendingMs: 0`, `defaultPendingMinMs: 200`), every workspace
-  route has a matching `pendingComponent`, pending components are not code-split, and nested
-  layouts (Settings) keep their own `Suspense`. Never preserve inferred types by casting.
+## Environment and keys
 
-## React state
+Copy `.env.example` to `.amp/in/local.env` (mode 600) and fill in:
 
-- Server data lives in loaders/React Query, never `useState` filled by an effect.
-- Mutations own progress, results and errors; don't mirror them in local flags. Separate a failed
-  write from a successful write whose refresh failed.
-- Local state is for drafts, selections, overlays and browser resources. `useEffect` only
-  synchronizes with external systems.
+| Variable | Required | What |
+| --- | --- | --- |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | yes | GitHub OAuth app; homepage `http://127.0.0.1:3000`, callback `http://127.0.0.1:3000/api/auth/callback/github` |
+| `DOABLE_GITHUB_ALLOWLIST` | yes | your numeric GitHub user id (the only account allowed in) |
+| `OPENROUTER_API_KEY` | no | dictation, voice mode, read-aloud; without it those are hidden |
 
-## Verification
+Save the one-line output of `claude setup-token` to `.amp/in/claude-token` (mode 600). Codex is optional: connect ChatGPT inside the app (Connections).
 
-Tests only check the case someone already thought of. Bugs are found by using the product, so
-proof comes from exercising a change, and the suite stays a small guard on what must never
-silently break.
+## Install and start
 
-- Every change: format, lint, affected TypeScript and `git diff --check`. Export or dependency changes add `bun run knip`; dependency or image changes add `bun run build`. Exercise the real app and say what you observed. Record whatever you could not verify.
-- Keep regression tests for auth, secret and tenant isolation, persistence, concurrent or retried turns, and harness adapters against recorded frames. Assert observable results, not class names, markup snapshots, or mock interactions.
-- Never create Git worktrees. Keep all writes inside this repository and run package manager commands from its root, once `package.json` exists.
+```bash
+bun install
+mkdir -p .amp/in && cp .env.example .amp/in/local.env && chmod 600 .amp/in/local.env   # then fill it in
+claude setup-token > .amp/in/claude-token && chmod 600 .amp/in/claude-token             # keep only the token line
+docker pull amazon/dynamodb-local:2.6.1
+docker build -f runtime/Dockerfile.chat -t doable-runtime:agent-chat runtime            # sandbox image, a few minutes
+bash infra/local/run.sh                                                                 # builds and serves the web app
+```
+
+- Web app: **http://127.0.0.1:3000** (one process; no separate front end or workers).
+- DynamoDB Local: started or reused by the launcher. No seed data; the workspace starts empty.
+- Each app gets its own Docker container; its preview is served on a separate `localhost` port shown in the Preview tab.
+- Details and troubleshooting: `infra/local/README.md`. Checks: `bun run check`, `bun test apps/platform packages`, `bash runtime/check.sh`.
+
+## Logins
+
+One user type: the owner. Sign in with the GitHub account whose id is in `DOABLE_GITHUB_ALLOWLIST`. There are no other roles and no test accounts.
+
+## Journeys to try
+
+1. **Build an app by typing.** Sign in → "What are we building?" → type "A tip calculator with a bill amount, tip % buttons and a per-person split" → Enter. Watch the start checklist, then the agent's plan, commands and file edits stream in. The Preview tab opens when the app is up.
+2. **Follow up and inspect.** Ask "Make the buttons green". Open the Code, Changes and Terminal tabs to see files, the diff and the dev-server log.
+3. **Fix it.** Ask the agent to import a file that doesn't exist; when the preview errors, a notice appears with **Fix it**, which sends the error back to the agent.
+4. **Race.** On the new-app page open the model picker → "Claude and Codex, side by side" (needs ChatGPT connected in Connections). Pick a model per side, send one prompt, compare both previews, send a follow-up to both, then **Keep this one**.
+5. **Voice mode** (needs `OPENROUTER_API_KEY` and a microphone). Click the **Voice** pill, tap the orb, say what to build and pause. The reply streams under the orb; say "show me the app" to open the preview; turn on **Read replies aloud**.
+6. **Connections.** Account menu → Connections: connect Codex with the ChatGPT device code, or paste your own Claude token.
+7. **Ship.** In an app, **Ship** pushes the app's git repo to your GitHub.
+8. **Sidebar.** Each app shows its agent's mark inside a status ring (working, ready, failed); idle apps sleep and wake when reopened.
+9. **Deck.** `/deck` (ten slides, arrow keys).
+
+## Simulated, mocked or not finished
+
+- Nothing is mocked: agents, previews, speech and GitHub are all real, which is why real credentials are required.
+- **No reviewer/test login** on the live site or locally; single owner only. Reviewer accounts with usage limits are built but not reviewed or deployed.
+- No hosted publish, no database integration for generated apps, no visual editing, no teams.
+- Voice mode is half-duplex (speak, pause, it answers); no interruption, and your words appear after you stop.
+- Production (`infra/demo`, AWS ECS Fargate, EFS, DynamoDB, CloudFront) caps running sandboxes at 5.
+- A generated app's agent can read the Claude token inside its own sandbox; run only prompts you trust.
