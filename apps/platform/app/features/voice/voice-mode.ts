@@ -1,7 +1,7 @@
 import type { TranscriptItem } from "@doable/protocol/transcript";
 
 import type { ChatTurn } from "../workspace/chat";
-import { transcriptPlan } from "../workspace/transcript-plan";
+import { isPlanItem, planStates, type TranscriptPlan } from "../workspace/transcript-plan";
 import { isToolActivity, questionPrompts, type ToolActivityItem } from "../workspace/turn-steps";
 import type { OrbAgent, OrbState } from "./orb-motion";
 
@@ -345,7 +345,7 @@ export type VoiceCaption =
   | { kind: "queued"; key: string; text: string }
   /** The agent asked something (AskUserQuestion): the question and its options, to answer aloud. */
   | { kind: "question"; key: string; text: string; agent?: VoiceLane["agent"] }
-  /** The agent's checklist (TodoWrite): the step it is on, or how many it planned. */
+  /** The agent's checklist (TodoWrite, TaskCreate/TaskUpdate, Codex's plan): its current step. */
   | { kind: "plan"; key: string; text: string; agent?: VoiceLane["agent"] };
 
 function listed(options: readonly string[]) {
@@ -366,8 +366,7 @@ export function questionText(item: TranscriptItem) {
 }
 
 /** The checklist as one line: the step in progress with its place, or the plan's size. */
-export function planText(item: TranscriptItem) {
-  const plan = transcriptPlan(item);
+export function planText(plan: TranscriptPlan | undefined) {
   if (!plan?.steps.length) return undefined;
   const { steps } = plan;
   const index = steps.findIndex((step) => step.status === "in_progress");
@@ -412,10 +411,11 @@ export function voiceCaptions(lanes: readonly VoiceLane[], limit = CAPTION_LIMIT
     const items: { at: string; caption: VoiceCaption }[] = [];
     for (const { lane, turn } of turns) {
       const agent = labelled ? lane.agent : undefined;
+      const plans = planStates(lane.turns.flatMap((entry) => entry.items));
       for (const item of turn.items) {
         const key = `${lane.agent}:${turn.id}:${item.id}`;
         const question = questionText(item);
-        const plan = planText(item);
+        const plan = planText(plans.get(item));
         if (item.kind === "assistant_message") {
           const text = captionText(item.text);
           if (text)
@@ -425,14 +425,17 @@ export function voiceCaptions(lanes: readonly VoiceLane[], limit = CAPTION_LIMIT
             at: item.createdAt,
             caption: { kind: "question", key, text: question, agent },
           });
-        else if (plan) {
-          // A newer checklist replaces the turn's earlier one, as the transcript shows it.
+        else if (isPlanItem(item)) {
+          // A newer checklist replaces the turn's earlier one, as the transcript shows it, and
+          // an emptied one clears it.
+          if (!plans.has(item)) continue;
           const earlier = items.findIndex(
             ({ caption }) =>
               caption.kind === "plan" && caption.key.startsWith(`${lane.agent}:${turn.id}:`),
           );
           if (earlier >= 0) items.splice(earlier, 1);
-          items.push({ at: item.createdAt, caption: { kind: "plan", key, text: plan, agent } });
+          if (plan)
+            items.push({ at: item.createdAt, caption: { kind: "plan", key, text: plan, agent } });
         } else if (isToolActivity(item))
           items.push({ at: item.createdAt, caption: { kind: "step", key, item, agent } });
       }

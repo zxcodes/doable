@@ -2,6 +2,7 @@ import { BubbleChatIcon, GlobeIcon, PanelRightIcon } from "@hugeicons/core-free-
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -25,6 +26,7 @@ import {
 import { useOnline } from "../connection-state";
 import type { KeyedDelivery } from "../deliveries";
 import type { ProjectStatus, ProjectView } from "../model";
+import { NewAppChoiceContext } from "../new-app-choice";
 import { initialStageView, useWorkspaceShell } from "../shell-context";
 import { workbenchQueries, workbenchVersion } from "../workbench.queries";
 import { AppHeader } from "./app-header";
@@ -287,7 +289,15 @@ const starters = [
 ] as const;
 
 /** The new-app page (DESIGN.md "New app"): a centred hero with no stage. */
+/** Who builds the new app, as the composer's picker chose it (Claude until it says otherwise). */
+const builders = {
+  claude: "Claude builds it in its own sandbox",
+  codex: "Codex builds it in its own sandbox",
+  both: "Claude and Codex each build it in their own sandbox",
+} as const;
+
 function NewAppView(props: WorkspaceViewProps) {
+  const builder = builders[useContext(NewAppChoiceContext)?.choice?.agent ?? "claude"];
   const [restoredDraft, restoreDraft] = useRestoredDraft();
   const placement = useComposerPlacement(props.composerFrom);
   const composer = (
@@ -332,7 +342,7 @@ function NewAppView(props: WorkspaceViewProps) {
             <div className="flex flex-col gap-2 px-5 text-center">
               <h2 className="text-3xl font-medium tracking-tight">What are we building?</h2>
               <p className="text-sm text-muted-foreground">
-                Describe an app. Claude builds it in its own sandbox and you watch it in Preview.
+                Describe an app. {builder} and you watch it in Preview.
               </p>
             </div>
             {composer}
@@ -524,6 +534,7 @@ function AppStudio({ project, ...props }: WorkspaceViewProps & { project: Projec
     <aside aria-label="Stage" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <Workbench
         projectId={project.id}
+        agent={project.agent}
         workspaceVersion={workbenchVersion(props.turns ?? [])}
         starting={props.sandboxStarting ?? false}
         appError={appError}

@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 
+import type { JsonValue } from "@doable/protocol/contracts";
 import { TranscriptItemSchema } from "@doable/protocol/transcript";
 import { z } from "zod";
 
 import type { ChatTurn } from "./chat";
 import type { ThreadSummary } from "./model";
 import { raceFrom } from "./new-app-choice";
-import { appListEntries, laneStatus, racePrompt, turnEditedFiles } from "./race";
+import { appListEntries, currentStep, laneStatus, racePrompt, turnEditedFiles } from "./race";
 
 const app = (id: string, updatedAt: string, race?: ThreadSummary["race"]): ThreadSummary => ({
   id,
@@ -123,4 +124,30 @@ test("choosing both carries the chosen model to its own agent", () => {
     codex: { model: "gpt-5.5", effort: "high" },
   });
   expect(raceFrom(undefined)).toEqual({ agent: "both" });
+});
+
+// A tool call as the adapter stores it; `input` is the harness's own arguments.
+const toolCall = (id: string, tool: string, input: JsonValue, status = "completed") => ({
+  id,
+  executionId: "1",
+  revision: 0,
+  createdAt: "2026-11-22T10:00:00.000Z",
+  turn: { turnId: "1" },
+  kind: "tool_call",
+  tool,
+  status,
+  input,
+  output: null,
+});
+
+test("a lane's current step is tool work, never a plan update or a question", () => {
+  const items = z.array(TranscriptItemSchema).parse([
+    toolCall("read", "Read", { file_path: "/mnt/workspace/chat/app/src/App.tsx" }),
+    toolCall("plan", "TodoWrite", { todos: [{ content: "Scaffold", status: "in_progress" }] }),
+    toolCall("task", "TaskCreate", { subject: "Scaffold" }, "running"),
+    toolCall("ask", "AskUserQuestion", {
+      questions: [{ question: "Which style?", options: [] }],
+    }),
+  ]);
+  expect(currentStep(turn(items))?.id).toBe("read");
 });

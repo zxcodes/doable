@@ -15,6 +15,7 @@ import { z } from "zod";
 
 import {
   compactPath,
+  labelledToolText,
   summarizeToolActivity,
   toolActivityStatus,
   type ToolActivityCategory,
@@ -107,6 +108,10 @@ export function stepPresentation(item: ToolActivityItem) {
           ? (toolTarget(item)?.split("/").at(-1) ?? null)
           : toolTarget(item);
   const verbs = stepVerbs(summary.category);
+  const labelled = labelledToolText(item);
+  // A generated image names its file, as a viewed one does.
+  if (labelled && item.kind === "tool_call")
+    return { verb: labelled, target: toolTarget(item)?.split("/").at(-1) ?? null };
   if (summary.category === "tool" && item.kind === "tool_call")
     return { verb: status === "running" ? "Using" : "Used", target: item.tool };
   if (summary.category === "agent")

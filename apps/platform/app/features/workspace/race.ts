@@ -2,7 +2,13 @@ import { z } from "zod";
 
 import type { ChatTurn } from "./chat";
 import type { ProjectStatus, ProjectView, ThreadSummary } from "./model";
-import { isToolActivity, toolActivityCategory, type ToolActivityItem } from "./turn-steps";
+import { isPlanItem } from "./transcript-plan";
+import {
+  isToolActivity,
+  questionPrompts,
+  toolActivityCategory,
+  type ToolActivityItem,
+} from "./turn-steps";
 
 export const raceSides = ["claude", "codex"] as const satisfies readonly ProjectView["agent"][];
 
@@ -71,9 +77,15 @@ export function laneStatus(
   return status === "limited" ? (project.status === "limited" ? "limited" : "ready") : status;
 }
 
-/** The step a running turn is on: its newest running tool step, else its newest step. */
+/**
+ * The step a running turn is on: its newest running tool step, else its newest step. A plan
+ * update or a question is its own card in the transcript, never a step.
+ */
 export function currentStep(turn: ChatTurn): ToolActivityItem | undefined {
-  const steps = turn.items.filter(isToolActivity);
+  const steps = turn.items.filter(
+    (item): item is ToolActivityItem =>
+      isToolActivity(item) && !isPlanItem(item) && !questionPrompts(item),
+  );
   for (let index = steps.length - 1; index >= 0; index--)
     if (steps[index]?.status === "running") return steps[index];
   return steps.at(-1);

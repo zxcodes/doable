@@ -457,7 +457,7 @@ function subscribeChat(client: QueryClient, projectId: string) {
             : error || failed
               ? {
                   status: "failed",
-                  text: error ?? adapter.error ?? "Claude ended the turn with an error.",
+                  text: error ?? adapter.error ?? "The agent ended the turn with an error.",
                 }
               : { status: "ready" };
       }

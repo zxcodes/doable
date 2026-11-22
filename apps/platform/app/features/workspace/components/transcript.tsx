@@ -55,7 +55,7 @@ import {
 } from "../chat";
 import type { ProjectView } from "../model";
 import { projectQueryOptions } from "../queries";
-import { transcriptPlan, type TranscriptPlan } from "../transcript-plan";
+import { isPlanItem, planStates, type TranscriptPlan } from "../transcript-plan";
 import {
   formatDuration,
   isToolActivity,
@@ -370,7 +370,7 @@ type TurnChunk =
   | { type: "plan"; id: string; plan: TranscriptPlan }
   | { type: "question"; id: string; prompts: NonNullable<ReturnType<typeof questionPrompts>> };
 
-function turnChunks(turn: ChatTurn) {
+function turnChunks(turn: ChatTurn, plans: ReturnType<typeof planStates>) {
   const chunks: TurnChunk[] = [];
   let checklist: Extract<TurnChunk, { type: "plan" }> | undefined;
   for (const item of turn.items) {
@@ -378,10 +378,10 @@ function turnChunks(turn: ChatTurn) {
     // A run of tool work ends where the turn's next recorded item begins.
     if (previous?.type === "tools" && !previous.endedAt && !isToolActivity(item))
       previous.endedAt = item.createdAt;
-    const plan = transcriptPlan(item);
-    if (plan) {
-      if (checklist) checklist.plan = plan;
-      else {
+    if (isPlanItem(item)) {
+      const plan = plans.get(item);
+      if (plan && checklist) checklist.plan = plan;
+      else if (plan) {
         checklist = { type: "plan", id: item.id, plan };
         chunks.push(checklist);
       }
@@ -454,6 +454,7 @@ function awaitingFirstOutput(turn: ChatTurn) {
 
 function TurnContent({
   turn,
+  plans,
   retry,
   push,
   onAnswer,
@@ -461,13 +462,15 @@ function TurnContent({
   previewOrigin,
 }: {
   turn: ChatTurn;
+  /** Every turn's checklist states: Claude's task list carries across turns. */
+  plans: ReturnType<typeof planStates>;
   retry?: () => void;
   push?: { commandId: string; repository: string; sha: string };
   onAnswer?: (answer: string) => void;
   onOpenPreview?: () => void;
   previewOrigin?: string;
 }) {
-  const chunks = turnChunks(turn);
+  const chunks = turnChunks(turn, plans);
   const outcome = turn.outcome;
   let lastQuestionId: string | undefined;
   let lastProseId: string | undefined;
@@ -889,6 +892,7 @@ export function Transcript({
   error?: string;
 }) {
   const push = findPush(turns, repository, repositorySha);
+  const plans = planStates(turns.flatMap((turn) => turn.items));
   // The cached preview link, read without fetching: links to its origin open in Preview.
   const previewLink = useQuery({
     ...workbenchQueries.preview(preview?.projectId ?? "", false),
@@ -922,6 +926,7 @@ export function Transcript({
                         <OwnerMessage {...turn} createdAt={turn.startedAt} />
                         <TurnContent
                           turn={turn}
+                          plans={plans}
                           onOpenPreview={preview?.open}
                           previewOrigin={previewOrigin}
                           onAnswer={

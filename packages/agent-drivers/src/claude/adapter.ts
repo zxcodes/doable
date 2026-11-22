@@ -1,5 +1,9 @@
 import type { JsonValue } from "@doable/protocol/contracts";
-import { TranscriptItemSchema, type TranscriptItem } from "@doable/protocol/transcript";
+import {
+  FileChangeKindSchema,
+  TranscriptItemSchema,
+  type TranscriptItem,
+} from "@doable/protocol/transcript";
 import { z } from "zod";
 
 import {
@@ -75,6 +79,12 @@ const PatchSchema = z.looseObject({
       lines: z.array(z.string()),
     }),
   ),
+});
+
+/** Doable's Codex runtime journals each file change as Claude's Edit/Write with Codex's own kind
+ * and diff (an add's diff is the new file's content). */
+const CodexChangeSchema = z.looseObject({
+  codexChange: z.object({ kind: FileChangeKindSchema, diff: z.string().nullable() }),
 });
 
 function filePatch(content: string, marker: "+" | "-") {
@@ -340,6 +350,17 @@ class ClaudeTranscript {
       case "file_change": {
         const original = this.writes.get(prior.id);
         this.writes.delete(prior.id);
+        const codex = CodexChangeSchema.safeParse(result).data?.codexChange;
+        if (codex)
+          return this.upsert({
+            ...prior,
+            status: failed ? "failed" : "applied",
+            changes: prior.changes.map((change) => ({
+              ...change,
+              kind: codex.kind,
+              diff: !failed && codex.diff ? tail(codex.diff, TOOL_IO_MAX) : null,
+            })),
+          });
         const write = WriteResultSchema.safeParse(result).data;
         const patch = PatchSchema.safeParse(result).data;
         const diff =

@@ -202,10 +202,12 @@ function PreviewPane({
   query,
   device,
   reloads,
+  agentName,
 }: {
   query: ReturnType<typeof usePreview>;
   device: StageView["device"];
   reloads: number;
+  agentName: string;
 }) {
   const url = query.data?.url;
   if (!url) {
@@ -219,14 +221,14 @@ function PreviewPane({
             failed
             retry={{ refetch: () => void query.refetch(), isFetching: false }}
           >
-            The sandbox did not answer. Retry, or ask Claude to restart the app.
+            The sandbox did not answer. Retry, or ask {agentName} to restart the app.
           </PaneEmpty>
         );
       if (query.isFetching) return <PaneSkeleton />;
     }
     return (
       <PaneEmpty title="No preview yet">
-        Ask Claude to build or run the app. It opens here when it’s ready.
+        Ask {agentName} to build or run the app. It opens here when it’s ready.
       </PaneEmpty>
     );
   }
@@ -718,11 +720,13 @@ const paneClass = "flex min-h-0 flex-1 flex-col overflow-auto data-[state=inacti
  */
 export function Workbench({
   projectId,
+  agent,
   workspaceVersion,
   starting,
   appError,
 }: {
   projectId: string;
+  agent: "claude" | "codex";
   /** Moves when a transcript step may have changed the sandbox (`workbenchVersion`). */
   workspaceVersion: string;
   /** The sandbox is starting, so none of its views can be read yet. */
@@ -834,7 +838,13 @@ export function Workbench({
             {appError ? (
               <AppErrorNotice error={appError} onDetails={() => updateView({ tab: "terminal" })} />
             ) : null}
-            <PreviewPane key={projectId} query={preview} device={view.device} reloads={reloads} />
+            <PreviewPane
+              key={projectId}
+              query={preview}
+              device={view.device}
+              reloads={reloads}
+              agentName={agent === "codex" ? "Codex" : "Claude"}
+            />
           </>
         )}
       </TabsContent>

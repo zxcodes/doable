@@ -79,6 +79,8 @@ let ownerClaudeToken;
 let bridgeClaudeToken;
 // The last owner token Claude refused, by digest, for the web to mark in Connections.
 let claudeRejected = null;
+// The last ChatGPT access token Codex refused mid-turn, by digest, for the web to refresh.
+let codexRejected = null;
 // Claude prompts wait while this is set: until the web first says which token to use (after a
 // boot), and while the owner's token is refused (never retried on the server token).
 let claudeHold = "unknown";
@@ -229,6 +231,9 @@ const commonInstructions = [
   "Dependencies and services are agent-managed, including after a sandbox restart. Prepare them only when the user's request needs them.",
   "If the dev server cannot start because dependencies are missing, install them and retry in the same turn; do not ask the user to install them.",
   "Commit or push only when asked. If the user authorizes creating a public GitHub repository and there is no remote, use gh repo create NAME --public --source=. --remote=origin --push. For an existing GitHub remote, use git push when asked. The sandbox can only publish to public repositories. Use GH_TOKEN through gh or Git; never print it, write it to disk, or put it in a URL.",
+  // Codex's command tools end with its turn (app-server runs per turn); Claude's background tasks
+  // end when its process is replaced. A detached session outlives both, until the sandbox sleeps.
+  `Start any long-lived process other than the expose_app dev server (a database, a worker, a watcher) detached in its own session so it outlives this turn, with its output in a log outside the app folder: setsid COMMAND > ${root}/NAME.log 2>&1 < /dev/null &. Such a process stops when the sandbox sleeps; say so when it matters.`,
 ];
 // Both agents reach expose_app on the runtime's /mcp, and both name it mcp__doable__expose_app:
 // Claude's MCP tool name, and Codex's mcp__<server> namespace with the expose_app tool.
@@ -427,7 +432,19 @@ async function sendMessage(prompt, choice) {
       cwd, home: `${root}/codex`, instructions: codexInstructions, auth: () => codexAuth, githubToken,
       mcp: { url: mcpUrl, token: mcpToken },
       session: await Bun.file(sessionFile).text().catch(() => null),
-      onFrame: (frame) => { void serial(() => record("frame", frame)).catch(() => console.error("Could not persist Codex frame")); },
+      onFrame: (frame) => {
+        void serial(async () => {
+          await record("frame", frame);
+          observeLimit(frame);
+        }).catch(() => console.error("Could not persist Codex frame"));
+      },
+      // ChatGPT refused this token mid-turn: the web refreshes or asks to reconnect (it reads
+      // the digest from /status), and a queued Codex prompt waits for new access.
+      onAuthRejected: (accessToken) => {
+        if (!accessToken) return;
+        codexRejected = { fingerprint: tokenFingerprint(accessToken), at: new Date().toISOString() };
+        if (codexAuth?.accessToken === accessToken) codexAuth = undefined;
+      },
       onEnd: (outcome) => {
         void serial(async () => {
           codexTurn = undefined;
@@ -827,6 +844,7 @@ const runtimeServer = Bun.serve({
         journalIdleMs: Date.now() - lastRecordAt,
         previewIdleMs: lastPreviewLease ? Date.now() - lastPreviewLease : null,
         claudeRejected,
+        codexRejected,
       });
     }
     if (url.pathname === "/events" && request.method === "GET") {

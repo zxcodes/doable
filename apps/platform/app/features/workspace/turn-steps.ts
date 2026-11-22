@@ -61,6 +61,21 @@ export function compactPath(path: string) {
   return path.replace(ATTACHMENTS, "");
 }
 
+/**
+ * Codex's native items with no Claude equivalent (Doable's labelled tools): a step and a group
+ * of one read as the sentence, not as the tool's name.
+ */
+const labelledTools = new Map<string, readonly [running: string, done: string]>([
+  ["image_generation", ["Generating an image", "Generated an image"]],
+  ["context_compaction", ["Compacting the conversation", "Compacted the conversation"]],
+]);
+
+export function labelledToolText(item: ToolActivityItem) {
+  const labels = item.kind === "tool_call" ? labelledTools.get(item.tool) : undefined;
+  if (!labels) return null;
+  return toolActivityStatus(item) === "running" ? labels[0] : labels[1];
+}
+
 /** Exact native tool names only. An arbitrary shell script or MCP name is not a semantic hint. */
 function toolCategory(tool: string): ToolActivityCategory {
   switch (tool.toLowerCase()) {
@@ -190,7 +205,8 @@ function bucketLabel({ category, entries, items }: ActivityBucket, total: number
     return `${activityLabel(category, "running", entries.length)} failed`;
   }
   const single = total === 1 ? items[0] : undefined;
-  if (category === "tool" && single?.kind === "tool_call") return single.tool;
+  if (category === "tool" && single?.kind === "tool_call")
+    return labelledToolText(single) ?? single.tool;
   const files = new Set(
     items.flatMap((item) =>
       item.kind === "file_change" ? item.changes.map((change) => change.path) : [],

@@ -251,6 +251,56 @@ test("Codex gets Doable's MCP server with its token out of argv, and its expose_
   }
 });
 
+// A Codex app-server whose first turn hits the usage limit (a spent window, then the turn's
+// TurnError) and whose second is refused its ChatGPT sign-in mid-turn; shapes of app-server 0.169.0.
+const codexLimitFixture = `#!${process.execPath}
+const { createInterface } = require('node:readline');
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+const done = (error) => send({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'failed', error } } });
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === 'refresh-1') { done({ message: 'unexpected status 401 Unauthorized', codexErrorInfo: 'unauthorized' }); return; }
+  if (!id) return;
+  send({ id, result: method === 'thread/start' || method === 'thread/resume' ? { thread: { id: 'thread-1' } } : {} });
+  if (method !== 'turn/start') return;
+  send({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'inProgress' } } });
+  if (params.input[0].text === 'Refuse me') {
+    send({ id: 'refresh-1', method: 'account/chatgptAuthTokens/refresh', params: { reason: 'unauthorized', previousAccountId: 'account' } });
+    return;
+  }
+  send({ method: 'account/rateLimits/updated', params: { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 3600 }, secondary: null } } });
+  done({ message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded' });
+});`;
+
+test("a Codex usage limit reports limited until its reset, and a refused sign-in names the token", { timeout: 30_000 }, async () => {
+  const runtime = await bootRuntime(undefined, {}, codexLimitFixture);
+  const send = (prompt) => runtime.call("/messages", {
+    method: "POST",
+    body: JSON.stringify({ action: "send", prompt, agent: "codex", codex: { accessToken: "synthetic-access", chatgptAccountId: "account" } }),
+  });
+  const ends = async (count) => until(async () => {
+    const all = await runtime.records();
+    return all.filter((entry) => entry.kind === "end").length >= count ? all : null;
+  }, 20_000);
+  try {
+    assert.equal((await send("Build a timer")).status, 204);
+    let entries = await ends(1);
+    assert.deepEqual(entries.at(-1).data, { failed: true });
+    const status = await (await runtime.call("/status")).json();
+    assert.equal(status.status, "limited");
+    assert.ok(Date.parse(status.limit.until) > Date.now() + 3_000_000);
+    assert.equal(status.codexRejected, null);
+    assert.equal((await send("Refuse me")).status, 204);
+    entries = await ends(2);
+    assert.deepEqual(entries.at(-1).data, { failed: true, error: "ChatGPT refused the sign-in. Reconnect Codex in Connections." });
+    const refused = await (await runtime.call("/status")).json();
+    assert.equal(refused.codexRejected.fingerprint, createHash("sha256").update("synthetic-access").digest("hex"));
+    assert.doesNotMatch(JSON.stringify(entries), /synthetic-access/u);
+  } finally {
+    await runtime.stop();
+  }
+});
+
 test("a preview lease keeps the sandbox awake but is not chat use for retirement", { timeout: 20_000 }, async () => {
   const runtime = await bootRuntime();
   try {

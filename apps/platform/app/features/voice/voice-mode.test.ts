@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import type { TranscriptItem } from "@doable/protocol/transcript";
 
 import type { ChatTurn } from "../workspace/chat";
+import { planStates } from "../workspace/transcript-plan";
 import {
   captionText,
   handoffSettled,
@@ -395,14 +396,16 @@ const todo = (id: string, at: string, statuses: string[]): TranscriptItem => ({
   createdAt: at,
 });
 
+const plan = (item: TranscriptItem) => planText(planStates([item]).get(item));
+
 test("questions and plans read as sentences, in captions and aloud", () => {
   expect(questionText(ask("q", "2026-11-22T10:00:02.000Z"))).toBe(
     "Which style? Modern, Rustic or Minimal?",
   );
-  expect(
-    planText(todo("p", "2026-11-22T10:00:02.000Z", ["completed", "in_progress", "pending"])),
-  ).toBe("Step 2 of 3: Task 2");
-  expect(planText(todo("p", "2026-11-22T10:00:02.000Z", ["pending", "pending"]))).toBe(
+  expect(plan(todo("p", "2026-11-22T10:00:02.000Z", ["completed", "in_progress", "pending"]))).toBe(
+    "Step 2 of 3: Task 2",
+  );
+  expect(plan(todo("p", "2026-11-22T10:00:02.000Z", ["pending", "pending"]))).toBe(
     "Planned 2 steps",
   );
   const asked = turn("5", {

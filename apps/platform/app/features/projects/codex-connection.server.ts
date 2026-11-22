@@ -1,4 +1,6 @@
 import "@tanstack/react-start/server-only";
+import { createHash } from "node:crypto";
+
 import { CODEX_CHATGPT_VERIFICATION_URI } from "../connections/codex-connection";
 import {
   CodexRefreshRejectedError,
@@ -90,6 +92,32 @@ export function disconnectCodex(owner: string) {
   return serial(owner, async () => {
     challenges.delete(owner);
     await clearConnectionSecret(owner, "codex");
+  });
+}
+
+// Refusals already weighed, by owner and token digest: each sandbox repeats its last one on every
+// status poll.
+const weighed = new Set<string>();
+
+/**
+ * ChatGPT refused the access token the runtime names by digest (sha256) on a turn. When it is the
+ * stored one, it counts as expired, so the next Codex send refreshes it first: a refused refresh
+ * then asks the owner to reconnect, as at send time. Returns whether it marked anything.
+ */
+export function markCodexRejected(owner: string, rejection: { fingerprint: string }) {
+  const seen = `${owner}:${rejection.fingerprint}`;
+  if (weighed.has(seen)) return Promise.resolve(false);
+  return serial(owner, async () => {
+    const credential = await load(owner);
+    const refused =
+      credential !== null &&
+      createHash("sha256").update(credential.accessToken).digest("hex") === rejection.fingerprint;
+    if (credential && refused)
+      await save(owner, { ...credential, expiresAt: new Date(0).toISOString() });
+    // Only after it was weighed without failing: a failed write is retried on the next poll.
+    if (weighed.size >= 1000) weighed.clear();
+    weighed.add(seen);
+    return refused;
   });
 }
 

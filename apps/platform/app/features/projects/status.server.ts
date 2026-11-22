@@ -1,6 +1,8 @@
 import { z } from "zod";
 
+import { supplyAgentAccess } from "./agent-access.server";
 import { ClaudeRejectionSchema, markClaudeRejected } from "./claude-connection.server";
+import { markCodexRejected, readCodexAccess } from "./codex-connection.server";
 import {
   findFargateSandbox,
   noteSandboxAnswered,
@@ -29,6 +31,8 @@ const sandboxStatus = z.object({
     .nullable(),
   // Claude refused the owner's token on a turn (older runtimes omit it).
   claudeRejected: ClaudeRejectionSchema.nullish(),
+  // ChatGPT refused the access token on a Codex turn: the same digest and time.
+  codexRejected: ClaudeRejectionSchema.nullish(),
 });
 
 /**
@@ -57,7 +61,10 @@ async function lookupSandbox(projectId: string, running: Map<string, Sandbox> | 
   return sandbox;
 }
 
-/** Null when no sandbox is running; "unreachable" when one is but did not answer. */
+/**
+ * The status a running sandbox reports, with the sandbox it came from; null when none is running,
+ * "unreachable" when one is but did not answer.
+ */
 async function readSandboxStatus(projectId: string, running: RunningSandboxes) {
   try {
     if (running === "unknown") return "unreachable";
@@ -80,7 +87,7 @@ async function readSandboxStatus(projectId: string, running: RunningSandboxes) {
     const status = sandboxStatus.parse(await response.json());
     // An answering runtime is alive, whatever admission's earlier reads saw.
     noteSandboxAnswered(sandbox);
-    return status;
+    return { reported: status, target: sandbox };
   } catch {
     return "unreachable";
   }
@@ -99,14 +106,32 @@ type StatusProject = {
  */
 export async function readThreadStatus(project: StatusProject, running: RunningSandboxes = null) {
   if (sandboxStarting(project.id)) return { status: "starting" as const, sandbox: null };
-  const sandbox = await readSandboxStatus(project.id, running);
-  if (sandbox === "unreachable") return { status: project.lastStatus ?? "ready", sandbox: null };
-  if (sandbox) {
+  const read = await readSandboxStatus(project.id, running);
+  if (read === "unreachable") return { status: project.lastStatus ?? "ready", sandbox: null };
+  if (read) {
+    const sandbox = read.reported;
     // The thread re-reads its status when a turn ends, so a refused token shows in Connections.
     if (sandbox.claudeRejected)
       await markClaudeRejected(project.ownerId, sandbox.claudeRejected).catch((error) =>
         console.error("Could not mark the Claude token rejected", project.id, error),
       );
+    // A Codex prompt queued behind the refused turn waits for access: hand it the refreshed
+    // token (or nothing, when the refresh is refused and the owner must reconnect).
+    if (sandbox.codexRejected) {
+      const marked = await markCodexRejected(project.ownerId, sandbox.codexRejected).catch(
+        (error) => {
+          console.error("Could not mark the ChatGPT token rejected", project.id, error);
+          return false;
+        },
+      );
+      if (marked)
+        void supplyAgentAccess(
+          () => readCodexAccess(project.ownerId),
+          "/codex-auth",
+          read.target.runtime,
+          { authorization: `Bearer ${read.target.authority}`, "content-type": "application/json" },
+        );
+    }
     if (sandbox.status !== project.lastStatus)
       await writeProjectStatus(project.ownerId, project.id, sandbox.status).catch((error) =>
         console.error("Could not save thread status", project.id, error),

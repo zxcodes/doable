@@ -267,6 +267,51 @@ adding anyone else.
   answers with a newer access token the web has supplied since, or an error;
   the sandbox never holds a refresh token. The journal contains translated
   display frames, never account RPC frames.
+- Codex app-server events are journaled as the Claude frames the web already
+  reads (`runtime/codex.mjs`, recorded shapes of Doable's codex-0.155.1 and
+  0.162.1 fixtures and app-server 0.169.0's schema). A `commandExecution` is a
+  `Bash` call whose command is the script inside one outer `sh|bash|zsh -c`/`-lc`
+  wrapper whose argument is one shell word (Codex writes a quote as `'"'"'`),
+  unquoted; anything else, or an empty script, stays verbatim. Each `fileChange` change is
+  a `Write` (add) or `Edit` call whose result carries `tool_use_result:
+  { codexChange: { kind, diff } }`, `kind` being `add`, `update`, `delete` or
+  `rename` (an update with a `move_path`) and an add's diff the new content.
+  Every `turn/plan/updated` is a `TodoWrite` holding the whole plan. A
+  `webSearch` is `WebSearch { query }` (or `WebFetch { url }` for an opened
+  page), `imageView` is `view_image { path }`, `imageGeneration` is
+  `image_generation { path }` (never its bytes) and `contextCompaction` is
+  `context_compaction`; reasoning summaries are not journaled. Threads start
+  and resume with `features.default_mode_request_user_input`; an
+  `item/tool/requestUserInput` request is journaled as an `AskUserQuestion`
+  call and answered at once, telling Codex the owner replies in the next
+  message, so the turn ends and the question card's answer is that message.
+  A failed turn's result carries its `turn.error` (or the last `error`
+  notification Codex will not retry): `errors` is its message and details,
+  `codex_error_info` its category, and `api_error_status` 401 for
+  `unauthorized`. A `usageLimitExceeded` failure journals Claude's rejected
+  `rate_limit_event` for the windows `account/rateLimits/updated` reported
+  spent (`rateLimits`, or `rateLimitsByLimitId` beside it), else the fullest
+  one, with that `resetsAt`, and a 429 result, so `GET /status` reports
+  `limited` and `limit.until` as for Claude; with no window known the turn
+  ends with `{ failed: true, error }` (Codex's sentence, with Retry). A full
+  window on a turn that did not fail never limits the thread. An emptied plan
+  is not journaled; a Claude task list whose tasks are all deleted clears the
+  checklist. Plan and question items are never a race lane's current step.
+  app-server refusing `turn/start` (an unknown model) ends the turn
+  with its message. A saved thread whose resume fails with "no rollout found
+  for thread id" starts a new thread, which replaces the saved one.
+- When ChatGPT refuses the sign-in during a Codex turn (the turn fails as
+  `unauthorized`, or fails without a category after the runtime had no newer
+  token for a refresh), the
+  turn ends with `{ failed: true, error: "ChatGPT refused the sign-in.
+  Reconnect Codex in Connections." }`, the runtime drops that token from
+  memory (a queued Codex prompt waits for new access) and reports
+  `codexRejected: { fingerprint, at }` in `GET /status`. When the web reads a
+  fingerprint matching the stored access token it marks that credential
+  expired and hands the refreshed access to that sandbox's `/codex-auth` (as
+  when its event stream opens), so a prompt queued behind the turn is sent; a
+  refused refresh instead clears the credential, and sends answer 409 "Your
+  ChatGPT sign-in expired. Reconnect Codex in Connections." as above.
 - `GET /api/claude` returns `{ status: "connected" | "rejected" |
   "not-connected" }` for the allowlisted owner. Same-origin JSON `POST` accepts
   `{ action: "connect", token }` and `{ action: "remove" }` and answers the new
@@ -351,8 +396,9 @@ adding anyone else.
   Creating a public repository, committing, and pushing are agent tool calls,
   not automatic web or runtime side effects.
 - Private `GET /status` returns `{ status, limit, repository, head, active,
-  queued, empty, idleMs, viewers, journalIdleMs, previewIdleMs, claudeRejected }`
-  (`claudeRejected` is null or the last refused owner token, above). Of the
+  queued, empty, idleMs, viewers, journalIdleMs, previewIdleMs, claudeRejected,
+  codexRejected }` (`claudeRejected` and `codexRejected` are null or the last
+  refused owner token, above). Of the
   others, the last seven are for
   admission: `active` (a turn is running), `queued` (a prompt waits), `empty`
   (the journal has no records), `idleMs` (since the last chat use), `viewers`
@@ -400,6 +446,10 @@ matches the image's starter (agent installs land in the previous container's
 image layer through the `node_modules` symlink). When the tool is unavailable
 the agent starts the dev server itself (Codex detached with `setsid`, so it
 outlives the turn); that server is not restarted after the sandbox sleeps.
+Codex's command tools end with its turn (app-server runs per turn), so both
+agents are told to start any other long-lived process (a database, a worker, a
+watcher) detached with `setsid`, its output in a log under the chat root;
+such a process stops when the sandbox sleeps.
 Preview health is independent of thread status. No builds or revisions are
 published automatically. While a `preview-error` is current the stage shows a
 notice above the preview whose Fix it sends a normal chat `send` with the
