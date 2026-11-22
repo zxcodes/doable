@@ -5,7 +5,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="theme-color" content="#151518" />
-<title>Doable: a hackathon project, in eight slides</title>
+<title>Doable: a hackathon project, in nine slides</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -131,6 +131,24 @@
   .preview .cards { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; flex: 1; }
   .preview .cards span { border: 1px solid var(--line); border-radius: 6px; background: repeating-linear-gradient(180deg, transparent 0 9px, rgba(169,200,173,.3) 9px 11px); background-size: 70% 34px; background-repeat: no-repeat; background-position: 8px 8px; }
   .studio-note { position: absolute; right: -6px; bottom: -34px; transform: rotate(-3deg); }
+
+
+  /* race */
+  .race-layout { display: grid; grid-template-columns: .72fr 1.6fr; gap: 48px; align-items: center; }
+  .race { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; transform: rotate(.8deg); font: 11px var(--mono); color: var(--text); }
+  .lane { border: 1.5px solid #cfcac2; border-radius: 13px 9px 14px 10px; background: rgba(29,29,33,.75); padding: 12px; display: flex; flex-direction: column; gap: 9px; height: 330px; min-width: 0; }
+  .lane:nth-child(2) { border-radius: 9px 14px 10px 13px; transform: rotate(-1.6deg) translateY(6px); }
+  .lane-head { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: 12px; }
+  .lane-head img { width: 14px; height: 14px; border-radius: 3px; }
+  .lane-head .clock { margin-left: auto; color: var(--muted); font-size: 10.5px; }
+  .lane-head .clock.won { color: var(--sage); }
+  .lane .preview { flex: 1; }
+  .lane .preview .hero.slow { border-style: dashed; border-color: var(--grey); color: var(--muted); }
+  .keep { align-self: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; color: var(--ink); font-family: var(--body-font); font-size: 11.5px; }
+  .keep.go { border-color: var(--sage); color: var(--sage); }
+  .race-prompt { grid-column: 1 / -1; justify-self: center; border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; background: #26262b; color: var(--lead); font-family: var(--body-font); font-size: 12px; margin-bottom: 2px; }
+  .race-note { position: absolute; right: -4px; bottom: -40px; transform: rotate(-3deg); }
+  .race-arrow { position: absolute; left: 46%; top: -30px; width: 70px; height: 40px; }
 
   /* 5 differentiators */
   .cards6 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px 40px; }
@@ -443,7 +461,7 @@
 <header>
   <a href="#hello" class="identity" aria-label="Doable, first slide">
     <svg viewBox="0 0 32 32" aria-hidden="true"><mask id="dm0"><rect width="32" height="32" fill="white"/><circle cx="15" cy="18.6" r="5.1" fill="none" stroke="black" stroke-width="3.4"/><rect x="20.4" y="6.6" width="3.4" height="18.6" rx="1.7" fill="black"/></mask><path fill="currentColor" d="M16 0C26.8 0 32 5.2 32 16S26.8 32 16 32 0 26.8 0 16 5.2 0 16 0Z" mask="url(#dm0)"/></svg>doable</a>
-  <span class="header-note">a hackathon project, in eight slides</span>
+  <span class="header-note">a hackathon project, in nine slides</span>
   <a class="link" href="https://doable.farmaan.dev">doable.farmaan.dev</a>
 </header>
 
@@ -543,6 +561,41 @@
     </div>
   </div>
   <p class="footnote">No fake progress bars were harmed. None were created either.</p>
+</section>
+
+<!-- 03b -->
+<section id="race" class="slide" aria-labelledby="t-race">
+  <span class="small">side by side</span>
+  <h2 id="t-race">Same prompt. Two agents.<br />Keep the better one.</h2>
+  <div class="race-layout">
+    <ul class="feats">
+      <li><b>One prompt, two sandboxes.</b> Claude Code and Codex build the same app at once.</li>
+      <li><b>Both previews, live.</b> Watch them side by side, not in a benchmark chart.</li>
+      <li><b>Follow-ups go to both.</b> One message, two answers.</li>
+      <li><b>Keep this one.</b> The other is archived and its box is freed.</li>
+    </ul>
+    <div style="position:relative">
+      <div class="race" aria-label="Sketch: one prompt feeding two lanes, Claude finished with a live preview, Codex still building">
+        <span class="race-prompt">A pomodoro timer with a streak counter.</span>
+        <div class="lane">
+          <div class="lane-head"><img src="/deck/assets/claude/claude-favicon.svg" alt="" />Claude Code<span class="clock won">0:09 · done</span></div>
+          <span class="ev"><i>✓</i>edited src/App.tsx +92 −4</span>
+          <span class="ev"><i>✓</i>started the preview</span>
+          <div class="preview"><span class="url">pomodoro-a.preview.doable.farmaan.dev</span><span class="hero">25:00 · 4 day streak</span><span class="cards"><span></span><span></span><span></span></span></div>
+          <span class="keep go">Keep this one</span>
+        </div>
+        <div class="lane">
+          <div class="lane-head"><img src="/deck/assets/openai/openai-github-avatar.png" alt="" />Codex<span class="clock">0:46 · thinking</span></div>
+          <span class="ev"><i>$</i>bun add date-fns</span>
+          <span class="ev"><i>✓</i>edited src/timer.ts +61</span>
+          <div class="preview"><span class="url">pomodoro-b.preview.doable.farmaan.dev</span><span class="hero slow">still building</span><span class="cards"><span></span><span></span><span></span></span></div>
+          <span class="keep">Keep this one</span>
+        </div>
+      </div>
+      <span class="scribble race-note">neither was told it was a race. codex suspects.</span>
+    </div>
+  </div>
+  <p class="footnote">Fastest isn't always best. Sometimes the slow one wrote tests. Pick with your eyes.</p>
 </section>
 
 <!-- 04 -->
