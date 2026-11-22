@@ -21,8 +21,11 @@ system and components, its own identity and a smaller feature set.
   with a live checklist of the real start phases; idle apps sleep and come back with their dev
   server running.
 - **Bring attachments.** Images and files go to the agent; images get thumbnails and a viewer.
-- **Claude or Codex.** Pick the agent for a new app (connect ChatGPT once from the account menu),
-  then the model and effort per message.
+- **Claude or Codex.** Pick the agent for a new app, then the model and effort per message.
+- **Connections.** From the account menu: paste a `claude setup-token` token so Claude apps run on
+  your own Claude Pro or Max plan (without one they use Doable's server token), and sign in with
+  ChatGPT once for Codex. Tokens are stored encrypted per account and only ever reach the sandbox
+  in memory; if Claude refuses your token, the turn says so and Connections asks you to reconnect.
 - **Ship.** The agent creates a public GitHub repository and pushes, on request. The repo is
   yours from the first commit.
 

@@ -3,6 +3,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { readGitHubToken, readSession } from "../features/auth/auth.server";
+import { supplyAgentAccess } from "../features/projects/agent-access.server";
+import {
+  ClaudeRejectedError,
+  readClaudeAccess,
+  readClaudeToken,
+} from "../features/projects/claude-connection.server";
 import { CodexReconnectError, readCodexAccess } from "../features/projects/codex-connection.server";
 import { validateModelChoice } from "../features/projects/models.server";
 import {
@@ -34,30 +40,6 @@ const action = z.union([
     .refine((input) => input.prompt.length || input.attachments?.length),
   z.strictObject({ action: z.enum(["stop", "remove"]) }),
 ]);
-
-async function supplyCodexAccess(ownerId: string, runtime: URL, headers: Record<string, string>) {
-  // A held Codex prompt is dropped after ten minutes without access, so a transient failure here
-  // (a refresh 5xx, a slow sandbox) is retried a few times rather than given up on.
-  for (const delay of [0, 2000, 8000, 30_000]) {
-    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-    try {
-      const access = await readCodexAccess(ownerId);
-      if (!access) return;
-      const response = await fetch(new URL("/codex-auth", runtime), {
-        method: "POST",
-        headers,
-        body: JSON.stringify(access),
-        redirect: "error",
-        signal: AbortSignal.timeout(5000),
-      });
-      await response.body?.cancel();
-      if (response.ok) return;
-    } catch (error) {
-      // A revoked sign-in will not succeed on retry; the owner reconnects in Connections.
-      if (error instanceof CodexReconnectError) return;
-    }
-  }
-}
 
 async function relay(request: Request, projectId: string) {
   const origin = URL.parse(process.env.BETTER_AUTH_URL ?? "");
@@ -96,9 +78,25 @@ async function relay(request: Request, projectId: string) {
       if (!/^\d{1,15}$/u.test(after)) return new Response(null, { status: 400 });
       const { runtime, authority } = await resolveProjectSandbox(projectId);
       const headers = { authorization: `Bearer ${authority}`, "content-type": "application/json" };
-      // ChatGPT access lives only in the sandbox's memory; hand it over so a Codex prompt queued
-      // before a restart is sent. Best effort: a send supplies it again.
-      if (project.agent === "codex") void supplyCodexAccess(session.ownerId, runtime, headers);
+      // Agent access lives only in the sandbox's memory; hand it over so a Codex prompt queued
+      // before a restart is sent and Claude turns use the owner's token. Best effort: a send
+      // supplies it again.
+      if (project.agent === "codex")
+        void supplyAgentAccess(
+          () => readCodexAccess(session.ownerId),
+          "/codex-auth",
+          runtime,
+          headers,
+        );
+      // The owner's Claude token, null for Doable's server token, or `rejected` so the sandbox
+      // holds Claude prompts until the owner reconnects.
+      else
+        void supplyAgentAccess(
+          () => readClaudeAccess(session.ownerId),
+          "/claude-auth",
+          runtime,
+          headers,
+        );
       const response = await fetch(new URL(`/events?after=${after}`, runtime), {
         headers,
         signal: request.signal,
@@ -136,6 +134,22 @@ async function relay(request: Request, projectId: string) {
       }
       if (codex === null) return new Response("Connect ChatGPT to use Codex", { status: 409 });
     }
+    // The owner's Claude token, or null for Doable's server token. A refused token waits for a
+    // new one in Connections rather than falling back.
+    let claude: Awaited<ReturnType<typeof readClaudeToken>> | undefined;
+    if (project.agent === "claude" && "prompt" in input.data) {
+      try {
+        claude = await readClaudeToken(session.ownerId);
+      } catch (error) {
+        if (error instanceof ClaudeRejectedError)
+          return new Response(error.message, { status: 409 });
+        console.error("Could not read the Claude connection", projectId);
+        return Response.json(
+          { error: "Could not read your Claude connection. Try again." },
+          { status: 503, headers: { "cache-control": "no-store" } },
+        );
+      }
+    }
     const { runtime, authority } = await resolveProjectSandbox(projectId);
     const headers = { authorization: `Bearer ${authority}`, "content-type": "application/json" };
     if (input.data.action === "send") {
@@ -160,7 +174,7 @@ async function relay(request: Request, projectId: string) {
     const response = await fetch(new URL("/messages", runtime), {
       method: "POST",
       headers,
-      body: JSON.stringify({ ...input.data, attachmentText, agent: project.agent, codex }),
+      body: JSON.stringify({ ...input.data, attachmentText, agent: project.agent, codex, claude }),
       redirect: "error",
     });
     await response.body?.cancel();

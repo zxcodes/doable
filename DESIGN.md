@@ -389,6 +389,18 @@ Rows (28px, `text-ui`): 16px icon, label, inline muted description, trailing `Kb
 exists; the focused row is the plate. Section labels `text-xs` muted. Search input without an
 inner ring; `Esc` hint (`PickerEscHint`) trailing; `PickerKeyHints` footer on desktop pickers.
 
+### Connections dialog
+
+One `ItemGroup` row per agent, Claude Code above Codex: harness mark, name, and a meta line of
+`StatusBadge` · plan (Claude Pro/Max, ChatGPT Plus/Pro). A disconnected Claude row reads "Not
+connected · Using Doable's server token". The row's one action is Connect (Reconnect when the
+token was rejected); a connected row has a `⋯` menu with Reconnect and the destructive Remove
+connection, confirmed in an `AlertDialog`. Pasting a credential opens a `Field` under the group
+(password `Input`, `FieldDescription` with the instruction, Cancel and a primary Connect); a value
+of the wrong shape shows a destructive `Alert` and disables Connect. While saving, the row's
+status reads "Checking the token" with the running badge. A rejected token keeps its row and
+shows the reason in a destructive `Alert` below the group.
+
 ### App sidebar
 
 - 272px on the canvas: the brand mark, "Search apps" and the sidebar toggle on top, then

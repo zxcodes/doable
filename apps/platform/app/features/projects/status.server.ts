@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { ClaudeRejectionSchema, markClaudeRejected } from "./claude-connection.server";
 import {
   findFargateSandbox,
   noteSandboxAnswered,
@@ -26,6 +27,8 @@ const sandboxStatus = z.object({
     .string()
     .regex(/^[a-f0-9]{40}$/u)
     .nullable(),
+  // Claude refused the owner's token on a turn (older runtimes omit it).
+  claudeRejected: ClaudeRejectionSchema.nullish(),
 });
 
 /**
@@ -99,6 +102,11 @@ export async function readThreadStatus(project: StatusProject, running: RunningS
   const sandbox = await readSandboxStatus(project.id, running);
   if (sandbox === "unreachable") return { status: project.lastStatus ?? "ready", sandbox: null };
   if (sandbox) {
+    // The thread re-reads its status when a turn ends, so a refused token shows in Connections.
+    if (sandbox.claudeRejected)
+      await markClaudeRejected(project.ownerId, sandbox.claudeRejected).catch((error) =>
+        console.error("Could not mark the Claude token rejected", project.id, error),
+      );
     if (sandbox.status !== project.lastStatus)
       await writeProjectStatus(project.ownerId, project.id, sandbox.status).catch((error) =>
         console.error("Could not save thread status", project.id, error),

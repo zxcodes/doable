@@ -186,10 +186,11 @@ export async function postChatAction(projectId: string, action: ChatAction, sign
   // Not sent, and worth retrying once a sandbox frees up.
   if (isBusy(response)) throw new ChatActionError(sandboxBusy, false);
   if (response.status === 409) {
-    // The relay names a refusal of its own (Codex needs ChatGPT connected again, an archived
-    // app); the runtime's bare 409 is a conversation that moved on.
+    // The relay names a refusal of its own (Codex needs ChatGPT connected again, Claude refused
+    // the owner's token, an archived app); the runtime's bare 409 is a conversation that moved on.
     const text = (await response.text().catch(() => "")).trim();
-    if (text) throw new ChatActionError(text, true, /\b(?:Codex|ChatGPT)\b/u.test(text));
+    if (text)
+      throw new ChatActionError(text, true, /\b(?:Codex|ChatGPT|Claude Code)\b/u.test(text));
     throw new ChatActionError(
       "The conversation changed. Check the latest state and try again.",
       true,

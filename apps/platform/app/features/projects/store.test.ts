@@ -9,9 +9,9 @@ import {
   getProject,
   listProjects,
   listRace,
-  readCodexSecret,
+  readConnectionSecret,
   settleRace,
-  writeCodexSecret,
+  writeConnectionSecret,
 } from "./store.server";
 
 const withoutDynamo = process.env.DOABLE_TEST_DYNAMODB !== "1";
@@ -49,7 +49,7 @@ test.skipIf(withoutDynamo)(
           Item: { ownerId, id: legacyId, preview: { url: "http://127.0.0.1:3012/preview" } },
         }),
       );
-      await writeCodexSecret(ownerId, "synthetic-encrypted-credential");
+      await writeConnectionSecret(ownerId, "codex", "synthetic-encrypted-credential");
       const project = await createProject(
         ownerId,
         { title: "Isolated local chat", agent: "codex" },
@@ -57,13 +57,17 @@ test.skipIf(withoutDynamo)(
       );
       expect(await listProjects(ownerId)).toEqual([project]);
       expect((await getProject(ownerId, id))?.agent).toBe("codex");
-      expect(await readCodexSecret(ownerId)).toBe("synthetic-encrypted-credential");
-      expect(await readCodexSecret(outsider)).toBeNull();
+      expect(await readConnectionSecret(ownerId, "codex")).toBe("synthetic-encrypted-credential");
+      expect(await readConnectionSecret(outsider, "codex")).toBeNull();
+      await writeConnectionSecret(ownerId, "claude", "synthetic-encrypted-claude");
+      expect(await readConnectionSecret(ownerId, "claude")).toBe("synthetic-encrypted-claude");
+      expect(await readConnectionSecret(ownerId, "codex")).toBe("synthetic-encrypted-credential");
+      expect(await readConnectionSecret(outsider, "claude")).toBeNull();
       expect(await listProjects(outsider)).toEqual([]);
       expect(await getProject(outsider, id)).toBeNull();
     } finally {
       await Promise.all(
-        [id, legacyId, "connection:codex"].map((projectId) =>
+        [id, legacyId, "connection:codex", "connection:claude"].map((projectId) =>
           db.send(new DeleteCommand({ TableName: table, Key: { ownerId, id: projectId } })),
         ),
       );

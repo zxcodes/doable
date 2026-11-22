@@ -1,5 +1,6 @@
 *
 !chat.mjs
+!claude-auth.mjs
 !codex.mjs
 !frames.mjs
 !journal.mjs

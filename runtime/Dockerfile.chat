@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 RUN npm install -g @anthropic-ai/claude-code@2.1.330 @openai/codex@0.169.0 && claude --version && codex --version \
     && npm cache clean --force && rm -rf /root/.npm /tmp/*
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
-COPY chat.mjs codex.mjs frames.mjs journal.mjs preview-errors.mjs retire.mjs workbench.mjs ./
+COPY chat.mjs claude-auth.mjs codex.mjs frames.mjs journal.mjs preview-errors.mjs retire.mjs workbench.mjs ./
 COPY bridge/stdio-ws-bridge.ts ./bridge/
 COPY template/package*.json ./chat-template/
 RUN npm ci --prefix chat-template --include=dev \

@@ -5,6 +5,7 @@ import { appendFile, cp, mkdir, open, readFile, readdir, stat, symlink, unlink, 
 import { pipeline } from "node:stream/promises";
 import { promisify, stripVTControlCharacters } from "node:util";
 
+import { claudeAccessOf, claudeAuthFailed, claudeRefused, tokenFingerprint } from "./claude-auth.mjs";
 import { openCodex } from "./codex.mjs";
 import { compactFrame } from "./frames.mjs";
 import { readJournal, repairJournal } from "./journal.mjs";
@@ -22,6 +23,8 @@ const journal = `${root}/events.jsonl`;
 const socketTokenFile = `${root}/bridge-token`;
 const terminalLog = `${root}/preview.log`;
 const exposedAppFile = `${root}/exposed-app.json`;
+const bridgeScript = process.env.DOABLE_BRIDGE_SCRIPT ?? "/opt/doable/bridge/stdio-ws-bridge.ts";
+const bridgePort = Number(process.env.DOABLE_BRIDGE_PORT ?? 4500);
 const startup = Date.now();
 console.info("[doable] runtime startup");
 const token = (process.env.CLAUDE_CODE_OAUTH_TOKEN ?? await readFile("/run/secrets/doable-claude-token", "utf8")).trim();
@@ -69,7 +72,17 @@ let githubToken;
 let bridgeGithubToken;
 let codexTurn;
 let codexAuth;
-const accessTokens = new Set();
+// The owner's Claude token the web supplied (in memory only), and the one the running Claude
+// process holds; neither set means the server token.
+let ownerClaudeToken;
+let bridgeClaudeToken;
+// The last owner token Claude refused, by digest, for the web to mark in Connections.
+let claudeRejected = null;
+// Claude prompts wait while this is set: until the web first says which token to use (after a
+// boot), and while the owner's token is refused (never retried on the server token).
+let claudeHold = "unknown";
+// Every credential the web handed over, redacted wherever the token is.
+const suppliedSecrets = new Set();
 let turnStatus = "not-started";
 let quotaRejected = false;
 const limitWindows = new Map();
@@ -187,7 +200,7 @@ async function receiveAttachment(request, item, file) {
   return new Response(null, { status: 204 });
 }
 function redact(text) {
-  for (const accessToken of accessTokens) text = text.replaceAll(accessToken, "[redacted]");
+  for (const secret of suppliedSecrets) text = text.replaceAll(secret, "[redacted]");
   return text.replaceAll(token, "[redacted]")
     .replaceAll(authority, "[redacted]")
     .replaceAll(socketToken, "[redacted]")
@@ -239,16 +252,17 @@ async function endTurn(outcome) {
 // after a turn ends for any reason, and after boot recovery. Nothing else drains the queue.
 async function sendQueued() {
   if (queued === null || active) {
-    codexHeldSince = undefined;
+    heldSince = undefined;
     return;
   }
-  // ChatGPT access lives in memory only, so after a restart a queued Codex prompt waits for the
-  // web to supply it again (it does when the event stream opens) rather than failing.
-  if (queuedChoice.agent === "codex" && !codexAuth) {
-    codexHeldSince ??= Date.now();
+  // Agent access lives in memory only, so after a restart a queued prompt waits for the web to
+  // supply it again (it does when the event stream opens) rather than failing; a Claude prompt
+  // also waits while the owner's token is refused.
+  if (heldAgent()) {
+    heldSince ??= Date.now();
     return;
   }
-  codexHeldSince = undefined;
+  heldSince = undefined;
   const next = queued;
   queued = null;
   await record("queue", null);
@@ -262,50 +276,75 @@ async function sendQueued() {
   }
 }
 
-// A held Codex prompt keeps the sandbox awake and unretirable, so it waits a bounded time: with
-// no access by then it fails visibly, like any queued prompt that could not start.
-let codexHeldSince;
-const codexHoldMs = Number(process.env.DOABLE_CODEX_QUEUE_HOLD_MS ?? 10 * 60_000);
-async function dropHeldCodexPrompt() {
-  if (queued === null || active || queuedChoice.agent !== "codex" || codexAuth) {
-    codexHeldSince = undefined;
+/** The agent whose access the queued prompt waits for, or null when it can be sent. */
+function heldAgent() {
+  if (queuedChoice.agent === "codex") return codexAuth ? null : "codex";
+  return claudeHold ? "claude" : null;
+}
+
+// A held prompt keeps the sandbox awake and unretirable, so it waits a bounded time: with no
+// access by then it fails visibly, like any queued prompt that could not start.
+let heldSince;
+const holdMs = Number(process.env.DOABLE_QUEUE_HOLD_MS ?? 10 * 60_000);
+const heldFailures = {
+  codex: "Could not send the queued message: reconnect Codex in Connections.",
+  claude: "Could not send the queued message: reconnect Claude Code in Connections.",
+};
+async function dropHeldPrompt() {
+  const agent = queued === null || active ? null : heldAgent();
+  if (!agent) {
+    heldSince = undefined;
     return;
   }
-  if (codexHeldSince === undefined || Date.now() - codexHeldSince < codexHoldMs) return;
+  if (heldSince === undefined || Date.now() - heldSince < holdMs) return;
+  // The web never said which Claude token to use after a boot: the server token it is.
+  if (agent === "claude" && claudeHold === "unknown") {
+    claudeHold = false;
+    await sendQueued();
+    return;
+  }
   const prompt = queued;
   queued = null;
-  codexHeldSince = undefined;
+  heldSince = undefined;
   await record("queue", null);
   await record("message", { prompt, model: queuedChoice.model, effort: queuedChoice.effort, attachments: queuedChoice.attachments });
-  const failure = { error: "Could not send the queued message: reconnect Codex in Connections." };
+  const failure = { error: heldFailures[agent] };
   await record("end", failure);
   finishTurn(failure);
 }
 setInterval(() => {
-  if (codexHeldSince === undefined || Date.now() - codexHeldSince < codexHoldMs) return;
-  void serial(dropHeldCodexPrompt).catch(() => console.error("Could not drop the held queued message"));
-}, Math.max(100, Math.min(codexHoldMs, 30_000))).unref();
+  if (heldSince === undefined || Date.now() - heldSince < holdMs) return;
+  void serial(dropHeldPrompt).catch(() => console.error("Could not drop the held queued message"));
+}, Math.max(100, Math.min(holdMs, 30_000))).unref();
+
+// Sockets of a Claude process this runtime replaced or stopped: their remaining frames say nothing
+// about the turn. A socket that merely closed still delivers the frames it already received.
+const retiredSockets = new WeakSet();
+async function stopClaude() {
+  if (socket) retiredSockets.add(socket);
+  socket = undefined;
+  if (!bridge) return;
+  const exited = new Promise((resolve) => bridge.once("exit", resolve));
+  bridge.kill();
+  await exited;
+}
 
 async function openClaude(choice) {
   // Only rotate between turns. The replacement resumes the persisted Claude session.
-  if (bridge && (bridgeGithubToken !== githubToken || !sameChoice(bridgeChoice, choice))) {
-    socket = undefined;
-    const exited = new Promise((resolve) => bridge.once("exit", resolve));
-    bridge.kill();
-    await exited;
-  }
+  if (bridge && (bridgeGithubToken !== githubToken || bridgeClaudeToken !== ownerClaudeToken ||
+      !sameChoice(bridgeChoice, choice))) await stopClaude();
   if (socket?.readyState === WebSocket.OPEN) return;
   const env = {
     HOME: process.env.HOME,
     PATH: process.env.PATH,
     CLAUDE_CONFIG_DIR: `${root}/claude`,
-    CLAUDE_CODE_OAUTH_TOKEN: token,
+    CLAUDE_CODE_OAUTH_TOKEN: ownerClaudeToken ?? token,
     ...(githubToken ? { GH_TOKEN: githubToken } : {}),
   };
   const sessionFile = `${root}/session`;
   const saved = await Bun.file(sessionFile).text().catch(() => null);
   const args = [
-    "bun", "/opt/doable/bridge/stdio-ws-bridge.ts", "--cwd", cwd,
+    "bun", bridgeScript, "--port", String(bridgePort), "--cwd", cwd,
     "--token-file", socketTokenFile, "--harness", "claude", "--",
     "--permission-mode", "bypassPermissions",
     "--append-system-prompt", instructions,
@@ -318,13 +357,14 @@ async function openClaude(choice) {
   ];
   if (!bridge) {
     bridgeGithubToken = githubToken;
+    bridgeClaudeToken = ownerClaudeToken;
     bridgeChoice = choice;
     bridge = spawn(args[0], args.slice(1), { env, stdio: "ignore" });
     bridge.once("error", () => { bridge = undefined; });
     bridge.once("exit", () => { bridge = undefined; });
   }
   for (let i = 0; i < 40; i++) {
-    const ws = new WebSocket("ws://127.0.0.1:4500", { headers: { Authorization: `Bearer ${socketToken}` } });
+    const ws = new WebSocket(`ws://127.0.0.1:${bridgePort}`, { headers: { Authorization: `Bearer ${socketToken}` } });
     const ready = await new Promise((resolve) => {
       ws.addEventListener("open", () => resolve(true), { once: true });
       ws.addEventListener("error", () => resolve(false), { once: true });
@@ -333,6 +373,7 @@ async function openClaude(choice) {
     socket = ws;
     ws.addEventListener("message", ({ data }) => {
       void serial(async () => {
+        if (retiredSockets.has(ws)) return;
         const line = String(data);
         const frame = compactFrame(JSON.parse(line), Buffer.byteLength(line));
         if (!frame) return;
@@ -342,6 +383,16 @@ async function openClaude(choice) {
         if (frame.type.startsWith("doable.")) return;
         await record("frame", frame);
         observeLimit(frame);
+        // Claude refused the owner's token. Its CLI would retry for minutes; end the turn now,
+        // and never retry it on the server token.
+        if (active && bridgeClaudeToken && claudeAuthFailed(frame)) {
+          claudeRejected = { fingerprint: tokenFingerprint(bridgeClaudeToken), at: new Date().toISOString() };
+          // A prompt queued behind this turn waits for a new token instead of being spent.
+          claudeHold = "rejected";
+          await stopClaude();
+          await endTurn({ failed: true, error: claudeRefused });
+          return;
+        }
         if (frame.type === "result") {
           const stopped = ["aborted_streaming", "aborted_tools"].includes(frame.terminal_reason);
           const failed = frame.is_error === true;
@@ -658,8 +709,23 @@ function codexAccessOf(value) {
   return { accessToken, chatgptAccountId };
 }
 function acceptCodexAccess(access) {
-  accessTokens.add(access.accessToken);
+  suppliedSecrets.add(access.accessToken);
   codexAuth = access;
+}
+// Applies from the next Claude turn; a running turn keeps the token it started with. The web
+// says `rejected` while Connections shows the token refused. The refused token itself (supplied
+// before the web marked it) keeps the hold unless it was pasted again after the refusal.
+function acceptClaudeAccess(access) {
+  if (access.rejected) {
+    claudeHold = "rejected";
+    return;
+  }
+  if (access.token) suppliedSecrets.add(access.token);
+  ownerClaudeToken = access.token ?? undefined;
+  const refusedAgain = access.token && claudeRejected &&
+    tokenFingerprint(access.token) === claudeRejected.fingerprint &&
+    !(Date.parse(access.since) > Date.parse(claudeRejected.at));
+  claudeHold = refusedAgain ? "rejected" : false;
 }
 
 const runtimeServer = Bun.serve({
@@ -724,6 +790,18 @@ const runtimeServer = Bun.serve({
         return new Response(null, { status: 204 });
       });
     }
+    // The owner's Claude token (or null for the server token), handed over when a Claude
+    // thread's event stream opens; a send carries it too.
+    if (url.pathname === "/claude-auth" && request.method === "POST") {
+      const access = claudeAccessOf(input);
+      if (!access) return new Response(null, { status: 400 });
+      return serial(async () => {
+        if (retiring) return new Response(null, { status: 503 });
+        acceptClaudeAccess(access);
+        await sendQueued();
+        return new Response(null, { status: 204 });
+      });
+    }
     if (url.pathname === "/status" && request.method === "GET") {
       const [head, origin] = await Promise.all([
         runGit({}, ["rev-parse", "--verify", "HEAD"]).then(({ stdout }) => stdout.trim()).catch(() => null),
@@ -745,6 +823,7 @@ const runtimeServer = Bun.serve({
         viewers: listeners.size,
         journalIdleMs: Date.now() - lastRecordAt,
         previewIdleMs: lastPreviewLease ? Date.now() - lastPreviewLease : null,
+        claudeRejected,
       });
     }
     if (url.pathname === "/events" && request.method === "GET") {
@@ -818,24 +897,35 @@ const runtimeServer = Bun.serve({
         }
       } else if (input?.action === "remove" && queued !== null) {
         queued = null;
-        codexHeldSince = undefined;
+        heldSince = undefined;
         await record("queue", null);
       } else if (["send", "edit"].includes(input?.action) && typeof input.prompt === "string" && (input.prompt.trim() || input.attachmentText) && Buffer.byteLength(input.prompt) <= 16_000) {
-        if (input.action === "edit" ? queued === null : queued !== null) return new Response(null, { status: 409 });
         const choice = choiceOf(input);
         if ((input.model !== undefined && !choice.model) || (input.effort !== undefined && !choice.effort)) {
           return new Response(null, { status: 400 });
         }
-        if (choice.agent === "codex") {
-          const access = codexAccessOf(input.codex);
-          if (!access) return new Response(null, { status: 400 });
-          acceptCodexAccess(access);
-        }
-        if (active || input.action === "edit") {
+        const codex = choice.agent === "codex" ? codexAccessOf(input.codex) : undefined;
+        const claude = choice.agent !== "codex" && input.claude !== undefined
+          ? claudeAccessOf(input.claude === null ? { token: null } : input.claude)
+          : undefined;
+        if (codex === null || claude === null) return new Response(null, { status: 400 });
+        if (codex) acceptCodexAccess(codex);
+        if (claude) acceptClaudeAccess(claude);
+        // An older web never says which Claude token to use; its send settles it as the current
+        // one, so neither a boot-restored prompt nor later ones wait for an answer that won't come.
+        else if (choice.agent !== "codex" && claudeHold === "unknown") claudeHold = false;
+        // The access a send carries may release a held prompt: it goes first, and this send
+        // queues behind it. An edit replaces the held prompt instead.
+        if (input.action === "send" && queued !== null && !active) await sendQueued();
+        if (input.action === "edit" ? queued === null : queued !== null) return new Response(null, { status: 409 });
+        // A Claude prompt that cannot go yet (a refused token) waits in the queue, visibly. A
+        // send that never said which token (an older web) runs on the current one.
+        const held = choice.agent !== "codex" && claudeHold === "rejected";
+        if (active || input.action === "edit" || held) {
           queued = input.prompt.trim();
           queuedChoice = choice;
           await record("queue", queued, choice);
-          // An edit while idle (a prompt that waited for Codex access) goes now.
+          // An edit while idle (a prompt that waited for agent access) goes now, if it can.
           await sendQueued();
         } else await sendMessage(input.prompt.trim(), choice);
       } else return new Response(null, { status: 400 });

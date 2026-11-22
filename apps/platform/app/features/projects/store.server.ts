@@ -215,22 +215,29 @@ export async function writeProjectStatus(
   );
 }
 
-export async function readCodexSecret(ownerId: string) {
+/** Owner-scoped connection credentials share the projects table; they are never projects. */
+export type ConnectionKind = "codex" | "claude";
+
+export async function readConnectionSecret(ownerId: string, kind: ConnectionKind) {
   const { Item } = await db.send(
     new GetCommand({
       TableName: projectsTable,
-      Key: { ownerId: ownerIdSchema.parse(ownerId), id: "connection:codex" },
+      Key: { ownerId: ownerIdSchema.parse(ownerId), id: `connection:${kind}` },
       ConsistentRead: true,
     }),
   );
   return Item ? z.string().parse(Item.ciphertext) : null;
 }
 
-export async function writeCodexSecret(ownerId: string, ciphertext: string) {
+export async function writeConnectionSecret(
+  ownerId: string,
+  kind: ConnectionKind,
+  ciphertext: string,
+) {
   await db.send(
     new PutCommand({
       TableName: projectsTable,
-      Item: { ownerId: ownerIdSchema.parse(ownerId), id: "connection:codex", ciphertext },
+      Item: { ownerId: ownerIdSchema.parse(ownerId), id: `connection:${kind}`, ciphertext },
     }),
   );
 }

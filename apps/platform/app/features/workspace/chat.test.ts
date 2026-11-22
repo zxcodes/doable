@@ -116,6 +116,13 @@ test("a 409 the relay names shows its own words; a bare one is a changed convers
     connect: true,
   });
 
+  answer(
+    new Response("Claude refused your token. Reconnect Claude Code in Connections.", {
+      status: 409,
+    }),
+  );
+  expect(await refusal("p")).toMatchObject({ refused: true, connect: true });
+
   answer(new Response("This app was archived.", { status: 409 }));
   expect(await refusal("p")).toMatchObject({ message: "This app was archived.", connect: false });
 

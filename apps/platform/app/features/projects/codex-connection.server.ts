@@ -1,6 +1,4 @@
 import "@tanstack/react-start/server-only";
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
-
 import { CODEX_CHATGPT_VERIFICATION_URI } from "../connections/codex-connection";
 import {
   CodexRefreshRejectedError,
@@ -10,7 +8,11 @@ import {
   refreshCodexSubscriptionCredential,
   startCodexDeviceAuthorization,
 } from "./codex-oauth.server";
-import { readCodexSecret, writeCodexSecret } from "./store.server";
+import {
+  clearConnectionSecret,
+  loadConnectionSecret,
+  saveConnectionSecret,
+} from "./connection-secret.server";
 
 type Credential = ReturnType<typeof CodexSubscriptionCredentialSchema.parse>;
 type Pending = Awaited<ReturnType<typeof startCodexDeviceAuthorization>>;
@@ -31,36 +33,13 @@ function serial<T>(owner: string, run: () => Promise<T>): Promise<T> {
   });
 }
 
-function key(owner: string) {
-  const secret = process.env.BETTER_AUTH_SECRET;
-  if (!secret || secret.length < 32) throw new Error("Missing credential encryption key");
-  return createHmac("sha256", secret).update(`doable:codex:credential:v1:${owner}`).digest();
-}
-
-async function save(owner: string, credential: Credential) {
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key(owner), nonce);
-  const encrypted = Buffer.concat([
-    cipher.update(JSON.stringify(credential), "utf8"),
-    cipher.final(),
-  ]);
-  await writeCodexSecret(
-    owner,
-    Buffer.concat([nonce, cipher.getAuthTag(), encrypted]).toString("base64url"),
-  );
+function save(owner: string, credential: Credential) {
+  return saveConnectionSecret(owner, "codex", JSON.stringify(credential));
 }
 
 async function load(owner: string) {
-  const value = await readCodexSecret(owner);
-  if (!value) return null;
-  const bytes = Buffer.from(value, "base64url");
-  const decipher = createDecipheriv("aes-256-gcm", key(owner), bytes.subarray(0, 12));
-  decipher.setAuthTag(bytes.subarray(12, 28));
-  return CodexSubscriptionCredentialSchema.parse(
-    JSON.parse(
-      Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8"),
-    ),
-  );
+  const value = await loadConnectionSecret(owner, "codex");
+  return value === null ? null : CodexSubscriptionCredentialSchema.parse(JSON.parse(value));
 }
 
 export async function codexConnected(owner: string) {
@@ -110,7 +89,7 @@ export function pollCodexConnection(owner: string) {
 export function disconnectCodex(owner: string) {
   return serial(owner, async () => {
     challenges.delete(owner);
-    await writeCodexSecret(owner, "");
+    await clearConnectionSecret(owner, "codex");
   });
 }
 
@@ -151,7 +130,7 @@ export function readCodexAccess(owner: string) {
         }
         if (stored) {
           challenges.delete(owner);
-          await writeCodexSecret(owner, "");
+          await clearConnectionSecret(owner, "codex");
         }
         throw new CodexReconnectError();
       }

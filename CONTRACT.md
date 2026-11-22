@@ -23,7 +23,10 @@ On Fargate the sidebar list reads every running sandbox from one ECS
 that listing fails, the poll shows each saved status without looking projects
 up one by one.
 The same table holds one encrypted `connection:codex` row per owner for the
-Codex credential; it is never a project.
+Codex credential and one `connection:claude` row for the owner's Claude setup
+token; neither is a project. Both are AES-256-GCM under a key derived per owner
+and per connection from `BETTER_AUTH_SECRET`; an empty value is a removed
+connection.
 
 Thread creation fixes `agent` to `claude` or `codex`. Rows without an agent use
 Claude. The chat relay trusts the persisted value, never an agent supplied in a
@@ -150,8 +153,9 @@ Locally, runtime and preview ports bind to loopback on the host. Doable uses
 not receive app cookies. Except for `/ping` and `/mcp` (its own token), runtime
 endpoints require the server-only bearer. Do not expose the runtime or give
 another user access: full-access tools can read the Claude subscription
-credential (mounted locally, a task secret on Fargate) and any GitHub token
-provided to their sandbox. Move credentials outside tool execution before
+credential (mounted locally, a task secret on Fargate), the owner's own Claude
+token in the Claude process's environment, and any GitHub token provided to
+their sandbox. Move credentials outside tool execution before
 adding anyone else.
 
 ## Chat and status
@@ -251,6 +255,58 @@ adding anyone else.
   answers with a newer access token the web has supplied since, or an error;
   the sandbox never holds a refresh token. The journal contains translated
   display frames, never account RPC frames.
+- `GET /api/claude` returns `{ status: "connected" | "rejected" |
+  "not-connected" }` for the allowlisted owner. Same-origin JSON `POST` accepts
+  `{ action: "connect", token }` and `{ action: "remove" }` and answers the new
+  `{ status }`. Connect checks the token's shape only, as Doable does for a
+  Claude subscription (`sk-ant-oat01-` and at least 27 more of `[A-Za-z0-9_-]`,
+  at most 4096 characters, surrounding whitespace trimmed); anything else
+  answers 400 `{ error: "That isn't a Claude setup token. Run claude setup-token
+  and paste what it prints." }` and stores nothing. The token is stored
+  encrypted (above) and never returned, logged or sent to the browser; saving
+  it again clears a rejection. Remove clears it.
+- A Claude turn uses the owner's token when Claude Code is connected, else the
+  server token the sandbox started with (so apps keep working without a
+  connection). The sandbox keeps the owner's token in memory only. The relay
+  tells it which to use with private `POST /claude-auth`: `{ token, since }`
+  (the owner's token and when it was saved), `{ token: null }` (not connected:
+  the server token) or `{ rejected: true }` (the stored token was refused). It
+  posts this when a Claude thread's event stream opens and, after a Connect or
+  Remove in Connections, to each of the owner's running Claude sandboxes it can
+  find without starting one (every running one on Fargate, from one ECS
+  listing; locally the ones it used in the last ten seconds). Both are best
+  effort with the same retries as `/codex-auth` (0, 2, 8 and 30 s). A send or
+  edit carries `claude: { token, since } | null` to `/messages`. A malformed
+  value answers 400. The runtime applies the token as `CLAUDE_CODE_OAUTH_TOKEN`
+  of the next Claude process (it restarts Claude between turns when the token
+  changes); a running turn keeps the token it started with, also after Remove.
+  The token is redacted from the journal, `/terminal` and preview-error tails
+  like the server token.
+- Claude prompts wait in the queue (visibly, as a queued prompt) while the
+  runtime may not send them. A prompt restored at boot waits until the web
+  first says which token to use; if nothing does within ten minutes it goes on
+  the server token. While the owner's token is refused every Claude prompt
+  waits, and one still held ten minutes after it was due fails visibly, as a
+  held Codex prompt does, with "Could not send the queued message: reconnect
+  Claude Code in Connections." A direct send that carries no `claude` field (an
+  older web) runs at once on the current token. Any `/claude-auth` or send that
+  releases the hold sends the queued prompt first; that send then queues
+  behind it instead of answering 409.
+- When Claude Code refuses the owner's token during a turn (a frame with
+  `error: "authentication_failed"`, or a result with `api_error_status: 401`),
+  the runtime stops that Claude process at once instead of letting it retry,
+  ends the turn with `{ failed: true, error: "Claude refused your token.
+  Reconnect Claude Code in Connections." }`, never retries it on the server
+  token, holds any prompt queued behind it, and reports `claudeRejected: {
+  fingerprint, at }` (the token's SHA-256 hex and when) in `GET /status`. The
+  same token supplied again keeps the hold unless its `since` is after the
+  refusal (pasted again); another token or `{ token: null }` (Remove) releases
+  it. When the web reads a status (the thread re-reads it after every turn)
+  whose fingerprint matches the stored token and whose time is not before it
+  was saved, it marks the connection `rejected`. A Claude send or edit then
+  answers 409 with that sentence without touching the sandbox, and sandboxes
+  are told `{ rejected: true }`, until the owner pastes a token again or
+  removes the connection.
 - `POST /api/composer/uploads` accepts same-origin raw file bytes before a
   project exists. Send `content-type`, URI-encoded `x-doable-file-name` and
   `x-doable-file-size`. The web stores uploads under an authenticated owner’s
@@ -281,8 +337,9 @@ adding anyone else.
   Creating a public repository, committing, and pushing are agent tool calls,
   not automatic web or runtime side effects.
 - Private `GET /status` returns `{ status, limit, repository, head, active,
-  queued, empty, idleMs, viewers, journalIdleMs, previewIdleMs }`. The last
-  seven are for
+  queued, empty, idleMs, viewers, journalIdleMs, previewIdleMs, claudeRejected }`
+  (`claudeRejected` is null or the last refused owner token, above). Of the
+  others, the last seven are for
   admission: `active` (a turn is running), `queued` (a prompt waits), `empty`
   (the journal has no records), `idleMs` (since the last chat use), `viewers`
   (open event streams), `journalIdleMs` (since the last journal record or

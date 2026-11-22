@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as AuthenticatedWorkspaceRouteImport } from './routes/_authenticated/_workspace'
+import { Route as ApiClaudeRouteImport } from './routes/api.claude'
 import { Route as ApiCodexRouteImport } from './routes/api.codex'
 import { Route as ApiModelsRouteImport } from './routes/api.models'
 import { Route as AuthenticatedWorkspaceIndexRouteImport } from './routes/_authenticated/_workspace/index'
@@ -37,6 +38,11 @@ const SignInRoute = SignInRouteImport.update({
 const AuthenticatedWorkspaceRoute = AuthenticatedWorkspaceRouteImport.update({
   id: '/_workspace',
   getParentRoute: () => AuthenticatedRoute,
+} as any)
+const ApiClaudeRoute = ApiClaudeRouteImport.update({
+  id: '/api/claude',
+  path: '/api/claude',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiCodexRoute = ApiCodexRouteImport.update({
   id: '/api/codex',
@@ -109,6 +115,7 @@ const ApiProjectsProjectIdWorkbenchRoute =
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedWorkspaceIndexRoute
   '/sign-in': typeof SignInRoute
+  '/api/claude': typeof ApiClaudeRoute
   '/api/codex': typeof ApiCodexRoute
   '/api/models': typeof ApiModelsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -124,6 +131,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof AuthenticatedWorkspaceIndexRoute
   '/sign-in': typeof SignInRoute
+  '/api/claude': typeof ApiClaudeRoute
   '/api/codex': typeof ApiCodexRoute
   '/api/models': typeof ApiModelsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -141,6 +149,7 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/_authenticated/_workspace': typeof AuthenticatedWorkspaceRouteWithChildren
+  '/api/claude': typeof ApiClaudeRoute
   '/api/codex': typeof ApiCodexRoute
   '/api/models': typeof ApiModelsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -159,6 +168,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/sign-in'
+    | '/api/claude'
     | '/api/codex'
     | '/api/models'
     | '/api/auth/$'
@@ -174,6 +184,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/sign-in'
+    | '/api/claude'
     | '/api/codex'
     | '/api/models'
     | '/api/auth/$'
@@ -190,6 +201,7 @@ export interface FileRouteTypes {
     | '/_authenticated'
     | '/sign-in'
     | '/_authenticated/_workspace'
+    | '/api/claude'
     | '/api/codex'
     | '/api/models'
     | '/api/auth/$'
@@ -207,6 +219,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AuthenticatedRoute: typeof AuthenticatedRouteWithChildren
   SignInRoute: typeof SignInRoute
+  ApiClaudeRoute: typeof ApiClaudeRoute
   ApiCodexRoute: typeof ApiCodexRoute
   ApiModelsRoute: typeof ApiModelsRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
@@ -239,6 +252,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof AuthenticatedWorkspaceRouteImport
       parentRoute: typeof AuthenticatedRoute
+    }
+    '/api/claude': {
+      id: '/api/claude'
+      path: '/api/claude'
+      fullPath: '/api/claude'
+      preLoaderRoute: typeof ApiClaudeRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/codex': {
       id: '/api/codex'
@@ -373,6 +393,7 @@ const ApiComposerUploadsRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRoute: AuthenticatedRouteWithChildren,
   SignInRoute: SignInRoute,
+  ApiClaudeRoute: ApiClaudeRoute,
   ApiCodexRoute: ApiCodexRoute,
   ApiModelsRoute: ApiModelsRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
