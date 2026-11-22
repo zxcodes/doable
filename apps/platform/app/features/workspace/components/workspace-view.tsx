@@ -1,7 +1,14 @@
 import { BubbleChatIcon, GlobeIcon, PanelRightIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
@@ -114,6 +121,10 @@ type WorkspaceViewProps = {
   submitting?: boolean;
   onEdit?: (prompt: string, onSuccess: () => void) => void;
   onRemove?: () => void;
+  /** The new-app page's Voice mode switch, top right of the content. */
+  voiceSwitch?: ReactNode;
+  /** Voice mode, in place of the hero and its composer. */
+  voice?: ReactNode;
 };
 
 function ThreadTranscript({
@@ -274,9 +285,19 @@ function NewAppView(props: WorkspaceViewProps) {
     });
   }
   return (
-    <section aria-label="New app" className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <section aria-label="New app" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <AppHeader />
-      {props.delivery ? (
+      {props.voiceSwitch ? (
+        <div className="absolute top-0 right-0 z-10 flex h-(--header-height) items-center px-3.5">
+          {props.voiceSwitch}
+        </div>
+      ) : null}
+      {props.voice ? (
+        <>
+          <h1 className="sr-only">New app</h1>
+          {props.voice}
+        </>
+      ) : props.delivery ? (
         <>
           <ThreadTranscript {...props} onEditMessage={restoreDraft} />
           {composer}

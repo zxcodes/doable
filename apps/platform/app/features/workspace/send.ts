@@ -71,9 +71,12 @@ export function useSendPrompt() {
       from,
       warmId,
       agent = "claude",
+      voice = false,
     }: Omit<z.infer<typeof opening>, "projectId"> & {
       warmId?: string;
       agent?: ProjectView["agent"];
+      /** Started in voice mode: the app opens in voice mode too. */
+      voice?: boolean;
     }) => {
       const title = openingTitle(submission);
       const data = { title, warmId, agent };
@@ -83,7 +86,11 @@ export function useSendPrompt() {
       seedNewProject(queryClient, { id: projectId, title, status: "starting", agent });
       deliver.mutate({ projectId, submission, from });
       if (router.state.location.pathname === "/") {
-        await router.navigate({ to: "/p/$projectId", params: { projectId } });
+        await router.navigate({
+          to: "/p/$projectId",
+          params: { projectId },
+          search: voice ? { voice } : {},
+        });
       }
     },
   });
@@ -105,7 +112,13 @@ export function useStartRace() {
       from,
       warmId,
       choice,
-    }: Omit<z.infer<typeof opening>, "projectId"> & { warmId?: string; choice: RaceChoice }) => {
+      voice = false,
+    }: Omit<z.infer<typeof opening>, "projectId"> & {
+      warmId?: string;
+      choice: RaceChoice;
+      /** Started in voice mode: the race opens in voice mode too. */
+      voice?: boolean;
+    }) => {
       const title = openingTitle(submission);
       const race = await createWorkspaceRace({ data: { title, warmId } });
       if ("error" in race) throw new Error(race.error);
@@ -128,7 +141,11 @@ export function useStartRace() {
         });
       }
       if (router.state.location.pathname === "/") {
-        await router.navigate({ to: "/race/$raceId", params: { raceId: race.id } });
+        await router.navigate({
+          to: "/race/$raceId",
+          params: { raceId: race.id },
+          search: voice ? { voice } : {},
+        });
       }
     },
   });

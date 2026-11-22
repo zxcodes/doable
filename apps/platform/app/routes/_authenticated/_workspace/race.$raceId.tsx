@@ -1,17 +1,22 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, notFound, useRouter } from "@tanstack/react-router";
+import { createFileRoute, Link, notFound, useRouter, useSearch } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { z } from "zod";
 
-import { RaceSkeleton } from "@/components/route-skeletons";
+import { RaceSkeleton, VoiceSkeleton } from "@/components/route-skeletons";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
+import { useVoicePreference, VOICE_MODE_KEY } from "@/features/voice/voice-session";
 import { AppHeader } from "@/features/workspace/components/app-header";
-import { RaceView } from "@/features/workspace/components/race-view";
+import { RaceView, RaceVoiceView } from "@/features/workspace/components/race-view";
 import { projectQueryOptions, raceQueryOptions } from "@/features/workspace/queries";
 import { raceSides } from "@/features/workspace/race";
 
+/** `?voice=true` shows the race as voice mode's one screen instead of the lanes. */
+const raceSearch = z.object({ voice: z.boolean().optional().catch(undefined) });
+
 export const Route = createFileRoute("/_authenticated/_workspace/race/$raceId")({
+  validateSearch: raceSearch,
   loader: async ({ context, params }) => {
     // A malformed id is a missing race, not a failed load.
     if (!z.uuid().safeParse(params.raceId).success) throw notFound();
@@ -22,7 +27,7 @@ export const Route = createFileRoute("/_authenticated/_workspace/race/$raceId")(
     );
   },
   component: RacePage,
-  pendingComponent: RaceSkeleton,
+  pendingComponent: RacePending,
   errorComponent: RaceLoadError,
   notFoundComponent: RaceMissing,
 });
@@ -74,9 +79,29 @@ function RaceMissing() {
   );
 }
 
+function RacePending() {
+  const voice = useSearch({ strict: false, select: (search) => search.voice === true });
+  return voice ? <VoiceSkeleton /> : <RaceSkeleton />;
+}
+
 function RacePage() {
   const { raceId } = Route.useParams();
+  const { voice } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const [, setVoiceMode] = useVoicePreference(VOICE_MODE_KEY);
   const { data: race } = useSuspenseQuery(raceQueryOptions(raceId));
   if (!race) throw notFound();
-  return <RaceView key={raceId} race={race} />;
+  if (!voice) return <RaceView key={raceId} race={race} />;
+  const leave = () => void navigate({ search: (search) => ({ ...search, voice: undefined }) });
+  return (
+    <RaceVoiceView
+      key={raceId}
+      race={race}
+      onEnd={() => {
+        setVoiceMode(false);
+        leave();
+      }}
+      onTypeInstead={leave}
+    />
+  );
 }

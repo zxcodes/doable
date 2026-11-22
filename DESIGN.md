@@ -492,8 +492,8 @@ and device persist per app for the session.
 
 ### Voice
 
-`VoiceOrb` (`features/voice/components/voice-orb.tsx`) is reserved for voice mode and is not
-mounted yet; dictation keeps the composer's plain mic. It is the one exception to "no glows":
+`VoiceOrb` (`features/voice/components/voice-orb.tsx`) is voice mode's orb; dictation keeps the
+composer's plain mic. It is the one exception to "no glows":
 a WebGL flame sphere with no shell, ported from the approved mock, as `Button variant="orb"`
 (round, no fill; hover brightens the orb). No card or container around it.
 
@@ -515,6 +515,56 @@ a WebGL flame sphere with no shell, ported from the approved mock, as `Button va
 - **Hands-free stop** (`voice-activity.ts`): speech is 250ms over max(0.14, noise floor + 0.1)
   loudness; recording stops after 1.3s of silence once speech was heard, ends as "no speech" when
   nothing is said for 8s, and stops at the recorder's 119s limit.
+
+### Voice mode
+
+Half duplex, from the approved mock (`.amp/mocks/doable-voice-mode.html`): speech-to-text is the
+dictation endpoint, the builder is the app's own agent through the normal send, queue and stream.
+
+- **Entry:** a "Voice mode" `Switch` top right of the new-app page, shown only when dictation is
+  configured and the browser can record, off by default and kept in this browser
+  (`doable-voice-mode`). On, the hero and composer give way to the free-floating orb. The first
+  sentence creates the app with the picker's agent and model (Both starts a race) and opens it
+  with `?voice=true`; `/p/$projectId?voice=true` and `/race/$raceId?voice=true` render voice mode
+  in place of the transcript or lanes from the same queries and stream, under the app header.
+  "End voice mode" drops the param and turns the switch off; "Type instead" only drops the param
+  (on the new-app page both turn it off).
+- **Layout:** the hero orb, one `text-xs` muted headline under it (`aria-live`), the caption
+  stream (168px, 152px on phones, max 600px wide), then Try again or Stop when they apply beside
+  the outline "End voice mode", then "Read replies aloud" (`Switch`) and the "Type instead" link.
+- **Loop:** listening (the orb follows a `VoiceMeter` on the recorder's stream; "Listening", no
+  partial words), hands-free stop after silence, transcribing ("Got it", the orb's spin), the
+  sentence fades in as the owner's line and goes out as a normal message (the orb's Sending ring),
+  then building in the agent's colours ("Claude is working", shimmering; the agent's name while
+  reply text streams). When the turn ends it listens again. It never listens while a message is
+  in flight or failed, a turn runs, the sandbox starts, the stream is down or a reply is read
+  aloud. A page opened straight into voice mode says "Tap the orb to start" until a gesture lets
+  audio run.
+- **Captions:** the two newest exchanges, newest last: the owner's sentence (`text-sm`), reply
+  text (`text-lg font-medium`, word by word as it streams, Markdown flattened to plain words),
+  each tool step as one quiet `text-ui` row (the step's icon and verb + mono target, shimmering
+  while it runs, a tick once done), "Stopped" / "Turn failed" / "Provider limit reached", and
+  "Queued “…”" while a prompt waits. At most six lines; older lines fade (0.5, 0.26, 0.12; the
+  owner's lines turn muted first) and, once the space is full, glide up under a top fade. A race
+  labels each line Claude or Codex and interleaves both by time. Delivery failures sit under the
+  owner's line with the transcript's own note, Retry and Discard.
+- **Controls:** tapping the orb or Space (outside a field or control) pauses or resumes; paused
+  shows the idle orb and "Paused. Tap the orb to resume". Stop appears only while a turn runs and
+  uses the normal interrupt. Failures never pass silently: "I didn't catch that" (no speech in
+  8s, or an empty transcript), "The microphone is blocked. Allow it for this site, or type
+  instead.", "Couldn't write that down", each with a primary Try again; the orb flickers red for
+  the last two.
+- **Preview card:** once the agent exposed an app and its preview answers, a 216px card floats
+  right of the orb (a race puts Claude's left): a live, scaled, inert iframe of the running
+  preview, a success dot, the app name and "Tap to open". Phones show it as a bottom row. Tapping
+  it opens the real preview (`LivePreview`) in the `workspace` dialog, or an 88% bottom sheet on
+  phones. A short spoken request ("show me the app", "open the preview") opens it instead of
+  sending; with no exposed app it goes to the agent.
+- **Read replies aloud:** off by default, kept in this browser. The browser's own speech reads
+  only each turn's final reply (not steps, not replayed history; a race prefixes the agent's
+  name). Stop, pause, End, Type instead and turning it off cancel it; listening waits until it
+  ends so the microphone never hears the speaker.
+- Reduced motion drops the line and word animations; the orb follows its own reduced path.
 
 ### Toasts
 

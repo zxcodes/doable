@@ -35,6 +35,8 @@ import { StatusMark } from "@/components/ui/status-mark";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { settleWorkspaceRace } from "@/features/projects/projects.functions";
+import { VoiceModeView } from "@/features/voice/components/voice-mode-view";
+import { latestExposedApp } from "@/features/voice/voice-mode";
 import { cn } from "@/lib/utils";
 
 import {
@@ -686,6 +688,84 @@ export function RaceView({ race }: { race: RaceView }) {
               }
             : undefined
         }
+      />
+    </section>
+  );
+}
+
+/**
+ * Voice mode on a race (DESIGN.md "Voice"): both sides' journals feed one caption stream, each
+ * line labelled Claude or Codex, and every sentence goes to both, each with its own model.
+ */
+export function RaceVoiceView({
+  race,
+  onEnd,
+  onTypeInstead,
+}: {
+  race: RaceView;
+  onEnd: () => void;
+  onTypeInstead: () => void;
+}) {
+  const claude = useRaceLane(race.claude);
+  const codex = useRaceLane(race.codex);
+  const { project: claudeProject } = claude;
+  const { project: codexProject } = codex;
+  if (!claudeProject || !codexProject) throw notFound();
+  const claudeLane: Lane = { ...claude, project: claudeProject };
+  const codexLane: Lane = { ...codex, project: codexProject };
+  const lanes = [claudeLane, codexLane];
+  const statusOf = (lane: Lane) =>
+    lane.starting ? "starting" : laneStatus(lane.latest, lane.project);
+  const running = lanes.filter((lane) => lane.running);
+  const connected = lanes.every((lane) => lane.chat.connection === "connected");
+  const deliveries = lanes.flatMap((lane) => {
+    const delivery = laneDelivery(lane);
+    return delivery ? [{ agent: lane.project.agent, delivery }] : [];
+  });
+  const previews = lanes.flatMap((lane) => {
+    const exposed = latestExposedApp(lane.turns);
+    return exposed
+      ? [{ projectId: lane.projectId, title: exposed.title, agent: lane.project.agent }]
+      : [];
+  });
+  return (
+    <section aria-label="Race" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <AppHeader
+        title={race.title}
+        mark={<RaceStatusRings claude={statusOf(claudeLane)} codex={statusOf(codexLane)} />}
+        subtitle="Claude vs Codex"
+      >
+        <RaceMenu race={race} />
+      </AppHeader>
+      <VoiceModeView
+        agent="both"
+        lanes={lanes.map((lane) => ({
+          agent: lane.project.agent,
+          turns: lane.turns,
+          queued: lane.chat.queued ?? null,
+        }))}
+        deliveries={deliveries}
+        connected={connected}
+        starting={lanes.some((lane) => lane.starting && !lane.first?.error)}
+        previews={previews}
+        stopping={lanes.some(laneStopping)}
+        onSend={
+          lanes.every((lane) => lane.canAct)
+            ? (prompt) => {
+                for (const lane of lanes)
+                  lane.chat.action.mutate({ action: "send", prompt, ...lane.choice });
+              }
+            : undefined
+        }
+        onStop={
+          running.length && connected
+            ? () => {
+                for (const lane of running) lane.chat.action.mutate({ action: "stop" });
+              }
+            : undefined
+        }
+        onEnd={onEnd}
+        onTypeInstead={onTypeInstead}
       />
     </section>
   );

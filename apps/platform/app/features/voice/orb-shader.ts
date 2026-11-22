@@ -1,6 +1,6 @@
 // The voice orb's fragment shader, ported from the approved mock (.amp/mocks/doable-orb.html).
 // A ray-marched flame volume inside a sphere with no shell, a glow bleeding into the page, and an
-// optional progress ring. Dark pages get pure additive light; light pages get the flames laid
+// optional progress ring. Dark pages get additive-looking light (alpha is its brightest channel); light pages get the flames laid
 // over a soft glow in the page's ink.
 export const ORB_VERTEX = "attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }";
 
@@ -148,7 +148,7 @@ void main() {
   float gr = r / R;
   vec3 g = (uGlow * 0.34 * exp(-gr * gr * 1.7) + uGlowTail * 0.13 * exp(-gr * gr * 0.62)) * (0.05 + 0.30 * E + 0.75 * E * E) * edgeFade;
 
-  // dark page: pure additive light (premultiplied rgb, zero alpha)
+  // dark page: additive-looking light with alpha = its brightest channel (valid premultiplied output; zero alpha vanishes in some compositors)
   vec3 dRgb = fl + g + sheen + (n01 - 0.5) / 255.0;
 
   // light page: saturated flames laid over the page by their own density and a tinted halo, over a soft
@@ -172,7 +172,9 @@ void main() {
   lA = lA + ia * (1.0 - lA);
 
   vec3 oRgb = mix(max(dRgb, 0.0), lRgb, uLight);
-  float oA = mix(0.0, lA, uLight);
+  vec3 dC = clamp(dRgb, 0.0, 1.0);
+  float dA = max(dC.r, max(dC.g, dC.b));
+  float oA = mix(dA, lA, uLight);
 
   if (uRing > 0.002) {
     float rr = R + 0.055;

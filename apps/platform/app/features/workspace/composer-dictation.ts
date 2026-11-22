@@ -1,5 +1,5 @@
 import { fetchServerSentEvents, useTranscription } from "@tanstack/ai-react";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
 
@@ -28,8 +28,9 @@ function createTranscriptionConnection() {
   };
 }
 
-export function useComposerDictation(onError: (message: string) => void) {
-  const config = useQuery({
+/** Whether the server has a speech-to-text key; the mic and voice mode show only when it does. */
+export const dictationConfigQueryOptions = () =>
+  queryOptions({
     queryKey: ["composer-transcription-config"],
     queryFn: async ({ signal }) => {
       const response = await fetch("/api/composer/transcription", { signal });
@@ -38,12 +39,26 @@ export function useComposerDictation(onError: (message: string) => void) {
     },
     retry: false,
   });
+
+/** Dictation is configured on the server and this browser can record. */
+export function useDictationSupport() {
+  const config = useQuery(dictationConfigQueryOptions());
   const configured = config.data?.configured === true;
   const browserSupported = useSyncExternalStore(
     subscribeBrowserCapability,
     browserSupportsDictation,
     () => false,
   );
+  return { configured, browserSupported, supported: configured && browserSupported };
+}
+
+/** What went wrong: the microphone could not start, or the recording or its transcription failed. */
+export type DictationFailure = "microphone" | "transcription";
+
+export function useComposerDictation(
+  onError: (message: string, failure: DictationFailure) => void,
+) {
+  const { configured, browserSupported } = useDictationSupport();
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
   const bookmark = useRef<((text: string) => void) | null>(null);
@@ -91,7 +106,7 @@ export function useComposerDictation(onError: (message: string) => void) {
     },
     onError: () => {
       bookmark.current = null;
-      onError("Dictation failed. Your draft has not been sent.");
+      onError("Dictation failed. Your draft has not been sent.", "transcription");
     },
   });
   const cancel = () => {
@@ -142,7 +157,10 @@ export function useComposerDictation(onError: (message: string) => void) {
             !/^audio\/(webm|mp4)(;|$)/.test(blob.type)
           ) {
             cancel();
-            onError("Dictation requires audio/webm or audio/mp4, at most 120 seconds and 10 MiB.");
+            onError(
+              "Dictation requires audio/webm or audio/mp4, at most 120 seconds and 10 MiB.",
+              "transcription",
+            );
             return;
           }
           transcriptionConnection.setDuration(duration);
@@ -169,7 +187,7 @@ export function useComposerDictation(onError: (message: string) => void) {
         } catch {
           if (bookmark.current !== target) return;
           cancel();
-          onError("Dictation failed. Your draft has not been sent.");
+          onError("Dictation failed. Your draft has not been sent.", "transcription");
         }
       },
       () => {
@@ -247,6 +265,7 @@ export function useComposerDictation(onError: (message: string) => void) {
                   cancel();
                   onError(
                     "Dictation requires audio/webm or audio/mp4, at most 120 seconds and 10 MiB.",
+                    "transcription",
                   );
                   return;
                 }
@@ -258,7 +277,10 @@ export function useComposerDictation(onError: (message: string) => void) {
               "error",
               () => {
                 cancel();
-                onError("Microphone recording stopped unexpectedly. Your draft has not been sent.");
+                onError(
+                  "Microphone recording stopped unexpectedly. Your draft has not been sent.",
+                  "microphone",
+                );
               },
               { signal: active.events.signal },
             );
@@ -270,7 +292,7 @@ export function useComposerDictation(onError: (message: string) => void) {
             microphone?.getTracks().forEach((track) => track.stop());
             if (bookmark.current !== target) return;
             cancel();
-            onError("Microphone could not start. Check browser microphone access.");
+            onError("Microphone could not start. Check browser microphone access.", "microphone");
           }
         },
         () => {

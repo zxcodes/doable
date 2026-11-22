@@ -148,3 +148,35 @@ export function RaceSkeleton() {
     </div>
   );
 }
+
+/**
+ * `?voice=true` on an app or a race — voice mode's one screen: the app bar, the orb's place, a
+ * caption line and the two controls under it.
+ */
+export function VoiceSkeleton() {
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" aria-busy="true">
+      <div className="flex h-(--header-height) min-w-0 shrink-0 items-center gap-1 border-b px-2">
+        <Skeleton className="size-11 rounded-lg md:hidden" />
+        <div className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
+          <Skeleton className="size-3.5 rounded-sm" />
+          <Skeleton className="h-4 w-40" />
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-5 pt-2 pb-7">
+        <Skeleton className="size-44 rounded-full md:size-56" />
+        <Skeleton className="mt-1 h-3 w-20" />
+        <div className="mt-2.5 flex h-42 w-full max-w-150 flex-col items-center justify-start gap-2 max-md:h-38">
+          <Skeleton className="h-4 w-64 max-w-full" />
+        </div>
+        <div className="mt-4 flex h-9 items-center gap-2">
+          <Skeleton className="h-9 w-36 rounded-lg" />
+        </div>
+        <div className="mt-3 flex items-center gap-4.5">
+          <Skeleton className="h-4 w-36" />
+          <Skeleton className="h-4 w-20" />
+        </div>
+      </div>
+    </div>
+  );
+}

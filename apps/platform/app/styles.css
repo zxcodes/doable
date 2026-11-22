@@ -1104,6 +1104,92 @@ diffs-container {
     oklch(0.45 0.1 0 / 0) 72%
   );
 }
+/* Voice mode's captions (DESIGN.md "Voice"): each line grows in, words fade in as they stream,
+   and older lines fade by age. Once lines overflow the space, the top edge fades out. */
+[data-slot="voice-captions"][data-full] {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 42%);
+}
+[data-slot="voice-caption"] {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: opacity 500ms var(--ease-out);
+}
+[data-slot="voice-caption"] > div {
+  min-height: 0;
+}
+[data-slot="voice-caption"][data-age="1"] {
+  opacity: 0.5;
+}
+[data-slot="voice-caption"][data-age="2"] {
+  opacity: 0.26;
+}
+[data-slot="voice-caption"][data-age="3"] {
+  opacity: 0.12;
+}
+[data-slot="voice-caption"][data-kind="user"]:not([data-age="0"]) {
+  color: var(--muted-foreground);
+}
+[data-slot="voice-caption"][data-kind="user"][data-age="1"] {
+  opacity: 1;
+}
+[data-slot="voice-caption"][data-kind="user"][data-age="2"] {
+  opacity: 0.5;
+}
+[data-slot="voice-caption"][data-kind="user"][data-age="3"] {
+  opacity: 0.25;
+}
+@keyframes voice-line-in {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@keyframes voice-word-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="voice-caption"] {
+    animation: voice-line-in 380ms var(--ease-out) both;
+  }
+  [data-slot="voice-word"] {
+    animation: voice-word-in 280ms ease both;
+  }
+}
+/* The preview card's live thumbnail: the app at a desktop width, scaled into the card and inert. */
+[data-slot="voice-preview-thumb"] {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: calc(var(--radius-xl) - var(--spacing) * 2);
+  background: var(--surface-sunken);
+  box-shadow: var(--shadow-inset);
+}
+[data-slot="voice-preview-thumb"] > iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1280px;
+  height: 960px;
+  border: 0;
+  background: white;
+  transform-origin: 0 0;
+  /* 200px of card content over the 1280px page. */
+  scale: 0.15625;
+  pointer-events: none;
+}
+@media (max-width: 47.99rem) {
+  [data-slot="voice-preview-thumb"] {
+    width: calc(var(--spacing) * 21);
+  }
+  [data-slot="voice-preview-thumb"] > iframe {
+    scale: 0.065625;
+  }
+}
 .composer-file-icon {
   color: var(--muted-foreground);
 }

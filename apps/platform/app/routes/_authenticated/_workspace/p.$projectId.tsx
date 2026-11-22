@@ -1,11 +1,14 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, notFound, useRouter } from "@tanstack/react-router";
+import { createFileRoute, Link, notFound, useRouter, useSearch } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { z } from "zod";
 
-import { TaskConversationSkeleton } from "@/components/route-skeletons";
+import { TaskConversationSkeleton, VoiceSkeleton } from "@/components/route-skeletons";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
+import { VoiceModeView } from "@/features/voice/components/voice-mode-view";
+import { latestExposedApp } from "@/features/voice/voice-mode";
+import { useVoicePreference, VOICE_MODE_KEY } from "@/features/voice/voice-session";
 import {
   ChatActionError,
   useProjectChat,
@@ -14,11 +17,16 @@ import {
 import { AppHeader } from "@/features/workspace/components/app-header";
 import type { Delivery } from "@/features/workspace/components/transcript";
 import { WorkspaceView } from "@/features/workspace/components/workspace-view";
-import type { ProjectStatus } from "@/features/workspace/model";
+import type { ProjectStatus, ProjectView } from "@/features/workspace/model";
 import { projectQueryOptions } from "@/features/workspace/queries";
+import { laneStatus } from "@/features/workspace/race";
 import { useOpeningMessage } from "@/features/workspace/send";
 
+/** `?voice=true` shows the app as voice mode's one screen instead of the transcript. */
+const projectSearch = z.object({ voice: z.boolean().optional().catch(undefined) });
+
 export const Route = createFileRoute("/_authenticated/_workspace/p/$projectId")({
+  validateSearch: projectSearch,
   loader: async ({ context, params }) => {
     // A malformed id is a missing thread, not a failed load.
     if (!z.uuid().safeParse(params.projectId).success) throw notFound();
@@ -28,7 +36,7 @@ export const Route = createFileRoute("/_authenticated/_workspace/p/$projectId")(
     if (!project) throw notFound();
   },
   component: ProjectPage,
-  pendingComponent: TaskConversationSkeleton,
+  pendingComponent: ProjectPending,
   errorComponent: ThreadLoadError,
   notFoundComponent: ThreadMissing,
 });
@@ -80,9 +88,15 @@ function ThreadMissing() {
   );
 }
 
+function ProjectPending() {
+  const voice = useSearch({ strict: false, select: (search) => search.voice === true });
+  return voice ? <VoiceSkeleton /> : <TaskConversationSkeleton />;
+}
+
 function ProjectPage() {
   const { projectId } = Route.useParams();
-  return <ProjectChat key={projectId} projectId={projectId} />;
+  const { voice } = Route.useSearch();
+  return <ProjectChat key={projectId} projectId={projectId} voice={voice === true} />;
 }
 
 type Chat = ReturnType<typeof useProjectChat>;
@@ -152,7 +166,79 @@ function chatActions(chat: Chat, canAct: boolean) {
   };
 }
 
-function ProjectChat({ projectId }: { projectId: string }) {
+/** The model and effort a follow-up keeps: the newest turn's, else the first message's. */
+function followUpChoice(
+  chat: Chat,
+  first: ReturnType<typeof useOpeningMessage>,
+  agent: ProjectView["agent"],
+) {
+  const latest = chat.turns?.at(-1);
+  const model = latest?.model ?? first?.submission.model;
+  return {
+    // Claude's model alias is "default"; Codex without a model uses its own default.
+    model: model ?? (agent === "claude" ? "default" : undefined),
+    effort: latest?.effort ?? first?.submission.effort,
+  };
+}
+
+/** Voice mode on an app: the same journal, stream and chat actions as the transcript. */
+function ProjectVoice({
+  project,
+  chat,
+  first,
+  canAct,
+  starting,
+}: {
+  project: ProjectView;
+  chat: Chat;
+  first: ReturnType<typeof useOpeningMessage>;
+  canAct: boolean;
+  starting: boolean;
+}) {
+  const navigate = Route.useNavigate();
+  const [, setVoiceMode] = useVoicePreference(VOICE_MODE_KEY);
+  const turns = chat.turns ?? [];
+  const delivery = messageDelivery(first, chat);
+  const exposed = latestExposedApp(turns);
+  const actions = chatActions(chat, canAct);
+  const leave = () => void navigate({ search: (search) => ({ ...search, voice: undefined }) });
+  return (
+    <section aria-label="App" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <AppHeader
+        title={project.title}
+        status={starting ? "starting" : laneStatus(turns.at(-1), project)}
+      />
+      <VoiceModeView
+        agent={project.agent}
+        lanes={[{ agent: project.agent, turns, queued: chat.queued ?? null }]}
+        deliveries={delivery ? [{ delivery }] : []}
+        connected={chat.connection === "connected"}
+        starting={starting}
+        previews={
+          exposed ? [{ projectId: project.id, title: exposed.title, agent: project.agent }] : []
+        }
+        stopping={actions.stopping}
+        onSend={
+          actions.onSend &&
+          ((prompt) =>
+            chat.action.mutate({
+              action: "send",
+              prompt,
+              ...followUpChoice(chat, first, project.agent),
+            }))
+        }
+        onStop={actions.onStop}
+        onEnd={() => {
+          setVoiceMode(false);
+          leave();
+        }}
+        onTypeInstead={leave}
+      />
+    </section>
+  );
+}
+
+function ProjectChat({ projectId, voice }: { projectId: string; voice: boolean }) {
   const { data: project } = useSuspenseQuery({
     ...projectQueryOptions(projectId),
     refetchInterval: (query) => refreshInterval(query.state.data?.status),
@@ -165,6 +251,16 @@ function ProjectChat({ projectId }: { projectId: string }) {
   // A stopped sandbox starts again when the thread reopens; its journal is readable only then.
   const starting = project.status === "starting" || connection === "starting";
   const canAct = connection === "connected" && !chat.action.isPending && (!first || !!first.error);
+  if (voice)
+    return (
+      <ProjectVoice
+        project={project}
+        chat={chat}
+        first={first}
+        canAct={canAct}
+        starting={starting && !first?.error}
+      />
+    );
   return (
     <WorkspaceView
       project={project}

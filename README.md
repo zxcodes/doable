@@ -28,6 +28,10 @@ system and components, its own identity and a smaller feature set.
 
 - **Claude vs Codex, side by side.** Pick "Both" and the same prompt builds in two sandboxes, one
   per agent, with both previews live. Ask both for changes, then keep one (or both).
+- **Voice mode.** Turn it on and build by talking: the orb listens hands-free, your sentence goes
+  to the agent as a normal message, its reply and steps run as captions, and it listens again when
+  the turn ends. Say "show me the app" to open the preview; replies can be read aloud. Speech-to-text
+  uses the dictation key; the agent is still your Claude or Codex.
 - **Fix it.** When the dev server reports an error, one click sends the error and the end of the
   terminal log to the agent.
 

@@ -614,7 +614,7 @@ function FailedSendState({
   );
 }
 
-function DeliveryState({
+export function DeliveryState({
   delivery,
   onEditMessage,
 }: {
