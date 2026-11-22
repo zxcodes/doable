@@ -9,8 +9,15 @@ import {
   initialVoiceLoop,
   isPreviewRequest,
   ReplyWatcher,
+  planText,
+  questionText,
+  replyAnnouncement,
+  requestedPreview,
+  shouldDiscardRecording,
   shouldListen,
+  VOICE_UNSUPPORTED,
   voiceCaptions,
+  voiceOrbLabel,
   voiceHeadline,
   voiceLoop,
   voiceOrbState,
@@ -22,7 +29,9 @@ import {
 
 const idle: VoiceWorld = {
   recorder: "idle",
+  supported: true,
   activated: true,
+  overlay: false,
   connected: true,
   starting: false,
   sending: false,
@@ -93,7 +102,7 @@ test("pause stops listening until resumed, whatever the conversation does", () =
   expect(voiceHeadline(paused, idle, "claude")).toBe("Paused. Tap the orb to resume");
   // Stop during a paused turn keeps it paused; failures do not override a pause.
   expect(voiceLoop(paused, { type: "stop" }).phase).toBe("paused");
-  expect(voiceLoop(paused, { type: "microphone-failed" }).phase).toBe("paused");
+  expect(voiceLoop(paused, { type: "failed", reason: "microphone" }).phase).toBe("paused");
   expect(shouldListen(voiceLoop(paused, { type: "toggle" }), idle)).toBe(true);
 });
 
@@ -114,19 +123,105 @@ test("no speech asks to try again and waits for it", () => {
 });
 
 test("a blocked microphone says so, points to typing and never retries by itself", () => {
-  const loop = run({ type: "microphone-failed" });
+  const loop = run({ type: "failed", reason: "microphone" });
   expect(voiceHeadline(loop, idle, "claude")).toContain("type instead");
   expect(voiceOrbState(loop, idle)).toBe("error");
   expect(shouldListen(loop, idle)).toBe(false);
 });
 
 test("a failed transcription or an unsendable sentence is never silent", () => {
-  const transcription = run({ type: "transcription-failed" });
+  const transcription = run({ type: "failed", reason: "transcription" });
   expect(voiceHeadline(transcription, idle, "claude")).toBe("Couldn't write that down");
   expect(shouldListen(transcription, idle)).toBe(false);
-  const send = run({ type: "send-unavailable", text: "Make it blue" });
-  expect(send).toEqual({ phase: "failed", reason: "send", text: "Make it blue" });
-  expect(shouldListen(send, idle)).toBe(false);
+  const held = run({ type: "hold", text: "Make it blue" });
+  expect(held).toEqual({ phase: "held", text: "Make it blue" });
+  expect(shouldListen(held, idle)).toBe(false);
+});
+
+test("a held sentence is never dropped until it is sent or discarded", () => {
+  const held = run({ type: "hold", text: "Make it blue" });
+  for (const event of [
+    { type: "toggle" },
+    { type: "retry" },
+    { type: "stop" },
+    { type: "pause" },
+    { type: "no-speech" },
+    { type: "settled" },
+    { type: "failed", reason: "microphone" },
+  ] satisfies VoiceEvent[])
+    expect(voiceLoop(held, event)).toEqual(held);
+  expect(voiceHeadline(held, { ...idle, connected: false }, "claude")).toBe(
+    "Not sent yet. Waiting for the connection",
+  );
+  expect(voiceHeadline(held, idle, "claude")).toBe("Not sent yet. Try again to send it");
+  expect(voiceOrbLabel(held, idle)).toBe("Try again");
+  // Sending it (Try again once connected) or Discard are the only ways out.
+  expect(voiceLoop(held, { type: "handoff" }).phase).toBe("handoff");
+  expect(voiceLoop(held, { type: "discard" }).phase).toBe("active");
+});
+
+test("a background tab pauses the loop and never resumes it by itself", () => {
+  const paused = run({ type: "pause" });
+  expect(paused.phase).toBe("paused");
+  expect(shouldListen(paused, idle)).toBe(false);
+  expect(voiceHeadline(paused, idle, "claude")).toBe("Paused. Tap the orb to resume");
+  expect(voiceOrbLabel(paused, idle)).toBe("Resume listening");
+  // A failure on screen is not replaced by the pause.
+  expect(voiceLoop(run({ type: "no-speech" }), { type: "pause" }).phase).toBe("failed");
+});
+
+test("the preview overlay pauses listening, drops a recording, and resumes when closed", () => {
+  const open = { ...idle, overlay: true };
+  expect(shouldListen(initialVoiceLoop, open)).toBe(false);
+  expect(voiceHeadline(initialVoiceLoop, open, "claude")).toBe("Paused while the preview is open");
+  expect(shouldDiscardRecording({ ...open, recorder: "listening" })).toBe(true);
+  expect(shouldDiscardRecording({ ...open, recorder: "transcribing" })).toBe(false);
+  expect(shouldListen(initialVoiceLoop, idle)).toBe(true);
+});
+
+test("a reply read aloud drops an unfinished recording instead of sending it", () => {
+  expect(shouldDiscardRecording({ ...idle, recorder: "listening", speaking: true })).toBe(true);
+  expect(shouldDiscardRecording({ ...idle, recorder: "starting", speaking: true })).toBe(true);
+  // A turn that starts mid-recording lets it finish: the sentence queues.
+  expect(shouldDiscardRecording({ ...idle, recorder: "listening", working: true })).toBe(false);
+});
+
+test("without voice support it says so and never pretends to listen", () => {
+  const unsupported = { ...idle, supported: false };
+  expect(shouldListen(initialVoiceLoop, unsupported)).toBe(false);
+  expect(voiceHeadline(initialVoiceLoop, unsupported, "claude")).toBe(VOICE_UNSUPPORTED);
+  expect(voiceOrbState(initialVoiceLoop, unsupported)).toBe("idle");
+  const pending = { ...idle, supported: undefined };
+  expect(shouldListen(initialVoiceLoop, pending)).toBe(false);
+  expect(voiceHeadline(initialVoiceLoop, pending, "claude")).toBe("Getting ready");
+});
+
+test("audio the browser keeps suspended asks for a tap, not 'I didn't catch that'", () => {
+  const loop = run({ type: "failed", reason: "needs-tap" });
+  expect(voiceHeadline(loop, idle, "claude")).toBe("Tap the orb to start");
+  expect(voiceOrbLabel(loop, idle)).toBe("Start listening");
+  expect(voiceOrbState(loop, idle)).toBe("idle");
+  expect(shouldListen(voiceLoop(loop, { type: "toggle" }), idle)).toBe(true);
+});
+
+test("the orb is named for what pressing it does", () => {
+  expect(voiceOrbLabel(initialVoiceLoop, idle)).toBe("Pause listening");
+  expect(voiceOrbLabel(initialVoiceLoop, { ...idle, activated: false })).toBe("Start listening");
+  expect(voiceOrbLabel(run({ type: "no-speech" }), idle)).toBe("Try again");
+});
+
+test("conversation problems show in the headline, but never over the live microphone", () => {
+  const world = { ...idle, error: "This conversation is unavailable." };
+  expect(voiceHeadline(initialVoiceLoop, world, "claude")).toBe(world.error);
+  expect(voiceHeadline(initialVoiceLoop, { ...world, recorder: "listening" }, "claude")).toBe(
+    "Listening",
+  );
+  expect(voiceHeadline(initialVoiceLoop, { ...world, recorder: "transcribing" }, "claude")).toBe(
+    "Got it",
+  );
+  expect(voiceHeadline(initialVoiceLoop, { ...idle, connected: false }, "claude")).toBe(
+    "Connecting",
+  );
 });
 
 test("a failed delivery holds the loop until it is retried or discarded", () => {
@@ -257,4 +352,102 @@ test("read aloud speaks each reply this page watched finish, once, and never rep
       { agent: "claude", queued: null, turns: [{ ...stopped, outcome: { status: "stopped" } }] },
     ]),
   ).toEqual([]);
+});
+
+test("in a race, a spoken request opens the side it names, else the newest exposed app", () => {
+  const previews = [
+    { agent: "claude", exposedAt: "2026-11-22T10:05:00.000Z", projectId: "a" },
+    { agent: "codex", exposedAt: "2026-11-22T10:07:00.000Z", projectId: "b" },
+  ] as const;
+  expect(requestedPreview("Show me the app", previews)?.projectId).toBe("b");
+  expect(requestedPreview("Show me Claude's app", previews)?.projectId).toBe("a");
+  expect(requestedPreview("open the codex preview", previews)?.projectId).toBe("b");
+  expect(requestedPreview("show me claude", previews)?.projectId).toBe("a");
+  expect(requestedPreview("Make Claude's app green", previews)).toBeUndefined();
+  expect(requestedPreview("Show me the app", [])).toBeUndefined();
+});
+
+const ask = (id: string, at: string): TranscriptItem => ({
+  ...base,
+  id,
+  kind: "tool_call",
+  tool: "AskUserQuestion",
+  status: "completed",
+  input: {
+    questions: [
+      {
+        question: "Which style?",
+        options: [{ label: "Modern" }, { label: "Rustic" }, { label: "Minimal" }],
+      },
+    ],
+  },
+  output: null,
+  createdAt: at,
+});
+const todo = (id: string, at: string, statuses: string[]): TranscriptItem => ({
+  ...base,
+  id,
+  kind: "tool_call",
+  tool: "TodoWrite",
+  status: "completed",
+  input: { todos: statuses.map((status, index) => ({ content: `Task ${index + 1}`, status })) },
+  output: null,
+  createdAt: at,
+});
+
+test("questions and plans read as sentences, in captions and aloud", () => {
+  expect(questionText(ask("q", "2026-11-22T10:00:02.000Z"))).toBe(
+    "Which style? Modern, Rustic or Minimal?",
+  );
+  expect(
+    planText(todo("p", "2026-11-22T10:00:02.000Z", ["completed", "in_progress", "pending"])),
+  ).toBe("Step 2 of 3: Task 2");
+  expect(planText(todo("p", "2026-11-22T10:00:02.000Z", ["pending", "pending"]))).toBe(
+    "Planned 2 steps",
+  );
+  const asked = turn("5", {
+    items: [
+      todo("p1", "2026-11-22T10:00:01.000Z", ["pending", "pending"]),
+      todo("p2", "2026-11-22T10:00:02.000Z", ["in_progress", "pending"]),
+      reply("r", "A couple of choices first.", "2026-11-22T10:00:03.000Z"),
+      ask("q", "2026-11-22T10:00:04.000Z"),
+    ],
+    outcome: { status: "ready" },
+  });
+  const captions = voiceCaptions([{ agent: "claude", queued: null, turns: [asked] }]);
+  // The newer checklist replaces the earlier one; the question is a line of its own.
+  expect(captions.map((caption) => caption.kind)).toEqual(["user", "plan", "reply", "question"]);
+  expect(replyAnnouncement([{ agent: "claude", queued: null, turns: [asked] }])).toBe(
+    "A couple of choices first. Which style? Modern, Rustic or Minimal?",
+  );
+  const watcher = new ReplyWatcher();
+  watcher.take([{ agent: "claude", queued: null, turns: [{ ...asked, outcome: undefined }] }]);
+  expect(watcher.take([{ agent: "claude", queued: null, turns: [asked] }])[0]?.text).toBe(
+    "A couple of choices first. Which style? Modern, Rustic or Minimal?",
+  );
+});
+
+test("a hidden tab while the agent works pauses the loop; the turn ending does not resume it", () => {
+  const paused = run({ type: "handoff" }, { type: "settled" }, { type: "pause" });
+  expect(paused.phase).toBe("paused");
+  expect(shouldListen(paused, { ...idle, working: true })).toBe(false);
+  expect(shouldListen(paused, idle)).toBe(false);
+  expect(voiceOrbState(paused, { ...idle, working: true })).toBe("idle");
+});
+
+test("a microphone that never opens ends in Try again, not an endless Listening", () => {
+  const loop = run({ type: "failed", reason: "stuck" });
+  expect(voiceHeadline(loop, idle, "claude")).toBe("The microphone didn't start");
+  expect(voiceOrbLabel(loop, idle)).toBe("Try again");
+  expect(shouldListen(voiceLoop(loop, { type: "retry" }), idle)).toBe(true);
+});
+
+test("a sentence that finishes after a pause (or a hidden tab) is sent, and the loop stays paused", () => {
+  const loop = run({ type: "pause" }, { type: "handoff" });
+  expect(loop).toEqual({ phase: "handoff", after: "paused" });
+  const settled = voiceLoop(loop, { type: "settled" });
+  expect(settled.phase).toBe("paused");
+  expect(shouldListen(settled, idle)).toBe(false);
+  // An ordinary handoff returns to hands-free.
+  expect(voiceLoop(run({ type: "handoff" }), { type: "settled" }).phase).toBe("active");
 });

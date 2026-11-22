@@ -143,3 +143,11 @@ test("a light page fades in the soft dark glow; a dark page has none", () => {
   expect(u.inkAlpha).toBeGreaterThan(0.3);
   expect(u.ringColor[0]).toBeLessThan(0.15);
 });
+
+test("one frame after a long gap (a throttled tab) is not counted as speech", () => {
+  const activity = createVoiceActivity();
+  activity.update(voice(0.02), 0);
+  // A single loud frame two seconds later counts at most one clamped step, not 2 s of speech.
+  expect(activity.update(voice(0.6), 2000)).toBe("waiting");
+  expect(activity.heard()).toBe(false);
+});

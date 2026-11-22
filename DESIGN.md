@@ -522,13 +522,18 @@ Half duplex, from the approved mock (`.amp/mocks/doable-voice-mode.html`): speec
 dictation endpoint, the builder is the app's own agent through the normal send, queue and stream.
 
 - **Entry:** a "Voice mode" `Switch` top right of the new-app page, shown only when dictation is
-  configured and the browser can record, off by default and kept in this browser
-  (`doable-voice-mode`). On, the hero and composer give way to the free-floating orb. The first
-  sentence creates the app with the picker's agent and model (Both starts a race) and opens it
+  configured and the browser can record and has Web Audio (without it nothing hears the owner
+  stop talking), off by default and kept in this browser
+  (`doable-voice-mode`). On, the hero and composer give way to the free-floating orb, with the
+  composer's own model picker in the bottom row until the first sentence. That sentence creates
+  the app with the picker's agent and model (Both starts a race; the page keeps the choice while
+  the switch flips) and opens it
   with `?voice=true`; `/p/$projectId?voice=true` and `/race/$raceId?voice=true` render voice mode
   in place of the transcript or lanes from the same queries and stream, under the app header.
   "End voice mode" drops the param and turns the switch off; "Type instead" only drops the param
-  (on the new-app page both turn it off).
+  (on the new-app page both turn it off). Where voice cannot run (no speech-to-text key, recorder
+  or Web Audio) the headline says "Voice needs a microphone and speech-to-text", the orb is
+  disabled and Type instead stays; it never shows a "Listening" it cannot do.
 - **Layout:** the hero orb, one `text-xs` muted headline under it (`aria-live`), the caption
   stream (168px, 152px on phones, max 600px wide), then Try again or Stop when they apply beside
   the outline "End voice mode", then "Read replies aloud" (`Switch`) and the "Type instead" link.
@@ -537,33 +542,57 @@ dictation endpoint, the builder is the app's own agent through the normal send, 
   sentence fades in as the owner's line and goes out as a normal message (the orb's Sending ring),
   then building in the agent's colours ("Claude is working", shimmering; the agent's name while
   reply text streams). When the turn ends it listens again. It never listens while a message is
-  in flight or failed, a turn runs, the sandbox starts, the stream is down or a reply is read
-  aloud. A page opened straight into voice mode says "Tap the orb to start" until a gesture lets
-  audio run.
+  in flight or failed, a turn runs, the sandbox starts, the stream is down, a reply is read aloud
+  or the preview is open, and never in a background tab. The microphone opens again by itself if
+  a start overlapped an unsettled one; after 10s of that it says "The microphone didn't start"
+  with Try again. A page opened straight into voice mode, or a browser that keeps audio suspended,
+  says "Tap the orb to start" until a gesture lets audio run.
+- **Half duplex while recording:** a reply that starts being read aloud, or the preview opening,
+  drops the recording (never sent). A turn that starts mid-recording lets it finish and the
+  sentence queues. A tab sent to the background (or opened there) pauses the loop, dropping any
+  recording ("Paused. Tap the orb to resume"), even while the agent works; neither the turn
+  ending nor coming back resumes it by itself.
+- **Held sentence:** a sentence that arrives when nothing can take it (the connection dropped
+  mid-recording) stays as the owner's line with "Not sent yet" and Discard, the headline "Not
+  sent yet. Waiting for the connection" (or "Try again to send it"), and a primary Try again (also
+  the orb and Space). Nothing else drops it: only sending it or Discard. End voice mode or Type
+  instead with a held sentence asks "Discard the unsent sentence?" (Keep it / Discard and leave).
 - **Captions:** the two newest exchanges, newest last: the owner's sentence (`text-sm`), reply
   text (`text-lg font-medium`, word by word as it streams, Markdown flattened to plain words),
   each tool step as one quiet `text-ui` row (the step's icon and verb + mono target, shimmering
   while it runs, a tick once done), "Stopped" / "Turn failed" / "Provider limit reached", and
-  "Queued “…”" while a prompt waits. At most six lines; older lines fade (0.5, 0.26, 0.12; the
+  "Queued “…”" while a prompt waits. A question the agent asks (AskUserQuestion) is a `text-sm`
+  line with the question and its options ("Which style? Modern, Rustic or Minimal?"), to answer
+  aloud; its checklist (TodoWrite) is one quiet row, "Step 2 of 5: …", the newest replacing the
+  older. At most six lines; older lines fade (0.5, 0.26, 0.12; the
   owner's lines turn muted first) and, once the space is full, glide up under a top fade. A race
   labels each line Claude or Codex and interleaves both by time. Delivery failures sit under the
   owner's line with the transcript's own note, Retry and Discard.
-- **Controls:** tapping the orb or Space (outside a field or control) pauses or resumes; paused
+- **Controls:** tapping the orb or Space (outside a field or control; the orb itself counts)
+  pauses or resumes, retries a failure or sends a held sentence; paused
   shows the idle orb and "Paused. Tap the orb to resume". Stop appears only while a turn runs and
   uses the normal interrupt. Failures never pass silently: "I didn't catch that" (no speech in
   8s, or an empty transcript), "The microphone is blocked. Allow it for this site, or type
   instead.", "Couldn't write that down", each with a primary Try again; the orb flickers red for
-  the last two.
+  the last two. A conversation that is unavailable, or a Stop that failed, is the headline (a
+  race names the side) whenever the microphone is not live; it never covers "Listening" or "Got
+  it"; "Connecting" is only a stream that is coming back. The orb's accessible
+  name is what pressing it does: Start listening, Pause listening, Resume listening or Try again.
 - **Preview card:** once the agent exposed an app and its preview answers, a 216px card floats
   right of the orb (a race puts Claude's left): a live, scaled, inert iframe of the running
   preview, a success dot, the app name and "Tap to open". Phones show it as a bottom row. Tapping
   it opens the real preview (`LivePreview`) in the `workspace` dialog, or an 88% bottom sheet on
   phones. A short spoken request ("show me the app", "open the preview") opens it instead of
-  sending; with no exposed app it goes to the agent.
+  sending; in a race it opens the side it names ("show me Codex's app"), else the newest exposed
+  app; with no exposed app it goes to the agent. Listening pauses while the preview is open
+  ("Paused while the preview is open") and resumes when it closes. Card thumbnails are live
+  cross-origin frames, so their sound cannot be muted from Doable.
 - **Read replies aloud:** off by default, kept in this browser. The browser's own speech reads
-  only each turn's final reply (not steps, not replayed history; a race prefixes the agent's
-  name). Stop, pause, End, Type instead and turning it off cancel it; listening waits until it
+  only each turn's final reply, and a question it asked after it (not steps, not replayed
+  history; a race prefixes the agent's name). Stop, pause, End, Type instead and turning it off cancel it; listening waits until it
   ends so the microphone never hears the speaker.
+- **Screen readers:** the captions stay quiet (`role="log"`, `aria-live="off"`) so streamed words
+  are not read one by one; each finished reply is announced once in a polite live region.
 - Reduced motion drops the line and word animations; the orb follows its own reduced path.
 
 ### Toasts

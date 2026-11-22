@@ -20,6 +20,8 @@ export const VOICE_ACTIVITY = {
   noSpeechMs: 8000,
   /** The recorder's own limit (the dictation endpoint accepts 120 s; it stops at 119 s). */
   maxMs: 119_000,
+  /** The longest step one frame may count: after a gap (a throttled tab) one loud frame is not speech. */
+  maxStepMs: 100,
 } as const;
 
 export type VoiceActivityDecision = "waiting" | "speaking" | "paused" | "stop" | "no-speech";
@@ -44,7 +46,7 @@ export function createVoiceActivity(options: Partial<typeof VOICE_ACTIVITY> = {}
     heard: () => heard,
     update(frame, now) {
       startedAt ??= now;
-      const dt = last === undefined ? 0 : Math.max(0, now - last);
+      const dt = last === undefined ? 0 : Math.min(o.maxStepMs, Math.max(0, now - last));
       last = now;
       const elapsed = now - startedAt;
       if (elapsed >= o.maxMs) return heard ? "stop" : "no-speech";

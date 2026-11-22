@@ -49,8 +49,16 @@ export function useDictationSupport() {
     browserSupportsDictation,
     () => false,
   );
-  return { configured, browserSupported, supported: configured && browserSupported };
+  return {
+    configured,
+    browserSupported,
+    supported: configured && browserSupported,
+    /** The server has not answered yet. */
+    pending: config.isPending,
+  };
 }
+
+export type DictationStart = "started" | "busy" | "cancelled" | "failed" | "unavailable";
 
 /** What went wrong: the microphone could not start, or the recording or its transcription failed. */
 export type DictationFailure = "microphone" | "transcription";
@@ -213,22 +221,20 @@ export function useComposerDictation(
     busy: starting || stopping || transcription.isLoading,
     cancel,
     stop,
-    async start(insert: (text: string) => void) {
-      if (
-        !configured ||
-        !browserSupported ||
-        startingRef.current ||
-        stoppingRef.current ||
-        bookmark.current
-      )
-        return;
+    /**
+     * Opens the microphone. `busy` means an earlier start or stop has not settled yet (try again
+     * shortly); `cancelled` that it was cancelled while the microphone opened.
+     */
+    async start(insert: (text: string) => void): Promise<DictationStart> {
+      if (!configured || !browserSupported) return "unavailable";
+      if (startingRef.current || stoppingRef.current || bookmark.current) return "busy";
       startingRef.current = true;
       setStarting(true);
       bookmark.current = insert;
       const target = bookmark.current;
       let microphone: MediaStream | null = null;
-      await runWithCleanup(
-        async () => {
+      return runWithCleanup(
+        async (): Promise<DictationStart> => {
           try {
             // Resume during the tap, before waiting for microphone permission (mobile Safari).
             // Visualization is optional; recorder support must not depend on Web Audio.
@@ -244,7 +250,7 @@ export function useComposerDictation(
             microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
             if (bookmark.current !== target) {
               microphone.getTracks().forEach((track) => track.stop());
-              return;
+              return "cancelled";
             }
             // Let the browser choose its native WebM or MP4 format.
             const recorder = new MediaRecorder(microphone);
@@ -288,11 +294,13 @@ export function useComposerDictation(
             setStream(microphone);
             // Stop before the hard limit so native finalization can finish within it.
             timer.current = setTimeout(() => void current.current.stop(), 119_000);
+            return "started";
           } catch {
             microphone?.getTracks().forEach((track) => track.stop());
-            if (bookmark.current !== target) return;
+            if (bookmark.current !== target) return "cancelled";
             cancel();
             onError("Microphone could not start. Check browser microphone access.", "microphone");
+            return "failed";
           }
         },
         () => {

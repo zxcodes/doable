@@ -7,7 +7,11 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import { useComposerDictation, type DictationFailure } from "../workspace/composer-dictation";
+import {
+  useComposerDictation,
+  useDictationSupport,
+  type DictationFailure,
+} from "../workspace/composer-dictation";
 import { createVoiceActivity } from "./voice-activity";
 import { VoiceMeter } from "./voice-meter";
 import { ReplyWatcher, type VoiceLane, type VoiceRecorder } from "./voice-mode";
@@ -77,30 +81,65 @@ export function useUserActivation() {
   );
 }
 
+const webAudio = () => "AudioContext" in globalThis;
+
+/**
+ * Whether voice mode can run in this browser: speech-to-text is configured, it can record, and it
+ * has Web Audio (without it nothing tells when the owner stops talking). Undefined while the
+ * server's answer is pending.
+ */
+export function useVoiceSupport() {
+  const dictation = useDictationSupport();
+  const audio = useSyncExternalStore(subscribeNothing, webAudio, () => false);
+  if (dictation.pending) return undefined;
+  return dictation.supported && audio;
+}
+
+function subscribeNothing() {
+  return () => {};
+}
+
+/** How long a fresh AudioContext may stay suspended before the browser is taken to want a tap. */
+const SUSPENDED_GRACE_MS = 800;
+/** How soon an attempt that could not open the microphone yet tries again. */
+const RETRY_MS = 300;
+/** How long those attempts may go on before the loop reports the microphone did not start. */
+const RETRY_LIMIT_MS = 10_000;
+
 /**
  * The hands-free microphone: the dictation recorder (its upload, limits and endpoint), a meter on
  * its stream for the orb, and voice-activity detection that stops it after silence or gives up
- * when nothing was said. It starts whenever `listen` turns true.
+ * when nothing was said. It opens whenever the loop may listen and the recorder is idle, and
+ * tries again until it does (a start that overlapped an unsettled one, StrictMode's remount, a
+ * pause and resume while the permission prompt was open). A recording is dropped, never sent,
+ * when `discard` turns true or the page goes to the background.
  */
 export function useVoiceListener({
   canListen,
+  discard,
   onText,
   onNoSpeech,
   onFailure,
+  onHidden,
 }: {
   /** Whether the loop may listen, given what the recorder is doing. */
   canListen: (recorder: VoiceRecorder) => boolean;
+  /** Something must not be recorded over (a reply read aloud, the open preview). */
+  discard: (recorder: VoiceRecorder) => boolean;
   onText: (text: string) => void;
   onNoSpeech: () => void;
-  onFailure: (failure: DictationFailure) => void;
+  onFailure: (failure: DictationFailure | "needs-tap" | "no-audio" | "stuck") => void;
+  /** The page is in the background (any recording was dropped): the loop pauses. */
+  onHidden: () => void;
 }) {
   // The recorder calls back seconds after it started; it reaches the newest handlers.
-  const latest = useRef({ onText, onNoSpeech, onFailure });
+  const latest = useRef({ onText, onNoSpeech, onFailure, onHidden });
   useLayoutEffect(() => {
-    latest.current = { onText, onNoSpeech, onFailure };
+    latest.current = { onText, onNoSpeech, onFailure, onHidden };
   });
   const dictation = useComposerDictation((_message, failure) => latest.current.onFailure(failure));
   const [meter] = useState(() => new VoiceMeter());
+  const [attempt, setAttempt] = useState(0);
   const recorder: VoiceRecorder = dictation.starting
     ? "starting"
     : dictation.listening
@@ -109,36 +148,99 @@ export function useVoiceListener({
         ? "transcribing"
         : "idle";
   const listen = canListen(recorder);
+  const drop = discard(recorder);
+  // The recorder is finishing (its stop releases the meter's context before the stream).
+  const stopping = dictation.listening && dictation.busy && !dictation.starting;
+  /** When the current run of not-yet-open attempts began. */
+  const retryingSince = useRef<number | undefined>(undefined);
 
-  const start = useEffectEvent(() => void dictation.start((text) => latest.current.onText(text)));
-  // The microphone is an external system: open it when the loop may listen. A reply that began
-  // speaking in this same commit wins; listening follows once it ends.
+  const start = useEffectEvent(async () => {
+    const result = await dictation.start((text) => latest.current.onText(text));
+    // Not open yet and nothing reported: look again shortly; the effect re-checks the loop.
+    if (result !== "busy" && result !== "cancelled") {
+      retryingSince.current = undefined;
+      return false;
+    }
+    retryingSince.current ??= performance.now();
+    if (performance.now() - retryingSince.current < RETRY_LIMIT_MS) return true;
+    retryingSince.current = undefined;
+    latest.current.onFailure("stuck");
+    return false;
+  });
+  // Each new wish to listen starts its own retry budget (declared first, so it runs first).
   useEffect(() => {
-    if (listen && !speech.busy) start();
+    retryingSince.current = undefined;
   }, [listen]);
+  // The microphone is an external system: open it when the loop may listen, never in a
+  // background tab. A reply that began speaking in this same commit wins; listening follows once
+  // it ends.
+  useEffect(() => {
+    if (!listen || speech.busy || document.hidden) return;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let live = true;
+    void start().then((again) => {
+      if (again && live) retry = setTimeout(() => setAttempt((count) => count + 1), RETRY_MS);
+    });
+    return () => {
+      live = false;
+      clearTimeout(retry);
+    };
+  }, [listen, attempt]);
+
+  const cancel = useEffectEvent(() => dictation.cancel());
+  // Half duplex: a recording that something now talks over is dropped, not sent.
+  useEffect(() => {
+    if (drop) cancel();
+  }, [drop]);
+
+  const recording = recorder === "starting" || recorder === "listening";
+  const hide = useEffectEvent(() => {
+    // Back in view: look again (the open effect skipped while hidden).
+    if (!document.hidden) return setAttempt((count) => count + 1);
+    if (recording) dictation.cancel();
+    latest.current.onHidden();
+  });
+  // Page visibility: a background tab never records (its frames stop, so silence would never be
+  // detected and the room would be sent) and never opens the mic later by itself: the loop pauses,
+  // including when the page opens in the background.
+  useEffect(() => {
+    hide();
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
+  }, []);
 
   const stop = useEffectEvent(() => void dictation.stop());
-  const giveUp = useEffectEvent(() => {
+  const giveUp = useEffectEvent((failure?: "needs-tap" | "no-audio") => {
     dictation.cancel();
-    latest.current.onNoSpeech();
+    if (failure) latest.current.onFailure(failure);
+    else latest.current.onNoSpeech();
   });
   const { stream, audioContext } = dictation;
-  // Web Audio: measure the recorder's own stream, and end the utterance on silence.
+  // Web Audio: measure the recorder's own stream, and end the utterance on silence. A stream
+  // without a context while not stopping means the context could not be made at start.
   useEffect(() => {
-    if (!stream || !audioContext) return;
+    if (!stream || stopping) return;
+    if (!audioContext) return giveUp("no-audio");
     const detach = meter.attach(audioContext, stream);
     const activity = createVoiceActivity();
+    // A context the browser keeps suspended hears nothing; that needs a tap, not "no speech".
+    const suspended = setTimeout(() => {
+      if (audioContext.state !== "running") giveUp("needs-tap");
+    }, SUSPENDED_GRACE_MS);
+    if (audioContext.state === "suspended") void audioContext.resume().catch(() => {});
     let frame = requestAnimationFrame(function step(now) {
-      const decision = activity.update(meter.read(now), now);
+      const decision =
+        audioContext.state === "running" ? activity.update(meter.read(now), now) : "waiting";
       if (decision === "stop") return stop();
       if (decision === "no-speech") return giveUp();
       frame = requestAnimationFrame(step);
     });
     return () => {
+      clearTimeout(suspended);
       cancelAnimationFrame(frame);
       detach();
     };
-  }, [stream, audioContext, meter]);
+  }, [stream, audioContext, stopping, meter]);
 
   return { recorder, meter, cancel: dictation.cancel };
 }
@@ -235,8 +337,10 @@ export function useSpaceToggle(enabled: boolean, onToggle: () => void) {
       const target = event.target;
       if (
         target instanceof HTMLElement &&
-        target.closest("button, a, input, textarea, select, [contenteditable], [role=dialog]") &&
-        !target.closest("[data-voice-orb]")
+        target.closest(
+          "button, a, input, textarea, select, [contenteditable], [role=dialog], [role=alertdialog]",
+        ) &&
+        !target.closest("[data-voice-orb] > button")
       )
         return;
       event.preventDefault();

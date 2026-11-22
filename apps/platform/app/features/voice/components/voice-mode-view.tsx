@@ -1,14 +1,26 @@
 import {
   AlertCircleIcon,
   Cancel01Icon,
+  CheckListIcon,
   Clock01Icon,
+  HelpCircleIcon,
   StopIcon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -17,6 +29,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { Shimmer } from "@/components/ui/shimmer";
 import { Switch } from "@/components/ui/switch";
 import { ToolStepTitle } from "@/components/ui/trace";
+import { MessageDeliveryNote } from "@/features/workspace/components/message-delivery-note";
 import { DeliveryState, type Delivery } from "@/features/workspace/components/transcript";
 import { LivePreview } from "@/features/workspace/components/workbench";
 import { raceAgentNames } from "@/features/workspace/race";
@@ -32,14 +45,18 @@ import {
   handoffSettled,
   headlineWaiting,
   initialVoiceLoop,
-  isPreviewRequest,
+  replyAnnouncement,
+  requestedPreview,
+  shouldDiscardRecording,
   shouldListen,
   voiceCaptions,
   voiceHeadline,
   voiceLoop,
+  voiceOrbLabel,
   voiceOrbState,
   type VoiceCaption,
   type VoiceLane,
+  type VoiceLoop,
   type VoiceWorld,
 } from "../voice-mode";
 import {
@@ -50,13 +67,20 @@ import {
   useUserActivation,
   useVoiceListener,
   useVoicePreference,
+  useVoiceSupport,
 } from "../voice-session";
 import { VoiceOrb } from "./voice-orb";
 
 type Agent = VoiceLane["agent"];
 
 /** An app the agent exposed, for the floating preview card. */
-export type VoicePreview = { projectId: string; title: string; agent: Agent };
+export type VoicePreview = {
+  projectId: string;
+  title: string;
+  agent: Agent;
+  /** When the turn that exposed it ran, so "show me the app" opens the newest. */
+  exposedAt: string;
+};
 
 /** A send this page still owns: in flight, failed, or a first message not yet confirmed. */
 export type VoiceDelivery = { agent?: Agent; delivery: Delivery };
@@ -136,6 +160,32 @@ function CaptionLine({ caption }: { caption: VoiceCaption }) {
         </span>
       );
     }
+    case "question":
+      return (
+        <span className="inline-flex max-w-full min-w-0 items-center justify-center gap-2 text-sm text-balance text-foreground">
+          <AgentLabel agent={caption.agent} />
+          <HugeiconsIcon
+            icon={HelpCircleIcon}
+            strokeWidth={1.75}
+            aria-hidden
+            className="size-3.5 shrink-0 text-muted-foreground"
+          />
+          <span className="min-w-0">{caption.text}</span>
+        </span>
+      );
+    case "plan":
+      return (
+        <span className="inline-flex max-w-full min-w-0 items-center justify-center gap-2 text-ui text-muted-foreground">
+          <AgentLabel agent={caption.agent} />
+          <HugeiconsIcon
+            icon={CheckListIcon}
+            strokeWidth={1.75}
+            aria-hidden
+            className="size-3.5 shrink-0"
+          />
+          <span className="min-w-0 truncate">{caption.text}</span>
+        </span>
+      );
     case "queued":
       return (
         <span className="inline-flex max-w-full min-w-0 items-center justify-center gap-2 text-ui text-muted-foreground">
@@ -159,9 +209,12 @@ function CaptionLine({ caption }: { caption: VoiceCaption }) {
 function CaptionStream({
   captions,
   deliveries,
+  onDiscardHeld,
 }: {
   captions: readonly VoiceCaption[];
   deliveries: readonly VoiceDelivery[];
+  /** Drops the sentence voice is holding until it can be sent. */
+  onDiscardHeld: () => void;
 }) {
   const stream = useRef<HTMLDivElement>(null);
   // Layout is an external system: fade the top edge only once lines overflow it.
@@ -203,6 +256,13 @@ function CaptionStream({
                     </span>
                   ))
                 : null}
+              {caption.key === "held" ? (
+                <MessageDeliveryNote label="Not sent yet">
+                  <Button size="xs" variant="ghost" onClick={onDiscardHeld}>
+                    Discard
+                  </Button>
+                </MessageDeliveryNote>
+              ) : null}
             </div>
           </div>
         ))}
@@ -268,6 +328,40 @@ function PreviewCard({
         className="absolute inset-0 rounded-panel outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
       />
     </div>
+  );
+}
+
+/**
+ * One card per exposed app: floating beside the orb on desktop (a race puts Claude's left, as its
+ * lanes do), a bottom row on phones.
+ */
+function PreviewCards({
+  previews,
+  layout,
+  onOpen,
+}: {
+  previews: readonly VoicePreview[];
+  layout: "float" | "sheet";
+  onOpen: (projectId: string) => void;
+}) {
+  if (!previews.length) return null;
+  const cards = previews.map((preview) => (
+    <PreviewCard
+      key={preview.projectId}
+      preview={preview}
+      labelled={previews.length > 1}
+      onOpen={() => onOpen(preview.projectId)}
+    />
+  ));
+  if (layout === "sheet")
+    return <div className="absolute inset-x-3 bottom-3 flex flex-col gap-2">{cards}</div>;
+  return (
+    <>
+      {cards.length > 1 ? (
+        <div className="absolute top-0 right-full mr-8 w-54 xl:mr-16">{cards[0]}</div>
+      ) : null}
+      <div className="absolute top-0 left-full ml-8 w-54 xl:ml-16">{cards.at(-1)}</div>
+    </>
   );
 }
 
@@ -339,30 +433,35 @@ function PreviewOverlay({
   );
 }
 
-/** The journal's captions, then a send this page still owns (in flight or failed). */
-function streamCaptions(lanes: readonly VoiceLane[], deliveries: readonly VoiceDelivery[]) {
+/** The journal's captions, then a send this page still owns (in flight or failed), then a held one. */
+function streamCaptions(
+  lanes: readonly VoiceLane[],
+  deliveries: readonly VoiceDelivery[],
+  held: string | undefined,
+) {
   const pending = deliveries.find(({ delivery }) => delivery.state === "sending") ?? deliveries[0];
-  const captions = voiceCaptions(lanes);
-  if (!pending) return captions;
-  return [
-    ...captions,
-    { kind: "user", key: "delivery", text: pending.delivery.prompt } satisfies VoiceCaption,
-  ].slice(-6);
+  const extra: VoiceCaption[] = [];
+  if (pending) extra.push({ kind: "user", key: "delivery", text: pending.delivery.prompt });
+  if (held) extra.push({ kind: "user", key: "held", text: held });
+  return [...voiceCaptions(lanes), ...extra].slice(-6);
 }
 
 /** Try again or Stop when they apply, End voice mode, then Read replies aloud and Type instead. */
 function VoiceControls({
-  failed,
+  retry,
   working,
   stopping,
+  picker,
   onRetry,
   onStop,
   onEnd,
   onTypeInstead,
 }: {
-  failed: boolean;
+  /** Try again applies (a failure, or a held sentence). */
+  retry: boolean;
   working: boolean;
   stopping: boolean;
+  picker?: ReactNode;
   onRetry: () => void;
   onStop?: () => void;
   onEnd: () => void;
@@ -373,7 +472,7 @@ function VoiceControls({
   return (
     <>
       <div className="mt-4 flex h-9 items-center justify-center gap-2">
-        {failed ? (
+        {retry ? (
           <Button onClick={onRetry}>Try again</Button>
         ) : working && onStop ? (
           <Button variant="outline" disabled={stopping} onClick={onStop}>
@@ -386,6 +485,7 @@ function VoiceControls({
         </Button>
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4.5 gap-y-2">
+        {picker}
         <Label htmlFor={readAloudId}>
           <Switch
             id={readAloudId}
@@ -406,8 +506,121 @@ function VoiceControls({
   );
 }
 
+/** The headline under the orb, and a polite announcement of each finished reply. */
+function VoiceHeadline({
+  loop,
+  world,
+  agent,
+  lanes,
+}: {
+  loop: VoiceLoop;
+  world: VoiceWorld;
+  agent: OrbAgent;
+  lanes: readonly VoiceLane[];
+}) {
+  const headline = voiceHeadline(loop, world, agent);
+  const alert =
+    loop.phase === "failed" || loop.phase === "held" || (!!world.error && headline === world.error);
+  return (
+    <>
+      <p
+        aria-live="polite"
+        data-alert={alert ? "" : undefined}
+        className="mt-1 min-h-4.5 max-w-120 text-center text-xs text-muted-foreground data-alert:text-foreground"
+      >
+        {headlineWaiting(loop, world) ? <Shimmer>{headline}</Shimmer> : headline}
+      </p>
+      <p aria-live="polite" className="sr-only">
+        {replyAnnouncement(lanes)}
+      </p>
+    </>
+  );
+}
+
+/** Try again applies to a failure it can recover from, and to a held sentence. */
+function canRetry(loop: VoiceLoop, world: VoiceWorld) {
+  if (world.supported === false) return false;
+  return (loop.phase === "failed" && loop.reason !== "no-audio") || loop.phase === "held";
+}
+
+/** The loop's own state and the conversation it watches, joined into what the page shows. */
+function useVoiceLoop({
+  lanes,
+  deliveries,
+  previews,
+  page,
+  onSend,
+}: {
+  lanes: readonly VoiceLane[];
+  deliveries: readonly VoiceDelivery[];
+  previews: readonly VoicePreview[];
+  page: Pick<VoiceWorld, "connected" | "starting" | "error">;
+  onSend?: (text: string) => void;
+}) {
+  const [loop, dispatch] = useReducer(voiceLoop, initialVoiceLoop);
+  const [readAloud] = useVoicePreference(READ_ALOUD_KEY);
+  const reader = useReadAloud(readAloud, lanes, lanes.length > 1);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const world = conversationWorld(lanes, deliveries, {
+    ...page,
+    supported: useVoiceSupport(),
+    activated: useUserActivation(),
+    speaking: reader.speaking,
+    overlay: previewId !== null,
+  });
+
+  function send(text: string) {
+    if (!onSend) return dispatch({ type: "hold", text });
+    dispatch({ type: "handoff" });
+    onSend(text);
+  }
+  function heard(raw: string) {
+    const text = raw.trim();
+    if (!text) return dispatch({ type: "no-speech" });
+    const preview = requestedPreview(text, previews);
+    if (preview) return setPreviewId(preview.projectId);
+    send(text);
+  }
+  const listener = useVoiceListener({
+    canListen: (recorder) => shouldListen(loop, { ...world, recorder }),
+    discard: (recorder) => shouldDiscardRecording({ ...world, recorder }),
+    onText: heard,
+    onNoSpeech: () => dispatch({ type: "no-speech" }),
+    onFailure: (failure) => dispatch({ type: "failed", reason: failure }),
+    onHidden: () => dispatch({ type: "pause" }),
+  });
+  const state: VoiceWorld = { ...world, recorder: listener.recorder };
+  // Adjusting state while rendering: the handoff ends once the send shows on the page.
+  if (handoffSettled(loop, state)) dispatch({ type: "settled" });
+
+  function quiet() {
+    listener.cancel();
+    hushReplies();
+  }
+  return {
+    loop,
+    state,
+    meter: listener.meter,
+    previewId,
+    setPreviewId,
+    quiet,
+    /** The orb, Space and Try again: resume, retry, or send the held sentence. */
+    toggle: () => {
+      if (!state.activated && loop.phase === "active") return;
+      if (loop.phase === "held") return send(loop.text);
+      if (loop.phase === "active" || loop.phase === "handoff") quiet();
+      dispatch({ type: "toggle" });
+    },
+    discardHeld: () => dispatch({ type: "discard" }),
+    stop: () => {
+      hushReplies();
+      dispatch({ type: "stop" });
+    },
+  };
+}
+
 /**
- * Voice mode (DESIGN.md "Voice"): one screen for the whole conversation. The orb listens
+ * Voice mode (DESIGN.md "Voice mode"): one screen for the whole conversation. The orb listens
  * hands-free, the sentence is written down and sent as a normal message, the agent's reply and
  * tool steps run as captions, and when the turn ends it listens again. Server data comes in
  * through props from the page's own queries and mutations.
@@ -418,8 +631,10 @@ export function VoiceModeView({
   deliveries = [],
   connected,
   starting = false,
+  error,
   previews = [],
   stopping = false,
+  picker,
   onSend,
   onStop,
   onEnd,
@@ -433,8 +648,12 @@ export function VoiceModeView({
   /** The conversation can take a message. */
   connected: boolean;
   starting?: boolean;
+  /** The conversation is unavailable, or a Stop failed: shown as the headline. */
+  error?: string;
   previews?: readonly VoicePreview[];
   stopping?: boolean;
+  /** The agent and model picker, on the new-app page before the first sentence. */
+  picker?: ReactNode;
   /** Sends a sentence; absent while nothing can take one. */
   onSend?: (text: string) => void;
   /** Interrupts the running turn; absent while it cannot. */
@@ -442,127 +661,106 @@ export function VoiceModeView({
   onEnd: () => void;
   onTypeInstead: () => void;
 }) {
-  const [loop, dispatch] = useReducer(voiceLoop, initialVoiceLoop);
-  const [readAloud] = useVoicePreference(READ_ALOUD_KEY);
-  const reader = useReadAloud(readAloud, lanes, lanes.length > 1);
-  const [previewId, setPreviewId] = useState<string | null>(null);
+  const voice = useVoiceLoop({
+    lanes,
+    deliveries,
+    previews,
+    page: { connected, starting, error },
+    onSend,
+  });
+  const { loop, state } = voice;
   const mobile = useIsMobile();
-  const activated = useUserActivation();
-  const world = conversationWorld(lanes, deliveries, {
-    connected,
-    starting,
-    speaking: reader.speaking,
-    activated,
-  });
-
-  function heard(raw: string) {
-    const text = raw.trim();
-    if (!text) return dispatch({ type: "no-speech" });
-    const preview = previews[0];
-    if (preview && isPreviewRequest(text)) return setPreviewId(preview.projectId);
-    if (!onSend) return dispatch({ type: "send-unavailable", text });
-    dispatch({ type: "handoff" });
-    onSend(text);
-  }
-  const listener = useVoiceListener({
-    canListen: (recorder) => shouldListen(loop, { ...world, recorder }),
-    onText: heard,
-    onNoSpeech: () => dispatch({ type: "no-speech" }),
-    onFailure: (failure) =>
-      dispatch({ type: failure === "microphone" ? "microphone-failed" : "transcription-failed" }),
-  });
-  const state: VoiceWorld = { ...world, recorder: listener.recorder };
-  // Adjusting state while rendering: the handoff ends once the send shows on the page.
-  if (handoffSettled(loop, state)) dispatch({ type: "settled" });
-
-  function toggle() {
-    // Before any gesture, the tap itself is what lets listening start.
-    if (!activated) return;
-    if (loop.phase !== "paused" && loop.phase !== "failed") {
-      listener.cancel();
-      hushReplies();
-    }
-    dispatch({ type: "toggle" });
-  }
-  function retry() {
-    if (loop.phase === "failed" && loop.reason === "send" && loop.text && onSend) {
-      dispatch({ type: "handoff" });
-      onSend(loop.text);
-    } else dispatch({ type: "retry" });
-  }
-  function leave(then: () => void) {
-    listener.cancel();
-    hushReplies();
+  useSpaceToggle(voice.previewId === null && state.supported === true, voice.toggle);
+  const shownPreview = previews.find((preview) => preview.projectId === voice.previewId);
+  // Leaving with a held sentence asks first: it is never dropped silently.
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const leave = (then: () => void) => {
+    if (loop.phase === "held") return setLeaving(() => then);
+    voice.quiet();
     then();
-  }
-  useSpaceToggle(previewId === null, toggle);
-
-  const shownPreview = previews.find((preview) => preview.projectId === previewId);
-  // One card per exposed app: floating beside the orb on desktop, a bottom row on phones.
-  const cards = previews.map((preview) => (
-    <PreviewCard
-      key={preview.projectId}
-      preview={preview}
-      labelled={previews.length > 1}
-      onOpen={() => setPreviewId(preview.projectId)}
-    />
-  ));
+  };
 
   return (
     <div
       className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-5 pt-2 pb-7 data-previews:max-md:pb-28"
       data-previews={previews.length ? "" : undefined}
     >
-      <div className="relative flex shrink-0 justify-center" data-voice-orb>
-        <VoiceOrb
-          state={voiceOrbState(loop, state)}
-          agent={agent}
-          meter={listener.meter}
-          label={loop.phase === "paused" ? "Resume listening" : "Pause listening"}
-          onClick={toggle}
-        />
-        {/* Desktop: the card floats right of the orb; a race puts Claude's left, as its lanes do. */}
-        {!mobile && cards.length > 1 ? (
-          <div className="absolute top-0 right-full mr-8 w-54 xl:mr-16">{cards[0]}</div>
-        ) : null}
-        {!mobile && cards.length ? (
-          <div className="absolute top-0 left-full ml-8 w-54 xl:ml-16">{cards.at(-1)}</div>
-        ) : null}
-      </div>
-      <p
-        aria-live="polite"
-        data-failed={loop.phase === "failed" ? "" : undefined}
-        className="mt-1 min-h-4.5 max-w-120 text-center text-xs text-muted-foreground data-failed:text-foreground"
-      >
-        {headlineWaiting(loop, state) ? (
-          <Shimmer>{voiceHeadline(loop, state, agent)}</Shimmer>
-        ) : (
-          voiceHeadline(loop, state, agent)
+      <div className="relative flex shrink-0 justify-center">
+        <div data-voice-orb>
+          <VoiceOrb
+            state={voiceOrbState(loop, state)}
+            agent={agent}
+            meter={voice.meter}
+            label={voiceOrbLabel(loop, state)}
+            disabled={state.supported === false}
+            onClick={voice.toggle}
+          />
+        </div>
+        {mobile ? null : (
+          <PreviewCards previews={previews} layout="float" onOpen={voice.setPreviewId} />
         )}
-      </p>
+      </div>
+      <VoiceHeadline loop={loop} world={state} agent={agent} lanes={lanes} />
       <div className="mt-2.5 flex w-full justify-center">
-        <CaptionStream captions={streamCaptions(lanes, deliveries)} deliveries={deliveries} />
+        <CaptionStream
+          captions={streamCaptions(
+            lanes,
+            deliveries,
+            loop.phase === "held" ? loop.text : undefined,
+          )}
+          deliveries={deliveries}
+          onDiscardHeld={voice.discardHeld}
+        />
       </div>
       <VoiceControls
-        failed={loop.phase === "failed"}
-        working={world.working}
+        retry={canRetry(loop, state)}
+        working={state.working}
         stopping={stopping}
-        onRetry={retry}
+        picker={lanes.length || deliveries.length ? undefined : picker}
+        onRetry={voice.toggle}
         onStop={
           onStop &&
           (() => {
-            hushReplies();
-            dispatch({ type: "stop" });
+            voice.stop();
             onStop();
           })
         }
         onEnd={() => leave(onEnd)}
         onTypeInstead={() => leave(onTypeInstead)}
       />
-      {previews.length && mobile ? (
-        <div className="absolute inset-x-3 bottom-3 flex flex-col gap-2">{cards}</div>
+      {mobile ? (
+        <PreviewCards previews={previews} layout="sheet" onOpen={voice.setPreviewId} />
       ) : null}
-      <PreviewOverlay preview={shownPreview} mobile={mobile} onClose={() => setPreviewId(null)} />
+      <PreviewOverlay
+        preview={shownPreview}
+        mobile={mobile}
+        onClose={() => voice.setPreviewId(null)}
+      />
+      <AlertDialog open={leaving !== null} onOpenChange={(open) => !open && setLeaving(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard the unsent sentence?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {loop.phase === "held" ? `“${loop.text}” has not been sent yet.` : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                const then = leaving;
+                setLeaving(null);
+                voice.discardHeld();
+                voice.quiet();
+                then?.();
+              }}
+            >
+              Discard and leave
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

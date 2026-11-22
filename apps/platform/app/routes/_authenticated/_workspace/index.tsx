@@ -6,12 +6,20 @@ import { z } from "zod";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { VoiceModeView } from "@/features/voice/components/voice-mode-view";
-import { useVoicePreference, VOICE_MODE_KEY } from "@/features/voice/voice-session";
+import {
+  useVoicePreference,
+  useVoiceSupport,
+  VOICE_MODE_KEY,
+} from "@/features/voice/voice-session";
 import type { ComposerSubmission } from "@/features/workspace/chat";
+import { ModelPicker } from "@/features/workspace/components/model-picker";
 import type { Delivery } from "@/features/workspace/components/transcript";
 import { WorkspaceView } from "@/features/workspace/components/workspace-view";
-import { useDictationSupport } from "@/features/workspace/composer-dictation";
-import { NewAppChoiceContext, type NewAppChoice } from "@/features/workspace/new-app-choice";
+import {
+  NewAppChoiceContext,
+  raceFrom,
+  type NewAppChoice,
+} from "@/features/workspace/new-app-choice";
 import { useSendPrompt, useStartRace } from "@/features/workspace/send";
 
 export const Route = createFileRoute("/_authenticated/_workspace/")({
@@ -59,6 +67,32 @@ function spokenSubmission(prompt: string, choice: NewAppChoice | undefined): Com
     model: choice?.model ?? (agent === "claude" ? "default" : undefined),
     effort: choice?.effort,
   };
+}
+
+/**
+ * The composer's own agent and model picker, in voice mode before the first sentence: the same
+ * choice (kept by this page) decides which agent builds the app, or a race of both.
+ */
+function VoiceModelPicker({
+  choice,
+  onChange,
+}: {
+  choice: NewAppChoice | undefined;
+  onChange: (choice: NewAppChoice) => void;
+}) {
+  const single = choice?.agent === "both" ? undefined : choice;
+  const agent = single?.agent ?? "claude";
+  return (
+    <ModelPicker
+      agent={agent}
+      agents={["claude", "codex"]}
+      // Claude's model alias is "default"; Codex without a model uses its own default.
+      model={single?.model ?? (agent === "claude" ? "default" : undefined)}
+      effort={single?.effort}
+      race={{ selected: choice?.agent === "both", onSelect: () => onChange(raceFrom(choice)) }}
+      onChange={onChange}
+    />
+  );
 }
 
 /** The Voice mode switch: shown only where dictation can record, and kept in this browser. */
@@ -123,7 +157,8 @@ function NewThread() {
   // app is created.
   const [choice, setChoice] = useState<NewAppChoice>();
   const { launch, delivery } = useLaunch(choice);
-  const { supported: voiceSupported } = useDictationSupport();
+  // Voice also needs Web Audio, to hear when the owner stops talking.
+  const voiceSupported = useVoiceSupport() === true;
   const [voiceMode, setVoiceMode] = useVoicePreference(VOICE_MODE_KEY);
   const voice = voiceSupported && voiceMode && (
     <VoiceModeView
@@ -131,6 +166,7 @@ function NewThread() {
       lanes={[]}
       deliveries={delivery ? [{ delivery }] : []}
       connected
+      picker={<VoiceModelPicker choice={choice} onChange={setChoice} />}
       onSend={launch && ((prompt) => launch(spokenSubmission(prompt, choice), undefined, true))}
       onEnd={() => setVoiceMode(false)}
       onTypeInstead={() => setVoiceMode(false)}
