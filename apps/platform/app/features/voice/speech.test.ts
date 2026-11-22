@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 
+import { z } from "zod";
+
 // Who is signed in, as the auth server would answer; null is signed out.
 let session: { ownerId: string; enabled: boolean } | null = null;
 void mock.module("../auth/auth.server", () => ({ readSession: async () => session }));
@@ -45,7 +47,7 @@ const speak = (body: string, headers: Record<string, string> = {}) =>
     }),
   );
 
-test("a signed-in, allowlisted, same-origin sentence comes back as mp3 from the fixed voice", async () => {
+test("a signed-in, allowlisted, same-origin sentence comes back as mp3 from the first voice", async () => {
   const response = await speak(JSON.stringify({ text: "  Your page is up.  " }));
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toBe("audio/mpeg");
@@ -56,12 +58,32 @@ test("a signed-in, allowlisted, same-origin sentence comes back as mp3 from the 
   expect(calls[0]?.url).toBe("https://openrouter.ai/api/v1/audio/speech");
   expect(calls[0]?.headers.get("authorization")).toBe("Bearer or-test-key");
   expect(JSON.parse(calls[0]?.body ?? "")).toEqual({
-    model: "openai/gpt-4o-mini-tts-2025-12-15",
+    model: "elevenlabs/eleven-flash-v2.5",
     input: "Your page is up.",
-    voice: "coral",
+    voice: "sarah",
     response_format: "mp3",
-    instructions: "Speak warmly and conversationally, at a natural pace, clearly.",
   });
+});
+
+test("a model that fails hands the sentence to the next one, with that model's own voice", async () => {
+  let failFirst = true;
+  upstream = () => {
+    if (failFirst) {
+      failFirst = false;
+      return Response.json({ error: { message: "model unavailable" } }, { status: 400 });
+    }
+    return new Response(new Uint8Array([0xff, 0xf3]), {
+      headers: { "content-type": "audio/mpeg" },
+    });
+  };
+  session = { ownerId: "fallback", enabled: true };
+  const response = await speak(JSON.stringify({ text: "Fallback works." }));
+  expect(response.status).toBe(200);
+  expect(calls).toHaveLength(2);
+  const sent = z.object({ model: z.string(), voice: z.string() });
+  const [first, second] = calls.map((call) => sent.parse(JSON.parse(call.body)));
+  expect(first?.model).not.toBe(second?.model);
+  expect(second?.voice).toBeTruthy();
 });
 
 test("cross-origin, signed-out and non-allowlisted requests never reach the provider", async () => {

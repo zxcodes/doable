@@ -3,11 +3,23 @@ import { z } from "zod";
 import { readSession } from "../auth/auth.server";
 import { MAX_SPEECH_CHARS } from "./read-aloud";
 
-/** OpenRouter text-to-speech on the same key as dictation. One voice, chosen here only. */
-const SPEECH_MODEL = "openai/gpt-4o-mini-tts-2025-12-15";
-const SPEECH_VOICE = "coral";
-const SPEECH_INSTRUCTIONS = "Speak warmly and conversationally, at a natural pace, clearly.";
+/**
+ * OpenRouter text-to-speech on the same key as dictation, tried in order: voices are per model,
+ * so each entry carries its own (OpenRouter's speech endpoint has no cross-model fallback list).
+ * All are in OpenRouter's speech catalog (GET /api/v1/audio/speech/models) with mp3 output.
+ */
+const SPEECH_MODELS = [
+  { model: "elevenlabs/eleven-flash-v2.5", voice: "sarah" },
+  { model: "elevenlabs/eleven-turbo-v2.5", voice: "sarah" },
+  { model: "microsoft/mai-voice-2.1", voice: "en-US-Harper:MAI-Voice-2.1" },
+  { model: "mistralai/voxtral-mini-tts-2603", voice: "en_paul_neutral" },
+] as const;
+/** After a model fails, start from the next one for a while instead of failing first each time. */
+const SKIP_FAILED_MS = 10 * 60_000;
+const failedAt = new Map<string, number>();
 const SPEECH_TIMEOUT_MS = 30_000;
+/** A model must start answering this fast, so two attempts fit inside the client's 15 s wait. */
+const SPEECH_HEADERS_MS = 6_000;
 const MAX_REQUEST_BYTES = 8 * 1024;
 /** Sentences one owner may have spoken per minute: a long reply is a few dozen. */
 const SPEECH_PER_MINUTE = 120;
@@ -92,29 +104,50 @@ export async function speechResponse(request: Request) {
   if (limit === "daily")
     return respond("Today's read-aloud allowance is used up.", 429, { limit: "daily" });
   if (limit) return respond("Too many speech requests. Try again soon.", 429, { limit });
-  let upstream: Response;
-  try {
-    upstream = await fetch("https://openrouter.ai/api/v1/audio/speech", {
-      method: "POST",
-      headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model: SPEECH_MODEL,
-        input: text,
-        voice: SPEECH_VOICE,
-        response_format: "mp3",
-        instructions: SPEECH_INSTRUCTIONS,
-      }),
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(SPEECH_TIMEOUT_MS)]),
-    });
-  } catch {
-    return respond("Speech failed.", 502);
+  const now = Date.now();
+  const order = [
+    ...SPEECH_MODELS.filter((entry) => now - (failedAt.get(entry.model) ?? 0) > SKIP_FAILED_MS),
+    ...SPEECH_MODELS.filter((entry) => now - (failedAt.get(entry.model) ?? 0) <= SKIP_FAILED_MS),
+  ];
+  let upstream: Response | undefined;
+  // The whole reply (headers and audio) shares one cap; each attempt must also start in time.
+  const overall = AbortSignal.any([request.signal, AbortSignal.timeout(SPEECH_TIMEOUT_MS)]);
+  for (const entry of order) {
+    if (overall.aborted) break;
+    const slow = new AbortController();
+    const timer = setTimeout(() => slow.abort(), SPEECH_HEADERS_MS);
+    try {
+      const reply = await fetch("https://openrouter.ai/api/v1/audio/speech", {
+        method: "POST",
+        headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: entry.model,
+          input: text,
+          voice: entry.voice,
+          response_format: "mp3",
+        }),
+        signal: AbortSignal.any([overall, slow.signal]),
+      });
+      clearTimeout(timer);
+      const type = reply.headers.get("content-type") ?? "";
+      if (reply.ok && reply.body && type.startsWith("audio/")) {
+        upstream = reply;
+        failedAt.delete(entry.model);
+        break;
+      }
+      // Provider errors are JSON and may echo the text: only the model and status are logged.
+      await reply.body?.cancel().catch(() => undefined);
+      console.warn(`[speech] ${entry.model} answered ${reply.status}`);
+      // The key itself was refused or is out of credit: no other model will do better.
+      if (reply.status === 401 || reply.status === 402) break;
+    } catch {
+      clearTimeout(timer);
+      if (request.signal.aborted) break;
+      console.warn(`[speech] ${entry.model} did not answer in time`);
+    }
+    failedAt.set(entry.model, Date.now());
   }
-  // Provider errors are JSON and may echo the text: only the status leaves this server.
-  const type = upstream.headers.get("content-type") ?? "";
-  if (!upstream.ok || !upstream.body || !type.startsWith("audio/")) {
-    await upstream.body?.cancel().catch(() => undefined);
-    return respond("Speech failed.", 502);
-  }
+  if (!upstream?.body) return respond("Speech failed.", 502);
   return new Response(upstream.body, {
     headers: { ...headers, "content-type": "audio/mpeg" },
   });

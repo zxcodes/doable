@@ -394,12 +394,15 @@ adding anyone else.
   the sentence as `audio/mpeg` (`no-store`, `nosniff`) for voice mode's
   read-aloud. It uses the same `OPENROUTER_API_KEY` (503 `{ configured: false }`
   without it, and the browser's own `en-US` voice reads instead; other 503s are
-  retried per sentence): `openai/gpt-4o-mini-tts-2025-12-15`, voice `coral`, fixed
-  speaking instructions; the client cannot choose the model or voice. 120
+  retried per sentence). Models are tried in order, each with its own voice, until one
+  answers with audio: `elevenlabs/eleven-flash-v2.5` (`sarah`), `elevenlabs/eleven-turbo-v2.5`
+  (`sarah`), `microsoft/mai-voice-2.1` (`en-US-Harper:MAI-Voice-2.1`),
+  `mistralai/voxtral-mini-tts-2603` (`en_paul_neutral`); a model that fails is tried last for
+  10 minutes, and only its model id and status are logged. The client cannot choose the model or voice. 120
   requests per owner per minute and 200,000 characters per owner per UTC day,
-  in process memory (429, the daily one with `{ limit: "daily" }`), a 30-second
-  provider timeout, and
-  provider errors return only 502; the text and key are never logged or echoed.
+  in process memory (429, the daily one with `{ limit: "daily" }`), 6 seconds for
+  each model to start answering within a 30-second cap per request (a refused or
+  unfunded key, 401/402, stops at once), and provider errors return only 502; the text and key are never logged or echoed.
 - Before each send, when a GitHub token is available, the web sends `{ token }`
   to private `POST /github`. The runtime retains it in memory for Claude's
   GitHub tooling and does not return it to the browser or log it in the transcript.
