@@ -5,7 +5,11 @@ import { createInterface } from "node:readline";
 import { ModelCatalogSchema, type ModelCatalog } from "@doable/protocol/models";
 import { z } from "zod";
 
-import { getCodexModelCatalog } from "./codex-models.server";
+import {
+  getCodexModelCatalog,
+  peekCodexModelCatalog,
+  PREFERRED_CODEX_MODEL,
+} from "./codex-models.server";
 
 const Id = z.string().min(1).max(256);
 /** Recorded from the pinned Claude Code 2.1.330 `initialize` control response. */
@@ -147,17 +151,63 @@ export function getModelCatalog(agent: "claude" | "codex"): Promise<ModelCatalog
   return pending;
 }
 
-/** Only identifiers and efforts the native catalog offers may reach `--model`/`--effort`. */
-export async function validateModelChoice(
+type ModelChoice = { model?: string; effort?: string };
+
+/**
+ * Only identifiers and efforts the catalog offers may reach `--model`/`--effort`; null refuses
+ * the choice. Without a model the catalog's default runs, so Codex runs Doable's preferred
+ * model rather than picking its own. Effort stays the model's default unless one was picked.
+ */
+export function chooseModel(
+  catalog: ModelCatalog,
+  model: string | undefined,
+  effort: string | undefined,
+): ModelChoice | null {
+  if (model === undefined && effort !== undefined) return null;
+  const option = catalog.models.find((candidate) =>
+    model === undefined ? candidate.isDefault : candidate.id === model,
+  );
+  if (!option) return model === undefined ? {} : null;
+  if (effort === undefined) return { model: option.id };
+  return option.reasoning?.options.some((candidate) => candidate.value === effort)
+    ? { model: option.id, effort }
+    : null;
+}
+
+/**
+ * A Codex choice against the last catalog read, or none yet. Before any catalog an explicit pick
+ * goes through unchecked (app-server refuses an unknown model, and it travels as JSON, not argv)
+ * and no model runs the preferred one. The preferred model the catalog no longer offers came from
+ * that default, not the owner, so it falls back to the catalog's default.
+ */
+export function chooseCodexModel(
+  catalog: ModelCatalog | undefined,
+  model: string | undefined,
+  effort: string | undefined,
+): ModelChoice | null {
+  if (model === undefined && effort !== undefined) return null;
+  if (!catalog) {
+    if (model === undefined) return { model: PREFERRED_CODEX_MODEL };
+    return effort === undefined ? { model } : { model, effort };
+  }
+  const offered = catalog.models.some((candidate) => candidate.id === model);
+  if (model !== PREFERRED_CODEX_MODEL || offered) return chooseModel(catalog, model, effort);
+  const fallback = catalog.models.find((candidate) => candidate.isDefault)?.id;
+  const kept = fallback === undefined ? null : chooseModel(catalog, fallback, effort);
+  return kept ?? chooseModel(catalog, undefined, undefined);
+}
+
+/**
+ * The model and effort a send runs with. Claude's clients always name a model (its alias is
+ * `default`). A Codex send never waits for discovery: it is checked against the last catalog
+ * read (see `chooseCodexModel`).
+ */
+export async function resolveModelChoice(
   model: string | undefined,
   effort: string | undefined,
   agent: "claude" | "codex",
-) {
-  if (model === undefined) return effort === undefined;
-  const option = (await getModelCatalog(agent)).models.find((candidate) => candidate.id === model);
-  if (!option) return false;
-  return (
-    effort === undefined ||
-    (option.reasoning?.options.some((candidate) => candidate.value === effort) ?? false)
-  );
+): Promise<ModelChoice | null> {
+  if (agent === "codex") return chooseCodexModel(peekCodexModelCatalog(), model, effort);
+  if (model === undefined) return effort === undefined ? {} : null;
+  return chooseModel(await getModelCatalog(agent), model, effort);
 }

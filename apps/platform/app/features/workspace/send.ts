@@ -238,7 +238,7 @@ export function useStartRace() {
           agent: side,
           race: { id: race.id, side },
         });
-        // Claude's model alias is "default"; Codex without a model uses its own default.
+        // Claude's model alias is "default"; Codex without a model runs its catalog's default.
         const model = choice[side]?.model ?? (side === "claude" ? "default" : undefined);
         deliver.mutate({
           projectId,

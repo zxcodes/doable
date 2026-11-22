@@ -324,22 +324,26 @@ export function ModelPicker({
   const [open, setOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const effortLabelId = useId();
+  // Without a model the trigger names the catalog's default, so that catalog loads while closed.
+  const labelled = (entry: Agent) => entry === agent && model === undefined && !race?.selected;
   const codex = useQuery({
     ...codexConnectionQueryOptions(),
-    enabled: open && agents.includes("codex"),
+    enabled: agents.includes("codex") && (open || labelled("codex")),
   });
   const connected = (entry: Agent) => (entry === "codex" ? codex.data?.connected : true);
   const catalogs = useQueries({
     queries: agents.map((entry) => ({
       ...modelCatalogQueryOptions(entry),
-      enabled: open && connected(entry) === true,
+      enabled: (open || labelled(entry)) && connected(entry) === true,
     })),
   });
   const catalog = catalogs[agents.indexOf(agent)];
   const raceSelected = !!race?.selected;
+  // No model runs the catalog's default (the server resolves a Codex send without one).
+  const current = model ?? catalog?.data?.models.find((entry) => entry.isDefault)?.id;
   const selected = raceSelected
     ? undefined
-    : catalog?.data?.models.find((entry) => entry.id === model);
+    : catalog?.data?.models.find((entry) => entry.id === current);
   const name = modelDisplayName(catalog?.data, model);
   const effortLabel = effort ? effortDisplayName(effort) : null;
   const openConnections = () => {
@@ -393,10 +397,10 @@ export function ModelPicker({
                   connected={connected(entry)}
                   connectionError={entry === "codex" && codex.isError && !codex.data}
                   onRetryConnection={() => void codex.refetch()}
-                  selected={entry === agent && !raceSelected ? model : undefined}
+                  selected={entry === agent && !raceSelected ? current : undefined}
                   onConnect={openConnections}
                   onSelect={(option) => {
-                    if (raceSelected || entry !== agent || option.id !== model)
+                    if (raceSelected || entry !== agent || option.id !== current)
                       onChange({ agent: entry, model: option.id });
                     setOpen(false);
                   }}
@@ -417,12 +421,12 @@ export function ModelPicker({
             </CommandGroup>
           </CommandList>
         </Command>
-        {selected?.reasoning && model ? (
+        {selected?.reasoning && current ? (
           <ModelPickerEffort
             offeredReasoning={selected.reasoning}
             effortLabelId={effortLabelId}
             reasoning={effort}
-            onReasoningChange={(value) => onChange({ agent, model, effort: value })}
+            onReasoningChange={(value) => onChange({ agent, model: current, effort: value })}
           />
         ) : null}
         <PickerKeyHints />

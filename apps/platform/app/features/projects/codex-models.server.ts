@@ -32,8 +32,17 @@ const CodexModels = z.looseObject({
     .max(2000),
   nextCursor: z.string().nullable().optional(),
 });
-/** Normalize only native metadata; keep identifiers, aliases and effort choices unchanged. */
-async function readNativeModelCatalog(input: {
+/**
+ * Doable's Codex default when the owner picks no model: Codex's own default is too slow for a
+ * race. A catalog without it keeps the native default.
+ */
+export const PREFERRED_CODEX_MODEL = "gpt-5.6-sol";
+
+/**
+ * Normalize only native metadata; keep identifiers, order, aliases and effort choices unchanged,
+ * except that the preferred model, when offered, is the only default.
+ */
+export async function readNativeModelCatalog(input: {
   nativeVersion: string;
   request: (method: string, params: JsonValue) => Promise<JsonValue>;
 }): Promise<ModelCatalog> {
@@ -70,8 +79,12 @@ async function readNativeModelCatalog(input: {
     seen.add(response.nextCursor);
     cursor = response.nextCursor;
   }
+  const unique = [...new Map(models.map((model) => [model.id, model])).values()];
+  const preferred = unique.some((model) => model.id === PREFERRED_CODEX_MODEL);
   return ModelCatalogSchema.parse({
-    models: [...new Map(models.map((model) => [model.id, model])).values()],
+    models: preferred
+      ? unique.map((model) => ({ ...model, isDefault: model.id === PREFERRED_CODEX_MODEL }))
+      : unique,
     source: `codex · native API · ${input.nativeVersion}`,
     nativeVersion: input.nativeVersion,
     fetchedAt: new Date().toISOString(),
@@ -132,11 +145,29 @@ async function discover() {
   }
 }
 
+let failedAt = 0;
+
 export function getCodexModelCatalog() {
   if (cached && Date.now() - Date.parse(cached.fetchedAt) < 5 * 60_000)
     return Promise.resolve(cached);
-  pending ??= discover()
-    .then((catalog) => (cached = catalog))
-    .finally(() => (pending = undefined));
+  if (!pending) {
+    pending = discover()
+      .then((catalog) => (cached = catalog))
+      .finally(() => (pending = undefined));
+    pending.catch(() => (failedAt = Date.now()));
+  }
   return pending;
+}
+
+/**
+ * The last catalog read, even a stale one, without waiting: a send must not wait for discovery.
+ * A missing or stale catalog is refreshed in the background, at most once a minute after a
+ * failed discovery.
+ */
+export function peekCodexModelCatalog() {
+  if (Date.now() - failedAt >= 60_000)
+    getCodexModelCatalog().catch((error) =>
+      console.error("Could not refresh the Codex model catalog", error),
+    );
+  return cached;
 }

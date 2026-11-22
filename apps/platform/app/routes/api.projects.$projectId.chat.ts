@@ -10,7 +10,7 @@ import {
   readClaudeToken,
 } from "../features/projects/claude-connection.server";
 import { CodexReconnectError, readCodexAccess } from "../features/projects/codex-connection.server";
-import { validateModelChoice } from "../features/projects/models.server";
+import { resolveModelChoice } from "../features/projects/models.server";
 import {
   releaseOpeningSandbox,
   SandboxCapacityError,
@@ -111,10 +111,21 @@ async function relay(request: Request, projectId: string) {
       return new Response(null, { status: 415 });
     const input = action.safeParse(await request.json().catch(() => null));
     if (!input.success) return new Response("Invalid chat action", { status: 400 });
-    if (
-      "prompt" in input.data &&
-      !(await validateModelChoice(input.data.model, input.data.effort, project.agent))
-    )
+    // Resolved once here: a Codex send without a model runs the catalog's default. A catalog
+    // failure is not a sandbox failure, so it never reaches the sandbox handling below.
+    let choice: Awaited<ReturnType<typeof resolveModelChoice>> = {};
+    if ("prompt" in input.data) {
+      try {
+        choice = await resolveModelChoice(input.data.model, input.data.effort, project.agent);
+      } catch (error) {
+        console.error("Could not load the model catalog", projectId, error);
+        return Response.json(
+          { error: "Could not load the models. Try again." },
+          { status: 503, headers: { "cache-control": "no-store" } },
+        );
+      }
+    }
+    if (choice === null)
       return new Response("Choose a model and effort this agent offers", { status: 400 });
     if (Buffer.byteLength(JSON.stringify(input.data)) > 24 * 1024)
       return new Response("Message is too long", { status: 400 });
@@ -174,7 +185,14 @@ async function relay(request: Request, projectId: string) {
     const response = await fetch(new URL("/messages", runtime), {
       method: "POST",
       headers,
-      body: JSON.stringify({ ...input.data, attachmentText, agent: project.agent, codex, claude }),
+      body: JSON.stringify({
+        ...input.data,
+        ...choice,
+        attachmentText,
+        agent: project.agent,
+        codex,
+        claude,
+      }),
       redirect: "error",
     });
     await response.body?.cancel();

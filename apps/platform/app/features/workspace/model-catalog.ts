@@ -25,8 +25,13 @@ export const modelCatalogQueryOptions = (agent: Agent) =>
     staleTime: 300_000,
   });
 
-/** A model's display name from its catalog, else a readable form of its id. */
+/**
+ * A model's display name from its catalog, else a readable form of its id. No model names the
+ * catalog's default, which the server runs (Codex sends omit the model).
+ */
 export function modelDisplayName(catalog: ModelCatalog | undefined, model: string | undefined) {
-  const entry = catalog?.models.find((option) => option.id === model);
+  const entry = catalog?.models.find((option) =>
+    model === undefined ? option.isDefault : option.id === model,
+  );
   return entry?.name ?? (!model || model === "default" ? "Default" : effortDisplayName(model));
 }

@@ -841,7 +841,7 @@ function ComposerFooter({
 
 /**
  * The agent and model a send uses. Codex has no "default" alias: without a model the send omits
- * it and Codex uses its own. A race applies each side's model when it delivers, so its
+ * it and the server runs the Codex catalog's default. A race applies each side's model when it delivers, so its
  * submission names none.
  */
 function composerChoice(

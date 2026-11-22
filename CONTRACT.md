@@ -232,7 +232,19 @@ adding anyone else.
   project. The default is Claude. It reads Claude's `initialize` or Codex's
   `model/list` catalog without sending a turn. Send and edit validate optional
   `model` and `effort` against the thread's agent catalog. Omitting both uses
-  the agent's defaults. Changes apply between turns; each harness resumes its
+  the agent's defaults. Codex's catalog marks `gpt-5.6-sol` as its only default
+  when `model/list` offers it (native order otherwise kept), else keeps Codex's
+  own; the chat relay sends a Codex send or edit without a model (race sides,
+  new Codex apps, follow-ups) with that default's id and no effort, so the
+  model's own default effort applies and Codex never picks its own model. A
+  Codex send never waits for discovery: it is checked against the last catalog
+  read, even a stale one, which refreshes in the background (at most once a
+  minute after a failed discovery). Before any catalog has been read, a send
+  without a model runs `gpt-5.6-sol` and an explicit pick goes through
+  unchecked (app-server refuses an unknown model). A `gpt-5.6-sol` the catalog
+  no longer offers runs the catalog's default, keeping its effort when that
+  model offers it. When a Claude catalog cannot be read the send answers 503
+  `{ error }` without touching the sandbox. Changes apply between turns; each harness resumes its
   own saved conversation. Message
   records retain the selection; queue records keep their prompt as `data` and
   store the queued selection separately as `choice`.
@@ -370,18 +382,24 @@ project checks as chat before resolving the sandbox. The private runtime and
 | `preview`                | `GET /preview`           | Runtime liveness for the agent-managed server on port 5173; the web returns the preview URL (signed claim link on Fargate) or null |
 | `terminal`               | `GET /terminal`          | Bounded, redacted tail of the preview log                                                                                          |
 
-Claude starts the preview through the runtime's MCP tool `expose_app`
+Claude and Codex start the preview through the runtime's MCP tool `expose_app`
 (`POST /mcp`, JSON-RPC, `{ port: 5173, name, command }`), which starts or reuses
 the command on port 5173, writes its output to the preview log, saves it as
 `exposed-app.json` and journals an `exposed-app` record during an active turn.
-`/mcp` accepts only a random per-boot MCP token passed to Claude in its MCP
-config; it never accepts the runtime bearer, and the bearer is never in
-Claude's argv or environment. On boot the runtime restarts the saved command,
+`/mcp` accepts only a random per-boot MCP token, passed to Claude in its MCP
+config and to Codex app-server in `DOABLE_MCP_TOKEN` (named by
+`mcp_servers.doable.bearer_token_env_var`, never in its argv, and excluded from
+its shell tools' environment); it never accepts the runtime bearer, and the
+bearer is never in either agent's argv or environment. Codex approves the
+server's tools up front (`default_tools_approval_mode = "approve"`), and its
+`mcpToolCall` items are journaled as the same `tool_use`/`tool_result` frames as
+Claude's `mcp__doable__expose_app` call. On boot the runtime restarts the saved command,
 or `npm run dev` when the app has a dev script and the journal or preview log
 shows the preview was used, after `npm install` when the lockfile no longer
 matches the image's starter (agent installs land in the previous container's
-image layer through the `node_modules` symlink). Codex has no MCP server and
-starts the preview with its command tools.
+image layer through the `node_modules` symlink). When the tool is unavailable
+the agent starts the dev server itself (Codex detached with `setsid`, so it
+outlives the turn); that server is not restarted after the sandbox sleeps.
 Preview health is independent of thread status. No builds or revisions are
 published automatically. While a `preview-error` is current the stage shows a
 notice above the preview whose Fix it sends a normal chat `send` with the
