@@ -55,10 +55,11 @@ if ((await readdir(cwd)).length === 0) {
 }
 const socketToken = crypto.randomUUID();
 await writeFile(socketTokenFile, socketToken, { mode: 0o600 });
-// Claude reaches /mcp with this per-boot token only. The runtime bearer never enters its argv
-// or environment, so tools cannot drive /messages, /events or /github with it.
+// Claude and Codex reach /mcp with this per-boot token only. The runtime bearer never enters
+// their argv or environment, so tools cannot drive /messages, /events or /github with it.
 const mcpToken = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
 const mcpBearer = digest(`Bearer ${mcpToken}`);
+const mcpUrl = `http://127.0.0.1:${runtimePort}/mcp`;
 
 let active = false;
 let queued = null;
@@ -229,17 +230,18 @@ const commonInstructions = [
   "If the dev server cannot start because dependencies are missing, install them and retry in the same turn; do not ask the user to install them.",
   "Commit or push only when asked. If the user authorizes creating a public GitHub repository and there is no remote, use gh repo create NAME --public --source=. --remote=origin --push. For an existing GitHub remote, use git push when asked. The sandbox can only publish to public repositories. Use GH_TOKEN through gh or Git; never print it, write it to disk, or put it in a URL.",
 ];
-const instructions = [
-  ...commonInstructions,
-  `When the request needs a web preview, call mcp__doable__expose_app with the foreground dev-server command, a short name and port 5173; for the Vite template the command is npm run dev. It starts or reuses the server, which must bind 0.0.0.0 on strict port 5173, writes its output to ${terminalLog} for the Terminal tab, and adds an Open Preview card to this turn. Do not start the dev server yourself, and do not link 127.0.0.1 or localhost URLs; tell the user to open the Preview card.`,
+// Both agents reach expose_app on the runtime's /mcp, and both name it mcp__doable__expose_app:
+// Claude's MCP tool name, and Codex's mcp__<server> namespace with the expose_app tool.
+const previewInstructions = (fallback) => [
+  `When the request needs a web preview, call mcp__doable__expose_app (the doable MCP server's expose_app tool) with the foreground dev-server command, a short name and port 5173; for the Vite template the command is npm run dev. It starts or reuses the server, which must bind 0.0.0.0 on strict port 5173, writes its output to ${terminalLog} for the Terminal tab, and adds an Open Preview card to this turn. Do not start the dev server yourself, and do not link 127.0.0.1 or localhost URLs; tell the user to open the Preview card.`,
   "Only an app registered with expose_app restarts after the sandbox sleeps; a server started any other way stops. Never put credentials in its command.",
-  `If mcp__doable__expose_app is unavailable, start the dev server yourself on 0.0.0.0 with strict port 5173 as a background task with its output redirected to ${terminalLog}, check that it responds, and tell the user to open the Preview tab.`,
-].join(" ");
-// Codex has no Doable MCP server, so it keeps managing the dev server itself.
+  `If mcp__doable__expose_app is unavailable, start the dev server yourself on 0.0.0.0 with strict port 5173 ${fallback} with its output redirected to ${terminalLog}, check that it responds, and tell the user to open the Preview tab and that this server stops when the sandbox sleeps.`,
+];
+const instructions = [...commonInstructions, ...previewInstructions("as a background task")].join(" ");
+// Codex's command tools end with the turn, so its fallback detaches the server to outlive it.
 const codexInstructions = [
   ...commonInstructions,
-  "When the request needs a web preview, check that the dev server responds on http://127.0.0.1:5173/. If it does not, start it on 0.0.0.0 with strict port 5173. Run the foreground command as a background task and leave it running. Verify it responds before telling the user to open the Preview tab.",
-  `For the Vite template, run npm run dev > ${terminalLog} 2>&1 in the background. For any other dev server, redirect its stdout and stderr to that same path so the user can see the live terminal output.`,
+  ...previewInstructions(`in its own session so it outlives this turn (for the Vite template: setsid npm run dev > ${terminalLog} 2>&1 < /dev/null &)`),
 ].join(" ");
 
 async function endTurn(outcome) {
@@ -349,7 +351,7 @@ async function openClaude(choice) {
     "--permission-mode", "bypassPermissions",
     "--append-system-prompt", instructions,
     "--strict-mcp-config", "--mcp-config", JSON.stringify({ mcpServers: { doable: {
-      type: "http", url: `http://127.0.0.1:${runtimePort}/mcp`, headers: { Authorization: `Bearer ${mcpToken}` },
+      type: "http", url: mcpUrl, headers: { Authorization: `Bearer ${mcpToken}` },
     } } }),
     ...(choice.model ? ["--model", choice.model] : []),
     ...(choice.effort ? ["--effort", choice.effort] : []),
@@ -423,6 +425,7 @@ async function sendMessage(prompt, choice) {
     const sessionFile = `${root}/codex-session`;
     codexTurn = await openCodex({
       cwd, home: `${root}/codex`, instructions: codexInstructions, auth: () => codexAuth, githubToken,
+      mcp: { url: mcpUrl, token: mcpToken },
       session: await Bun.file(sessionFile).text().catch(() => null),
       onFrame: (frame) => { void serial(() => record("frame", frame)).catch(() => console.error("Could not persist Codex frame")); },
       onEnd: (outcome) => {

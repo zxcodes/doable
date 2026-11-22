@@ -25,6 +25,40 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   }
 });`;
 
+// A Codex app-server that, like Codex 0.169.0 does for a model's call, reaches Doable's MCP
+// server from the -c config it was started with and the bearer named by bearer_token_env_var,
+// calls expose_app, and reports it as an mcpToolCall item (Doable's codex-0.162.1 shape).
+// It notes its argv and that bearer for the test to look for.
+const codexMcpFixture = `#!${process.execPath}
+const { writeFileSync } = require('node:fs');
+const { createInterface } = require('node:readline');
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+const config = (key) => {
+  const flag = process.argv.findIndex((value, index) => process.argv[index - 1] === '-c' && value.startsWith(key + '='));
+  return flag === -1 ? undefined : process.argv[flag].slice(key.length + 1);
+};
+const url = JSON.parse(config('mcp_servers.doable.url'));
+const bearer = process.env[JSON.parse(config('mcp_servers.doable.bearer_token_env_var'))];
+writeFileSync(process.env.HOME + '/codex-launch.json', JSON.stringify({ argv: process.argv, bearer, approval: config('mcp_servers.doable.default_tools_approval_mode') }));
+const mcp = (body) => fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', ...body }) }).then((response) => response.json());
+const command = "node -e \\"require('http').createServer((q, s) => s.end('ok')).listen(5173, '127.0.0.1'); setTimeout(() => process.exit(0), 5000)\\"";
+createInterface({ input: process.stdin }).on('line', async (line) => {
+  const { id, method } = JSON.parse(line);
+  if (!id) return;
+  send({ id, result: method === 'thread/start' || method === 'thread/resume' ? { thread: { id: 'thread-1' } } : {} });
+  if (method !== 'turn/start') return;
+  const at = { threadId: 'thread-1', turnId: 'turn-1' };
+  send({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'inProgress' } } });
+  const tools = await mcp({ id: 1, method: 'tools/list' });
+  if (tools.result.tools[0].name !== 'expose_app') process.exit(7);
+  const item = { type: 'mcpToolCall', id: 'call_expose', server: 'doable', tool: 'expose_app', status: 'inProgress', arguments: { port: 5173, name: 'Timer', command }, result: null, error: null };
+  send({ method: 'item/started', params: { ...at, item } });
+  const called = await mcp({ id: 2, method: 'tools/call', params: { name: 'expose_app', arguments: item.arguments } });
+  const failed = called.result.isError === true;
+  send({ method: 'item/completed', params: { ...at, item: { ...item, status: failed ? 'failed' : 'completed', result: { content: called.result.content, structuredContent: null, _meta: null } } } });
+  send({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
+});`;
+
 // A recorded-shape Claude Code behind the real stdio bridge: it answers the bridge's attach,
 // notes which credential it was started with, echoes it in a reply (the journal must redact
 // it), and refuses any token containing "refused" the way the CLI does (an API retry on 401).
@@ -66,12 +100,12 @@ function freePort() {
   });
 }
 
-async function bootRuntime(journal, env = {}) {
+async function bootRuntime(journal, env = {}, codex = codexFixture) {
   const root = await mkdtemp(join(tmpdir(), "doable-chat-test-"));
   await mkdir(join(root, "app"), { recursive: true });
   await writeFile(join(root, "app", "README.md"), "fixture\n");
   await mkdir(join(root, "bin"));
-  await writeFile(join(root, "bin", "codex"), codexFixture, { mode: 0o700 });
+  await writeFile(join(root, "bin", "codex"), codex, { mode: 0o700 });
   await writeFile(join(root, "bin", "claude"), claudeFixture, { mode: 0o700 });
   if (journal !== undefined) await writeFile(join(root, "events.jsonl"), journal, { mode: 0o600 });
   const port = await freePort();
@@ -115,7 +149,7 @@ async function bootRuntime(journal, env = {}) {
     await rm(root, { recursive: true, force: true });
   };
   const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
-  return { call, records, usedTokens, stop, child, exited, alive: () => child.exitCode === null, stderr: () => stderr };
+  return { root, call, records, usedTokens, stop, child, exited, alive: () => child.exitCode === null, stderr: () => stderr };
 }
 
 async function until(check, timeoutMs = 5000) {
@@ -182,6 +216,36 @@ test("a Codex prompt queued before a restart waits for ChatGPT access, then is s
     assert.equal(status.queued, false);
     assert.equal(status.status, "ready");
     assert.doesNotMatch(JSON.stringify(entries), /synthetic-access/u);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test("Codex gets Doable's MCP server with its token out of argv, and its expose_app call shows the Open Preview card", { timeout: 30_000 }, async () => {
+  const runtime = await bootRuntime(undefined, {}, codexMcpFixture);
+  try {
+    const sent = await runtime.call("/messages", {
+      method: "POST",
+      body: JSON.stringify({ action: "send", prompt: "Build a timer", agent: "codex", codex: { accessToken: "synthetic-access", chatgptAccountId: "account" } }),
+    });
+    assert.equal(sent.status, 204);
+    const entries = await until(async () => {
+      const all = await runtime.records();
+      return all.some((entry) => entry.kind === "end") ? all : null;
+    }, 20_000);
+    const launch = JSON.parse(await readFile(join(runtime.root, "codex-launch.json"), "utf8"));
+    assert.match(launch.bearer, /^[a-f0-9]{64}$/u);
+    assert.equal(launch.approval, '"approve"');
+    assert.ok(launch.argv.includes('shell_environment_policy.exclude=["DOABLE_MCP_TOKEN"]'));
+    for (const text of [launch.argv.join(" "), JSON.stringify(entries), runtime.stderr()])
+      assert.equal(text.includes(launch.bearer), false);
+    assert.deepEqual(entries.find((entry) => entry.kind === "exposed-app").data, { port: 5173, title: "Timer" });
+    const use = entries.find((entry) => entry.kind === "frame" && entry.data.message?.content[0].type === "tool_use");
+    assert.equal(use.data.message.content[0].name, "mcp__doable__expose_app");
+    const result = entries.find((entry) => entry.kind === "frame" && entry.data.message?.content[0].type === "tool_result");
+    assert.equal(result.data.message.content[0].is_error, false);
+    assert.match(result.data.message.content[0].content, /Open Preview card/u);
+    assert.deepEqual(entries.at(-1).data, { failed: false });
   } finally {
     await runtime.stop();
   }

@@ -10,6 +10,7 @@ function codexFrames(item, completed) {
   if (typeof item?.id !== "string") return [];
   if (item.type === "agentMessage" && completed && typeof item.text === "string")
     return [assistant(item.id, [{ type: "text", text: item.text.slice(0, 100_000) }])];
+  if (item.type === "mcpToolCall") return mcpFrames(item, completed);
   const command = item.type === "commandExecution" && typeof item.command === "string";
   const changes = item.type === "fileChange" && Array.isArray(item.changes);
   if (!command && !changes) return [];
@@ -34,12 +35,50 @@ function codexFrames(item, completed) {
   });
 }
 
-export async function openCodex({ cwd, home, instructions, auth, githubToken, session, onFrame, onEnd }) {
+// An mcpToolCall item (wire shape from Doable's codex-0.162.1 recordings) becomes the same
+// tool_use/tool_result pair Claude journals, under Claude's mcp__<server>__<tool> name.
+function mcpFrames(item, completed) {
+  if (typeof item.server !== "string" || typeof item.tool !== "string") return [];
+  const name = `mcp__${item.server.slice(0, 100)}__${item.tool.slice(0, 100)}`;
+  const input = item.arguments && typeof item.arguments === "object" ? item.arguments : {};
+  const start = assistant(item.id, [{ type: "tool_use", id: item.id, name, input }]);
+  if (!completed) return [start];
+  const text = Array.isArray(item.result?.content)
+    ? item.result.content.flatMap((part) => (part?.type === "text" && typeof part.text === "string" ? [part.text] : [])).join("\n")
+    : typeof item.error?.message === "string" ? item.error.message : "";
+  return [start, {
+    type: "user",
+    message: { content: [{
+      type: "tool_result", tool_use_id: item.id, content: text.slice(-100_000),
+      is_error: item.status !== "completed" || item.result?.isError === true,
+    }] },
+  }];
+}
+
+// Doable's MCP server (expose_app), as Doable stages its own servers in Codex's config:
+// streamable HTTP, and its tools approved up front, so a full-access turn never waits on (or,
+// under approvalPolicy never, silently declines) a tool approval. The per-boot token reaches
+// app-server in an environment variable only, never argv, and is kept out of its shell tools.
+const mcpTokenVariable = "DOABLE_MCP_TOKEN";
+const mcpConfig = (url) => [
+  `mcp_servers.doable.url=${JSON.stringify(url)}`,
+  `mcp_servers.doable.bearer_token_env_var="${mcpTokenVariable}"`,
+  'mcp_servers.doable.default_tools_approval_mode="approve"',
+  // expose_app can wait for a reinstall before its own 30-second start.
+  "mcp_servers.doable.tool_timeout_sec=300",
+  `shell_environment_policy.exclude=["${mcpTokenVariable}"]`,
+].flatMap((value) => ["-c", value]);
+
+export async function openCodex({ cwd, home, instructions, auth, githubToken, mcp, session, onFrame, onEnd }) {
   // External ChatGPT auth is kept in the process only; no auth.json or credential env var.
   await mkdir(home, { recursive: true, mode: 0o700 });
-  const child = spawn("codex", ["-c", 'cli_auth_credentials_store="file"', "app-server"], {
+  const child = spawn("codex", ["-c", 'cli_auth_credentials_store="file"', ...(mcp ? mcpConfig(mcp.url) : []), "app-server"], {
     cwd,
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, CODEX_HOME: home, ...(githubToken ? { GH_TOKEN: githubToken } : {}) },
+    env: {
+      PATH: process.env.PATH, HOME: process.env.HOME, CODEX_HOME: home,
+      ...(githubToken ? { GH_TOKEN: githubToken } : {}),
+      ...(mcp ? { [mcpTokenVariable]: mcp.token } : {}),
+    },
     stdio: ["pipe", "pipe", "ignore"],
   });
   const lines = createInterface({ input: child.stdout });

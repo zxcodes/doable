@@ -141,3 +141,46 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test("a failed Codex MCP tool call journals as Claude's failed tool result", { timeout: 5000 }, async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "doable-codex-test-"));
+  const path = process.env.PATH;
+  // mcpToolCall wire shape from Doable's codex-0.162.1 recordings, with app-server's error field.
+  const fixture = `#!${process.execPath}
+const { createInterface } = require('node:readline');
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method } = JSON.parse(line);
+  if (!id) return;
+  send({ id, result: method === 'thread/start' ? { thread: { id: 'thread-1' } } : {} });
+  if (method !== 'turn/start') return;
+  const at = { threadId: 'thread-1', turnId: 'turn-1' };
+  const item = { type: 'mcpToolCall', id: 'call_1', server: 'doable', tool: 'expose_app', status: 'inProgress', arguments: { port: 5173, name: 'Timer', command: 'npm run dev' }, result: null, error: null };
+  send({ method: 'item/started', params: { ...at, item } });
+  send({ method: 'item/completed', params: { ...at, item: { ...item, status: 'failed', error: { message: 'App did not listen on port 5173' } } } });
+  send({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
+});`;
+  await writeFile(join(cwd, "codex"), fixture, { mode: 0o700 });
+  process.env.PATH = `${cwd}:${path}`;
+  let turn;
+  try {
+    const frames = [];
+    const { promise, resolve } = Promise.withResolvers();
+    turn = await openCodex({
+      cwd, home: join(cwd, "home"), instructions: "Test MCP", session: null,
+      auth: { accessToken: "synthetic-secret", chatgptAccountId: "test" },
+      onFrame: (frame) => frames.push(frame), onEnd: resolve,
+    });
+    turn.start("Preview it", {});
+    assert.deepEqual(await promise, { failed: false });
+    const uses = frames.filter((frame) => frame.message?.content[0].type === "tool_use");
+    assert.deepEqual(uses.map((frame) => frame.message.content[0].name), ["mcp__doable__expose_app"]);
+    assert.deepEqual(uses[0].message.content[0].input, { port: 5173, name: "Timer", command: "npm run dev" });
+    const result = frames.find((frame) => frame.message?.content[0].type === "tool_result").message.content[0];
+    assert.deepEqual(result, { type: "tool_result", tool_use_id: "call_1", content: "App did not listen on port 5173", is_error: true });
+  } finally {
+    turn?.close();
+    process.env.PATH = path;
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

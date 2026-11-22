@@ -127,11 +127,12 @@ Turns never build, publish, commit or push on their own; agents do those only wh
 their tools.
 
 The runtime serves an MCP endpoint at `/mcp` with one tool, `expose_app`, guarded by its own
-per-boot token, never the runtime bearer. Claude calls `mcp__doable__expose_app` to start the dev
+per-boot token, never the runtime bearer. Claude and Codex call `mcp__doable__expose_app` to start the dev
 server on port 5173; the runtime saves the command in `exposed-app.json` and journals an
 `exposed-app` record, shown as an Open Preview card. On boot the runtime restarts the saved app,
-running `npm install` first when the app's lockfile differs from the image starter's. Codex has no
-MCP server and manages its dev server with its own tools.
+running `npm install` first when the app's lockfile differs from the image starter's. Codex
+app-server gets the server through `-c mcp_servers.doable.*` overrides, its token in an
+environment variable and its tools approved up front.
 
 **Races** ("Claude and Codex, side by side"). Two normal projects, one per agent, created in one
 DynamoDB transaction with a shared `raceId` and their `raceSide`; each has its own sandbox,
