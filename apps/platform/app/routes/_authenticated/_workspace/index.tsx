@@ -1,10 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
+import { VoiceModeToggle } from "@/features/voice/components/voice-mode-toggle";
 import { VoiceModeView } from "@/features/voice/components/voice-mode-view";
 import {
   useVoicePreference,
@@ -18,7 +17,9 @@ import { WorkspaceView } from "@/features/workspace/components/workspace-view";
 import {
   NewAppChoiceContext,
   raceFrom,
+  rememberChoice,
   type NewAppChoice,
+  type RaceChoice,
 } from "@/features/workspace/new-app-choice";
 import { useSendPrompt, useStartRace } from "@/features/workspace/send";
 
@@ -75,9 +76,11 @@ function spokenSubmission(prompt: string, choice: NewAppChoice | undefined): Com
  */
 function VoiceModelPicker({
   choice,
+  sides,
   onChange,
 }: {
   choice: NewAppChoice | undefined;
+  sides: RaceChoice;
   onChange: (choice: NewAppChoice) => void;
 }) {
   const single = choice?.agent === "both" ? undefined : choice;
@@ -89,20 +92,13 @@ function VoiceModelPicker({
       // Claude's model alias is "default"; Codex without a model uses its own default.
       model={single?.model ?? (agent === "claude" ? "default" : undefined)}
       effort={single?.effort}
-      race={{ selected: choice?.agent === "both", onSelect: () => onChange(raceFrom(choice)) }}
+      race={{
+        choice: choice?.agent === "both" ? choice : undefined,
+        onSelect: () => onChange(raceFrom(choice, sides)),
+        onChange,
+      }}
       onChange={onChange}
     />
-  );
-}
-
-/** The Voice mode switch: shown only where dictation can record, and kept in this browser. */
-function VoiceModeSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
-  const id = useId();
-  return (
-    <Label htmlFor={id}>
-      Voice mode
-      <Switch id={id} size="sm" checked={on} onCheckedChange={onChange} />
-    </Label>
   );
 }
 
@@ -154,8 +150,12 @@ function useLaunch(choice: NewAppChoice | undefined) {
 
 function NewThread() {
   // The composer's agent and model choice (or both, side by side); the agent is fixed when the
-  // app is created.
-  const [choice, setChoice] = useState<NewAppChoice>();
+  // app is created. `sides` keeps each agent's last pick for the race Both starts.
+  const [{ choice, sides }, setChoices] = useState<{ choice?: NewAppChoice; sides: RaceChoice }>({
+    sides: { agent: "both" },
+  });
+  const setChoice = (next: NewAppChoice) =>
+    setChoices((current) => ({ choice: next, sides: rememberChoice(current.sides, next) }));
   const { launch, delivery } = useLaunch(choice);
   // Voice also needs Web Audio, to hear when the owner stops talking.
   const voiceSupported = useVoiceSupport() === true;
@@ -166,21 +166,21 @@ function NewThread() {
       lanes={[]}
       deliveries={delivery ? [{ delivery }] : []}
       connected
-      picker={<VoiceModelPicker choice={choice} onChange={setChoice} />}
+      picker={<VoiceModelPicker choice={choice} sides={sides} onChange={setChoice} />}
       onSend={launch && ((prompt) => launch(spokenSubmission(prompt, choice), undefined, true))}
       onEnd={() => setVoiceMode(false)}
       onTypeInstead={() => setVoiceMode(false)}
     />
   );
   return (
-    <NewAppChoiceContext value={{ choice, setChoice }}>
+    <NewAppChoiceContext value={{ choice, sides, setChoice }}>
       <WorkspaceView
         project={null}
         loading={false}
         delivery={!voice && delivery?.state === "unconfirmed" ? delivery : undefined}
         onLaunch={launch}
         voiceSwitch={
-          voiceSupported ? <VoiceModeSwitch on={voiceMode} onChange={setVoiceMode} /> : undefined
+          voiceSupported ? <VoiceModeToggle on={voiceMode} onChange={setVoiceMode} /> : undefined
         }
         voice={voice || undefined}
       />

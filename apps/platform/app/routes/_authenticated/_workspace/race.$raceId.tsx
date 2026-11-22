@@ -1,6 +1,6 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, notFound, useRouter, useSearch } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { z } from "zod";
 
 import { RaceSkeleton, VoiceSkeleton } from "@/components/route-skeletons";
@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
 import { useVoicePreference, VOICE_MODE_KEY } from "@/features/voice/voice-session";
 import { AppHeader } from "@/features/workspace/components/app-header";
-import { RaceView, RaceVoiceView } from "@/features/workspace/components/race-view";
+import { RaceView, RaceVoiceView, type RacePicks } from "@/features/workspace/components/race-view";
 import { projectQueryOptions, raceQueryOptions } from "@/features/workspace/queries";
 import { raceSides } from "@/features/workspace/race";
 
@@ -90,13 +90,29 @@ function RacePage() {
   const navigate = Route.useNavigate();
   const [, setVoiceMode] = useVoicePreference(VOICE_MODE_KEY);
   const { data: race } = useSuspenseQuery(raceQueryOptions(raceId));
+  // Each side's model picked on its lane, kept here so typing and voice mode send with the same
+  // picks; another race starts without any.
+  const [picked, setPicked] = useState<{ raceId: string; picks: RacePicks }>({
+    raceId,
+    picks: {},
+  });
+  const picks = picked.raceId === raceId ? picked.picks : {};
   if (!race) throw notFound();
-  if (!voice) return <RaceView key={raceId} race={race} />;
+  if (!voice)
+    return (
+      <RaceView
+        key={raceId}
+        race={race}
+        picks={picks}
+        onPick={(side, choice) => setPicked({ raceId, picks: { ...picks, [side]: choice } })}
+      />
+    );
   const leave = () => void navigate({ search: (search) => ({ ...search, voice: undefined }) });
   return (
     <RaceVoiceView
       key={raceId}
       race={race}
+      picks={picks}
       onEnd={() => {
         setVoiceMode(false);
         leave();

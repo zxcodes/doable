@@ -28,6 +28,10 @@ const buttonVariants = cva(
         // The voice orb (features/voice): a round hit area with no fill; the canvas inside draws
         // the orb and its glow past the edge, so hover brightens it instead of tinting a tile.
         orb: "relative rounded-full text-foreground hover:brightness-110",
+        // Voice mode's toggle (DESIGN.md "Voice mode"): the one pill-shaped button, a mini orb
+        // and a word; pressed, a soft brand glow says voice mode is on.
+        voice:
+          "rounded-full bg-foreground/6 text-foreground shadow-highlight transition-[color,background-color,box-shadow,scale] duration-200 hover:bg-foreground/10 aria-pressed:bg-foreground/8 aria-pressed:shadow-[0_0_0_1px_color-mix(in_oklab,var(--brand)_45%,transparent),0_0_18px_color-mix(in_oklab,var(--brand)_25%,transparent)] motion-safe:active:scale-[0.97]",
         // Over the new-chat wallpaper only; the frosted fill follows the wallpaper's settings.
         // Hover tints an overlay so the frosted fill stays.
         glass:
@@ -53,8 +57,8 @@ const buttonVariants = cva(
         "icon-compact":
           "relative size-8 max-md:after:absolute max-md:after:top-1/2 max-md:after:left-1/2 max-md:after:size-11 max-md:after:-translate-1/2 max-md:after:content-['']",
         "icon-lg": "size-10 max-md:size-11",
-        /** The voice orb's hero size (DESIGN.md "Voice"). */
-        orb: "size-44 md:size-56",
+        /** The voice orb's hero size, smaller on short screens (DESIGN.md "Voice"). */
+        orb: "size-[min(11rem,26svh)] md:size-[min(14rem,30svh)]",
         /** Small control over media (thumbnail remove); the hit area stays touch sized. */
         "icon-overlay":
           "relative size-5 rounded-full shadow-float [&_svg:not([class*='size-'])]:size-3 after:absolute after:top-1/2 after:left-1/2 after:size-8 after:-translate-1/2 after:content-[''] max-md:after:size-11",
@@ -74,6 +78,11 @@ const buttonVariants = cva(
         variant: ["link", "warning-link"],
         size: "inline",
         className: "underline",
+      },
+      {
+        variant: "voice",
+        size: "sm",
+        className: "gap-2 pr-3 pl-1.5",
       },
       // Text links and inline buttons sit in running text; shrinking them would shift the line.
       {

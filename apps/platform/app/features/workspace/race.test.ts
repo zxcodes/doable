@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import type { ChatTurn } from "./chat";
 import type { ThreadSummary } from "./model";
-import { raceFrom } from "./new-app-choice";
+import { raceFrom, raceOpening, rememberChoice, soloFrom, withSide } from "./new-app-choice";
 import { appListEntries, currentStep, laneStatus, racePrompt, turnEditedFiles } from "./race";
 
 const app = (id: string, updatedAt: string, race?: ThreadSummary["race"]): ThreadSummary => ({
@@ -124,6 +124,70 @@ test("choosing both carries the chosen model to its own agent", () => {
     codex: { model: "gpt-5.5", effort: "high" },
   });
   expect(raceFrom(undefined)).toEqual({ agent: "both" });
+});
+
+test("each side keeps its last pick across single-agent picks and races", () => {
+  let sides = rememberChoice({ agent: "both" }, { agent: "codex", model: "gpt-6-sol" });
+  sides = rememberChoice(sides, { agent: "claude", model: "opus", effort: "high" });
+  // Entering the race from a Claude pick carries it; Codex keeps its own last pick.
+  expect(raceFrom({ agent: "claude", model: "sonnet" }, sides)).toEqual({
+    agent: "both",
+    claude: { model: "sonnet", effort: undefined },
+    codex: { model: "gpt-6-sol", effort: undefined },
+  });
+  // A side picker changes only its side.
+  const race = withSide(raceFrom(undefined, sides), "codex", { model: "gpt-5.5", effort: "low" });
+  expect(race).toEqual({
+    agent: "both",
+    claude: { model: "opus", effort: "high" },
+    codex: { model: "gpt-5.5", effort: "low" },
+  });
+  // A race is remembered whole, and leaving it for one agent keeps that side's model.
+  expect(rememberChoice(sides, race)).toBe(race);
+  expect(soloFrom(race, "codex")).toEqual({ agent: "codex", model: "gpt-5.5", effort: "low" });
+  // Claude always names a model; Codex without a pick runs its catalog's default.
+  expect(soloFrom({ agent: "both" }, "claude")).toEqual({
+    agent: "claude",
+    model: "default",
+    effort: undefined,
+  });
+  expect(soloFrom({ agent: "both" }, "codex").model).toBeUndefined();
+});
+
+test("a race's first messages carry each side's own model and effort", () => {
+  const submission = {
+    prompt: "A bakery pre-order page",
+    attachments: [
+      {
+        kind: "upload" as const,
+        id: "5f0c7c1e-8a52-4c1b-9b7e-2f4d6a8e9c01",
+        name: "logo.png",
+        mediaType: "image/png",
+        byteLength: 10,
+        image: true,
+        expiresAt: "2026-11-23T10:00:00.000Z",
+      },
+    ],
+  };
+  const race = withSide({ agent: "both" }, "claude", { model: "opus", effort: "high" });
+  expect(raceOpening(submission, race, "claude")).toEqual({
+    ...submission,
+    model: "opus",
+    effort: "high",
+  });
+  // Codex without a pick runs its catalog's default: the message names no model.
+  expect(raceOpening(submission, race, "codex")).toEqual({
+    ...submission,
+    model: undefined,
+    effort: undefined,
+  });
+  // Claude without a pick sends its "default" alias.
+  const codexOnly = withSide({ agent: "both" }, "codex", { model: "gpt-5.5", effort: "low" });
+  expect(raceOpening(submission, codexOnly, "claude").model).toBe("default");
+  expect(raceOpening(submission, codexOnly, "codex")).toMatchObject({
+    model: "gpt-5.5",
+    effort: "low",
+  });
 });
 
 // A tool call as the adapter stores it; `input` is the harness's own arguments.

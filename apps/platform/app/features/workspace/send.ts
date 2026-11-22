@@ -18,7 +18,7 @@ import {
   type ComposerSubmission,
 } from "./chat";
 import type { ProjectView, RaceView, ThreadSummary } from "./model";
-import type { RaceChoice } from "./new-app-choice";
+import { raceOpening, type RaceChoice } from "./new-app-choice";
 import { projectQueryOptions, projectsQueryOptions, raceQueryOptions } from "./queries";
 import { raceSides } from "./race";
 
@@ -238,11 +238,9 @@ export function useStartRace() {
           agent: side,
           race: { id: race.id, side },
         });
-        // Claude's model alias is "default"; Codex without a model runs its catalog's default.
-        const model = choice[side]?.model ?? (side === "claude" ? "default" : undefined);
         deliver.mutate({
           projectId,
-          submission: { ...submission, model, effort: choice[side]?.effort },
+          submission: raceOpening(submission, choice, side),
           from: side === "claude" ? from : undefined,
         });
       }

@@ -154,11 +154,14 @@ export class ChatActionError extends Error {
   readonly refused: boolean;
   /** The agent's connection needs the owner (Codex without a usable ChatGPT sign-in). */
   readonly connect: boolean;
-  constructor(message: string, refused: boolean, connect = false) {
+  /** The runtime's own 409: the conversation moved on (a queued prompt already started). */
+  readonly movedOn: boolean;
+  constructor(message: string, refused: boolean, connect = false, movedOn = false) {
     super(message);
     this.name = "ChatActionError";
     this.refused = refused;
     this.connect = connect;
+    this.movedOn = movedOn;
   }
 }
 
@@ -193,6 +196,8 @@ export async function postChatAction(projectId: string, action: ChatAction, sign
       throw new ChatActionError(text, true, /\b(?:Codex|ChatGPT|Claude Code)\b/u.test(text));
     throw new ChatActionError(
       "The conversation changed. Check the latest state and try again.",
+      true,
+      false,
       true,
     );
   }

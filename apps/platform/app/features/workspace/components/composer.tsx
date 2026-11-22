@@ -852,7 +852,7 @@ function composerChoice(
 ) {
   if (selection?.agent === "both") {
     const choice: ModelChoice = {};
-    return { selectedAgent: agent ?? "claude", choice, racing: true };
+    return { selectedAgent: agent ?? "claude", choice };
   }
   const selectedAgent = agent ?? selection?.agent ?? "claude";
   const choice = selection
@@ -861,7 +861,7 @@ function composerChoice(
         model: currentModel ?? (selectedAgent === "codex" ? undefined : "default"),
         effort: currentEffort,
       };
-  return { selectedAgent, choice, racing: false };
+  return { selectedAgent, choice };
 }
 
 /**
@@ -876,7 +876,7 @@ function useComposerChoice(
   const newApp = useContext(NewAppChoiceContext);
   const [localSelection, setLocalSelection] = useState<AgentChoice>();
   const setSelection = agent ? setLocalSelection : (newApp?.setChoice ?? setLocalSelection);
-  const { selectedAgent, choice, racing } = composerChoice(
+  const { selectedAgent, choice } = composerChoice(
     agent,
     agent ? localSelection : newApp?.choice,
     currentModel,
@@ -889,7 +889,11 @@ function useComposerChoice(
       : ["claude"];
   const race =
     !agent && newApp
-      ? { selected: racing, onSelect: () => newApp.setChoice(raceFrom(newApp.choice)) }
+      ? {
+          choice: newApp.choice?.agent === "both" ? newApp.choice : undefined,
+          onSelect: () => newApp.setChoice(raceFrom(newApp.choice, newApp.sides)),
+          onChange: newApp.setChoice,
+        }
       : undefined;
   return { selectedAgent, choice, setSelection, offered, race };
 }

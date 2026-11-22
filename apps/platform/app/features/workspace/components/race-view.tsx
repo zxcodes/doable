@@ -46,8 +46,10 @@ import { latestExposedApp } from "@/features/voice/voice-mode";
 import { cn } from "@/lib/utils";
 
 import {
+  ChatActionError,
   chatStartPhases,
   owedOpening,
+  postChatAction,
   previewFixPrompt,
   readChatSnapshot,
   useProjectChat,
@@ -56,7 +58,8 @@ import {
 } from "../chat";
 import { useMessageDeliveries } from "../deliveries";
 import type { ProjectStatus, ProjectView, RaceView } from "../model";
-import { modelCatalogQueryOptions, modelDisplayName } from "../model-catalog";
+import { modelCatalogQueryOptions } from "../model-catalog";
+import type { ModelChoice } from "../new-app-choice";
 import { projectQueryOptions, projectsQueryOptions, raceQueryOptions } from "../queries";
 import {
   currentStep,
@@ -72,7 +75,7 @@ import { workbenchKey, workbenchQueries } from "../workbench.queries";
 import { AppHeader } from "./app-header";
 import { Composer } from "./composer";
 import { HarnessMark } from "./harness-mark";
-import { RaceMarks } from "./model-picker";
+import { RaceMarks, SideModelPicker } from "./model-picker";
 import { RaceStatusRings, ThreadStatusGlyph } from "./thread-status-glyph";
 import { ToolStepLine } from "./tool-activity";
 import { StartingChecklist, Transcript, type Delivery } from "./transcript";
@@ -100,6 +103,11 @@ function useRaceLane(projectId: string) {
   const turns = chat.turns ?? [];
   const latest = turns.at(-1);
   const starting = project?.status === "starting" || chat.connection === "starting";
+  // The model and effort this side runs with; follow-ups keep them.
+  const choice: ModelChoice = {
+    model: latest?.model ?? first?.submission.model,
+    effort: latest?.effort ?? first?.submission.effort,
+  };
   return {
     projectId,
     project,
@@ -112,15 +120,36 @@ function useRaceLane(projectId: string) {
     running: !!latest && !latest.outcome,
     finished: turns.some((turn) => turn.outcome),
     canAct: chat.connection === "connected" && !chat.action.isPending && (!first || !!first.error),
-    /** The model and effort this side runs with; follow-ups keep them. */
-    choice: {
-      model: latest?.model ?? first?.submission.model,
-      effort: latest?.effort ?? first?.submission.effort,
-    },
+    choice,
   };
 }
 
 type Lane = ReturnType<typeof useRaceLane> & { project: ProjectView };
+
+/**
+ * Each side's model for its next follow-up, once the owner picks one on its lane. The race page
+ * keeps it, so the lanes and voice mode send with the same picks.
+ */
+export type RacePicks = Partial<Record<Side, ModelChoice>>;
+
+const statusOf = (lane: Lane) =>
+  lane.starting ? "starting" : laneStatus(lane.latest, lane.project);
+
+/** Both lanes, each sending with the model picked for its side, else its latest turn's. */
+function useRaceLanes(race: RaceView, picks: RacePicks) {
+  const claude = useRaceLane(race.claude);
+  const codex = useRaceLane(race.codex);
+  const { project: claudeProject } = claude;
+  const { project: codexProject } = codex;
+  if (!claudeProject || !codexProject) throw notFound();
+  const claudeLane: Lane = {
+    ...claude,
+    project: claudeProject,
+    choice: picks.claude ?? claude.choice,
+  };
+  const codexLane: Lane = { ...codex, project: codexProject, choice: picks.codex ?? codex.choice };
+  return { claudeLane, codexLane, lanes: [claudeLane, codexLane] };
+}
 
 /** The delivery the lane's step line names: one that failed first, else the newest on its way. */
 function laneDelivery(lane: Lane): Delivery | undefined {
@@ -325,12 +354,31 @@ function LanePreview({ lane, delivery }: { lane: Lane; delivery: Delivery | unde
   );
 }
 
-function LaneModel({ agent, model }: { agent: Side; model: string | undefined }) {
-  const catalog = useQuery(modelCatalogQueryOptions(agent));
+/**
+ * The lane's model: a button opening that agent's model list. A pick applies to this side's next
+ * follow-up from the shared composer; until then the lane names its latest turn's model.
+ */
+function LaneModel({
+  agent,
+  choice,
+  onChange,
+}: {
+  agent: Side;
+  choice: ModelChoice;
+  onChange: (choice: ModelChoice) => void;
+}) {
+  // The lane names its model from the catalog even while the list is closed.
+  useQuery(modelCatalogQueryOptions(agent));
+  const name = raceAgentNames[agent];
   return (
-    <span className="min-w-0 truncate text-xs text-faint-foreground">
-      {modelDisplayName(catalog.data, model)}
-    </span>
+    <SideModelPicker
+      agent={agent}
+      model={choice.model}
+      effort={choice.effort}
+      title={`${name}'s side`}
+      placement="lane"
+      onChange={onChange}
+    />
   );
 }
 
@@ -432,12 +480,14 @@ function RaceLane({
   hidden,
   settling,
   onKeep,
+  onModelChange,
 }: {
   lane: Lane;
   /** Not the side the phone switch shows. */
   hidden: boolean;
   settling: boolean;
   onKeep: () => void;
+  onModelChange: (choice: ModelChoice) => void;
 }) {
   const [chatOpen, setChatOpen] = useState(false);
   const { project } = lane;
@@ -454,7 +504,7 @@ function RaceLane({
       <div className="flex h-11 shrink-0 items-center gap-2 border-b pr-2.5 pl-3 text-ui">
         <HarnessMark harness={project.agent} className="size-4" />
         <span className="shrink-0 font-medium">{name}</span>
-        <LaneModel agent={project.agent} model={lane.choice.model} />
+        <LaneModel agent={project.agent} choice={lane.choice} onChange={onModelChange} />
         <span className="min-w-0 flex-1" />
         <ThreadStatusGlyph status={lane.starting ? "starting" : laneStatus(lane.latest, project)} />
       </div>
@@ -593,13 +643,46 @@ async function quiesceLane(queryClient: QueryClient, lane: Lane) {
     await action.mutateAsync({ action: "stop" }).catch(() => undefined);
 }
 
+/**
+ * The model a lane pick re-applies to that side's queued prompt. It is the page's own edit, not
+ * the owner's: a prompt that already started (the runtime's 409) leaves nothing to re-apply.
+ */
+function useReapplyQueued() {
+  return useMutation({
+    retry: false,
+    mutationFn: async ({
+      projectId,
+      prompt,
+      choice,
+    }: {
+      projectId: string;
+      prompt: string;
+      choice: ModelChoice;
+    }) => {
+      try {
+        await postChatAction(projectId, { action: "edit", prompt, ...choice });
+      } catch (error) {
+        if (error instanceof ChatActionError && error.movedOn) return;
+        throw error;
+      }
+    },
+  });
+}
+
 /** A side whose queue edit or removal failed, named, for the shared composer's queue tray. */
-function raceQueueError(lanes: readonly Lane[]) {
+function raceQueueError(lanes: readonly Lane[], reapply: ReturnType<typeof useReapplyQueued>) {
   for (const lane of lanes) {
     const { action } = lane.chat;
     const kind = action.variables?.action;
     if ((kind === "edit" || kind === "remove") && action.error)
       return `${raceAgentNames[lane.project.agent]}: ${action.error.message}`;
+    // Only while the prompt it tried to re-apply is still the one waiting on this side.
+    if (
+      reapply.error &&
+      reapply.variables?.projectId === lane.projectId &&
+      reapply.variables.prompt === (lane.chat.queued ?? null)
+    )
+      return `${raceAgentNames[lane.project.agent]}: ${reapply.error.message}`;
   }
   return undefined;
 }
@@ -609,20 +692,20 @@ function raceQueueError(lanes: readonly Lane[]) {
  * lanes, one shared composer that asks both, and Keep this one / Keep both to end the race. On
  * phones a switch shows one lane at a time.
  */
-export function RaceView({ race }: { race: RaceView }) {
-  const claude = useRaceLane(race.claude);
-  const codex = useRaceLane(race.codex);
+export function RaceView({
+  race,
+  picks,
+  onPick,
+}: {
+  race: RaceView;
+  picks: RacePicks;
+  onPick: (side: Side, choice: ModelChoice) => void;
+}) {
+  const { claudeLane, codexLane, lanes } = useRaceLanes(race, picks);
   const [shown, setShown] = useState<Side>("claude");
   const queryClient = useQueryClient();
   const settle = useSettleRace(race);
-  const { project: claudeProject } = claude;
-  const { project: codexProject } = codex;
-  if (!claudeProject || !codexProject) throw notFound();
-  const claudeLane: Lane = { ...claude, project: claudeProject };
-  const codexLane: Lane = { ...codex, project: codexProject };
-  const lanes = [claudeLane, codexLane];
-  const statusOf = (lane: Lane) =>
-    lane.starting ? "starting" : laneStatus(lane.latest, lane.project);
+  const reapply = useReapplyQueued();
   const prompt = racePrompt(lanes, lanes.find((lane) => lane.first)?.first?.submission.prompt);
   const busy = lanes.some((lane) => lane.running);
   const canSend = lanes.every((lane) => lane.canAct);
@@ -695,6 +778,18 @@ export function RaceView({ race }: { race: RaceView }) {
             hidden={lane.project.agent !== shown}
             settling={settle.isPending}
             onKeep={() => keep(lane)}
+            onModelChange={(choice) => {
+              onPick(lane.project.agent, choice);
+              // A prompt already queued on this side runs with the model its lane now shows.
+              const waiting = lane.chat.queued ?? null;
+              if (
+                waiting !== null &&
+                lane.chat.connection === "connected" &&
+                !lane.chat.action.isPending &&
+                !reapply.isPending
+              )
+                reapply.mutate({ projectId: lane.projectId, prompt: waiting, choice });
+            }}
           />
         ))}
       </div>
@@ -714,7 +809,7 @@ export function RaceView({ race }: { race: RaceView }) {
           </span>
         }
         queued={queued}
-        queueError={raceQueueError(lanes)}
+        queueError={raceQueueError(lanes, reapply)}
         onSend={
           canSend
             ? (input, clear) => {
@@ -778,23 +873,16 @@ function raceVoiceError(lanes: readonly Lane[]) {
  */
 export function RaceVoiceView({
   race,
+  picks,
   onEnd,
   onTypeInstead,
 }: {
   race: RaceView;
+  picks: RacePicks;
   onEnd: () => void;
   onTypeInstead: () => void;
 }) {
-  const claude = useRaceLane(race.claude);
-  const codex = useRaceLane(race.codex);
-  const { project: claudeProject } = claude;
-  const { project: codexProject } = codex;
-  if (!claudeProject || !codexProject) throw notFound();
-  const claudeLane: Lane = { ...claude, project: claudeProject };
-  const codexLane: Lane = { ...codex, project: codexProject };
-  const lanes = [claudeLane, codexLane];
-  const statusOf = (lane: Lane) =>
-    lane.starting ? "starting" : laneStatus(lane.latest, lane.project);
+  const { claudeLane, codexLane, lanes } = useRaceLanes(race, picks);
   const running = lanes.filter((lane) => lane.running);
   const connected = lanes.every((lane) => lane.chat.connection === "connected");
   const deliveries = lanes.flatMap((lane) =>

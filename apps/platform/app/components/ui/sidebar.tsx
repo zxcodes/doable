@@ -626,17 +626,75 @@ const sidebarStatusRingPresentation = {
   limited: { ring: "text-warning", mark: "h-[1.5px] w-1.5 rounded-full bg-current" },
 } satisfies Record<SidebarStatusState, { ring: string; mark: string | null }>;
 
+// With a mark inside (the agent's), the ring frames it: 22px (24px touch) around a 14px mark,
+// or a pill around two marks for a race. The mark replaces the state's dot or bar, so the ring
+// alone carries the state: dashed for working (turning, or pulsing as a pill), dotted for a
+// limit, and the row's word ("Building", "Failed") beside it.
+const sidebarStatusFrameRing = {
+  not_started: "text-faint-foreground opacity-55",
+  working: "border-dashed text-working",
+  needs_you: "text-warning motion-safe:animate-pulse",
+  ready: "text-ready",
+  done: "text-faint-foreground",
+  failed: "text-danger",
+  limited: "border-dotted text-warning",
+} satisfies Record<SidebarStatusState, string>;
+
+const sidebarStatusFrameShape = {
+  circle: {
+    frame: "size-5.5 max-md:size-6 [&>svg]:size-3.5 max-md:[&>svg]:size-4",
+    working: "motion-safe:animate-[spin_3.5s_linear_infinite]",
+  },
+  pill: {
+    frame: "h-5.5 gap-0.5 px-1.5 max-md:h-6 [&>svg]:size-3 max-md:[&>svg]:size-3.5",
+    working: "motion-safe:animate-pulse",
+  },
+} as const;
+
 /**
  * A thread's status as a 14px ring with one fixed footprint: faint before the first turn, dashed
  * and turning while an agent works, a pulsing dot when it needs the owner, a dot when it is
  * ready or done, a bar when it failed or hit a limit. Shape, not colour alone, carries the
  * state, and callers pass the label.
+ *
+ * Given children (the agent's mark), the ring frames them instead (DESIGN.md "Status rings"):
+ * a circle around one mark, or `shape="pill"` around a race's two. The label names the agent
+ * and the state.
  */
 function SidebarStatusRing({
   state,
+  shape = "circle",
   className,
+  children,
   ...props
-}: React.ComponentProps<"span"> & { state: SidebarStatusState }) {
+}: React.ComponentProps<"span"> & {
+  state: SidebarStatusState;
+  /** Only with children: a circle around one mark, a pill around two. */
+  shape?: keyof typeof sidebarStatusFrameShape;
+}) {
+  if (children !== undefined && children !== null) {
+    const frame = sidebarStatusFrameShape[shape];
+    return (
+      <span
+        data-slot="sidebar-status-ring"
+        data-state={state}
+        data-shape={shape}
+        role="img"
+        className={cn("relative flex shrink-0 items-center justify-center", frame.frame, className)}
+        {...props}
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute inset-0 rounded-full border-[1.5px] border-current",
+            sidebarStatusFrameRing[state],
+            state === "working" && frame.working,
+          )}
+        />
+        {children}
+      </span>
+    );
+  }
   const presentation = sidebarStatusRingPresentation[state];
   return (
     <span
@@ -824,6 +882,29 @@ function SidebarThreadTime({ className, ...props }: React.ComponentProps<"time">
   );
 }
 
+/**
+ * A thread's state in place of its time while it matters: "Building" while an agent works,
+ * "Failed" when the turn failed. It stays on hover; the time is the row's quiet default.
+ */
+function SidebarThreadStatus({
+  tone,
+  className,
+  ...props
+}: React.ComponentProps<"span"> & { tone: "working" | "failed" }) {
+  return (
+    <span
+      data-slot="sidebar-thread-status"
+      data-tone={tone}
+      className={cn(
+        "px-1 text-[11px] leading-4 font-medium max-md:text-xs",
+        tone === "working" ? "text-working" : "text-danger",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
 function SidebarGroupCount({ className, ...props }: React.ComponentProps<"span">) {
   return (
     <span
@@ -854,6 +935,7 @@ export {
   SidebarThreadLink,
   SidebarThreadRow,
   SidebarThreadText,
+  SidebarThreadStatus,
   SidebarThreadTime,
   SidebarThreadTitle,
   SidebarThreadTrailing,
