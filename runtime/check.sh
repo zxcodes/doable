@@ -11,4 +11,5 @@ bash -n runtime/check.sh
 while IFS= read -r name; do
   unset "$name"
 done < <(git rev-parse --local-env-vars)
-node --test runtime/*.test.mjs
+# The preview gateway (infra/demo) runs inside the web image; its tests need only Node.
+node --test runtime/*.test.mjs infra/demo/*.test.mjs

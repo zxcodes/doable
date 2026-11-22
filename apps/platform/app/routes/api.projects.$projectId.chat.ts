@@ -3,13 +3,18 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { readGitHubToken, readSession } from "../features/auth/auth.server";
-import { readCodexAccess } from "../features/projects/codex-connection.server";
+import { CodexReconnectError, readCodexAccess } from "../features/projects/codex-connection.server";
 import { validateModelChoice } from "../features/projects/models.server";
-import { SandboxCapacityError } from "../features/projects/sandbox-fargate.server";
 import {
+  releaseOpeningSandbox,
+  SandboxCapacityError,
+} from "../features/projects/sandbox-fargate.server";
+import {
+  archivedProjectResponse,
   forgetProjectSandbox,
   readinessResponse,
   resolveProjectSandbox,
+  clearSandboxBusy,
   sandboxBusyResponse,
   sandboxPhase,
   takeSandboxBusy,
@@ -30,6 +35,30 @@ const action = z.union([
   z.strictObject({ action: z.enum(["stop", "remove"]) }),
 ]);
 
+async function supplyCodexAccess(ownerId: string, runtime: URL, headers: Record<string, string>) {
+  // A held Codex prompt is dropped after ten minutes without access, so a transient failure here
+  // (a refresh 5xx, a slow sandbox) is retried a few times rather than given up on.
+  for (const delay of [0, 2000, 8000, 30_000]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    try {
+      const access = await readCodexAccess(ownerId);
+      if (!access) return;
+      const response = await fetch(new URL("/codex-auth", runtime), {
+        method: "POST",
+        headers,
+        body: JSON.stringify(access),
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+      });
+      await response.body?.cancel();
+      if (response.ok) return;
+    } catch (error) {
+      // A revoked sign-in will not succeed on retry; the owner reconnects in Connections.
+      if (error instanceof CodexReconnectError) return;
+    }
+  }
+}
+
 async function relay(request: Request, projectId: string) {
   const origin = URL.parse(process.env.BETTER_AUTH_URL ?? "");
   if (!origin) return new Response("Local chat is unavailable", { status: 503 });
@@ -46,23 +75,30 @@ async function relay(request: Request, projectId: string) {
   const project = await getProject(session.ownerId, projectId);
   if (!project || (!project.localChat && projectId !== process.env.DOABLE_LOCAL_SESSION_ID))
     return new Response("Project not found", { status: 404 });
+  const archived = archivedProjectResponse(project, request.method);
+  if (archived) return archived;
 
   const query = new URL(request.url).searchParams;
   try {
     if (request.method === "HEAD") {
-      // A start that failed after an earlier probe answered 202 is reported here, once.
-      if (takeSandboxBusy(projectId)) return sandboxBusyResponse();
+      // A start that failed after an earlier probe answered 202 is reported here for a few
+      // seconds; the owner's explicit Retry (`x-doable-retry: 1`) starts again instead.
+      if (request.headers.get("x-doable-retry") === "1") clearSandboxBusy(projectId);
+      else if (takeSandboxBusy(projectId)) return sandboxBusyResponse();
       const check = await Promise.race([
         resolveProjectSandbox(projectId).then(() => 204 as const),
         new Promise<202>((resolve) => setTimeout(resolve, 1500, 202)),
       ]);
       return readinessResponse(check, sandboxPhase(projectId));
     }
-    const { runtime, authority } = await resolveProjectSandbox(projectId);
-    const headers = { authorization: `Bearer ${authority}`, "content-type": "application/json" };
     if (request.method === "GET") {
       const after = query.get("after") ?? "0";
       if (!/^\d{1,15}$/u.test(after)) return new Response(null, { status: 400 });
+      const { runtime, authority } = await resolveProjectSandbox(projectId);
+      const headers = { authorization: `Bearer ${authority}`, "content-type": "application/json" };
+      // ChatGPT access lives only in the sandbox's memory; hand it over so a Codex prompt queued
+      // before a restart is sent. Best effort: a send supplies it again.
+      if (project.agent === "codex") void supplyCodexAccess(session.ownerId, runtime, headers);
       const response = await fetch(new URL(`/events?after=${after}`, runtime), {
         headers,
         signal: request.signal,
@@ -84,6 +120,24 @@ async function relay(request: Request, projectId: string) {
       return new Response("Choose a model and effort this agent offers", { status: 400 });
     if (Buffer.byteLength(JSON.stringify(input.data)) > 24 * 1024)
       return new Response("Message is too long", { status: 400 });
+    // Read Codex access before touching the sandbox: a sign-in problem is not a sandbox failure.
+    let codex: Awaited<ReturnType<typeof readCodexAccess>> | undefined;
+    if (project.agent === "codex" && "prompt" in input.data) {
+      try {
+        codex = await readCodexAccess(session.ownerId);
+      } catch (error) {
+        if (error instanceof CodexReconnectError)
+          return new Response(error.message, { status: 409 });
+        console.error("Could not refresh ChatGPT access", projectId, error);
+        return Response.json(
+          { error: "Could not refresh your ChatGPT sign-in. Try again." },
+          { status: 503, headers: { "cache-control": "no-store" } },
+        );
+      }
+      if (codex === null) return new Response("Connect ChatGPT to use Codex", { status: 409 });
+    }
+    const { runtime, authority } = await resolveProjectSandbox(projectId);
+    const headers = { authorization: `Bearer ${authority}`, "content-type": "application/json" };
     if (input.data.action === "send") {
       const token = await readGitHubToken(request.headers);
       if (token) {
@@ -103,11 +157,6 @@ async function relay(request: Request, projectId: string) {
     const attachmentText = attachments?.length
       ? await stageUploads(session.ownerId, attachments, runtime, authority)
       : undefined;
-    const codex =
-      project.agent === "codex" && "prompt" in input.data
-        ? await readCodexAccess(session.ownerId)
-        : undefined;
-    if (codex === null) return new Response("Connect ChatGPT to use Codex", { status: 409 });
     const response = await fetch(new URL("/messages", runtime), {
       method: "POST",
       headers,
@@ -115,6 +164,7 @@ async function relay(request: Request, projectId: string) {
       redirect: "error",
     });
     await response.body?.cancel();
+    if (response.status === 204 && input.data.action === "send") releaseOpeningSandbox(projectId);
     return new Response(null, { status: response.status });
   } catch (error) {
     if (error instanceof ComposerUploadError)

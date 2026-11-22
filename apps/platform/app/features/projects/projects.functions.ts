@@ -6,8 +6,9 @@ import { readGitHubToken, readSession } from "../auth/auth.server";
 import { verifyGitHubRepository } from "../github/repository.server";
 import type { ProjectRace, ProjectView, RaceView, ThreadSummary } from "../workspace/model";
 import { codexConnected } from "./codex-connection.server";
+import { holdOpeningSandbox } from "./sandbox-fargate.server";
 import { resolveProjectSandbox, retireProjectSandbox } from "./sandbox.server";
-import { readThreadStatus } from "./status.server";
+import { listRunningSandboxes, readThreadStatus } from "./status.server";
 import {
   createProject,
   createRace,
@@ -33,7 +34,9 @@ function projectRace(project: Project): ProjectRace | undefined {
     : undefined;
 }
 
+/** Start a new project's sandbox, held from retirement until its opening message arrives. */
 function startSandbox(id: string) {
+  holdOpeningSandbox(id);
   void resolveProjectSandbox(id).catch((error) =>
     console.error("Sandbox startup failed", id, error),
   );
@@ -62,13 +65,15 @@ export const readWorkspaceSession = createServerFn().handler(async () => {
 export const readWorkspaceProjects = createServerFn().handler(
   async (): Promise<ThreadSummary[]> => {
     const projects = await listProjects(await owner());
+    // One ECS listing for every project, however many are stopped.
+    const running = projects.length ? await listRunningSandboxes() : null;
     return Promise.all(
       projects.map(async (project) => ({
         id: project.id,
         title: project.title,
         updatedAt: project.updatedAt,
         agent: project.agent,
-        status: (await readThreadStatus(project)).status,
+        status: (await readThreadStatus(project, running)).status,
         race: projectRace(project),
       })),
     );
@@ -155,7 +160,12 @@ export const readWorkspaceProject = createServerFn()
   .handler(async ({ data }): Promise<ProjectView | null> => {
     const ownerId = await owner();
     const project = await getProject(ownerId, data.projectId);
-    if (!project || (!project.localChat && project.id !== process.env.DOABLE_LOCAL_SESSION_ID))
+    // An archived race side is gone: reading it must not start or look up its sandbox.
+    if (
+      !project ||
+      project.archived ||
+      (!project.localChat && project.id !== process.env.DOABLE_LOCAL_SESSION_ID)
+    )
       return null;
     const { id, title } = project;
     const { status, sandbox } = await readThreadStatus(project);

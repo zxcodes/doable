@@ -12,6 +12,13 @@
       "rules": {
         "no-await-in-loop": "off"
       }
+    },
+    // The runtime test polls a booting process and reads its stream in order.
+    {
+      "files": ["chat.test.mjs"],
+      "rules": {
+        "no-await-in-loop": "off"
+      }
     }
   ]
 }

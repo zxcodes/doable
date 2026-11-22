@@ -1,12 +1,17 @@
 import { z } from "zod";
 
-import { findFargateSandbox } from "./sandbox-fargate.server";
+import {
+  findFargateSandbox,
+  noteSandboxAnswered,
+  runningFargateSandboxes,
+} from "./sandbox-fargate.server";
 import {
   cachedProjectSandbox,
   forgetProjectSandbox,
   rememberProjectSandbox,
   resolveProjectSandbox,
   sandboxStarting,
+  type Sandbox,
 } from "./sandbox.server";
 import { ThreadStatusSchema, writeProjectStatus } from "./store.server";
 
@@ -23,20 +28,37 @@ const sandboxStatus = z.object({
     .nullable(),
 });
 
-async function lookupSandbox(projectId: string) {
+/**
+ * Every running sandbox from one listing, for reading many projects' status at once (the sidebar
+ * poll): on Fargate a map by project, or `unknown` when ECS did not answer (that poll shows each
+ * saved status rather than looking every project up); null for the local Docker driver, which
+ * looks each one up.
+ */
+type RunningSandboxes = Map<string, Sandbox> | "unknown" | null;
+
+export async function listRunningSandboxes(): Promise<RunningSandboxes> {
+  if (process.env.DOABLE_SANDBOX_DRIVER !== "fargate") return null;
+  return runningFargateSandboxes().catch((error) => {
+    console.error("Could not list running sandboxes", error);
+    return "unknown" as const;
+  });
+}
+
+async function lookupSandbox(projectId: string, running: Map<string, Sandbox> | null) {
   if (process.env.DOABLE_SANDBOX_DRIVER !== "fargate") return resolveProjectSandbox(projectId);
   const cached = cachedProjectSandbox(projectId);
   if (cached) return cached;
   // Reading status never starts a thread task.
-  const sandbox = await findFargateSandbox(projectId);
+  const sandbox = running ? (running.get(projectId) ?? null) : await findFargateSandbox(projectId);
   if (sandbox) rememberProjectSandbox(projectId, sandbox);
   return sandbox;
 }
 
 /** Null when no sandbox is running; "unreachable" when one is but did not answer. */
-async function readSandboxStatus(projectId: string) {
+async function readSandboxStatus(projectId: string, running: RunningSandboxes) {
   try {
-    const sandbox = await lookupSandbox(projectId);
+    if (running === "unknown") return "unreachable";
+    const sandbox = await lookupSandbox(projectId, running);
     if (!sandbox) return null;
     const { runtime, authority } = sandbox;
     const response = await fetch(new URL("/status", runtime), {
@@ -52,7 +74,10 @@ async function readSandboxStatus(projectId: string) {
       await response.body?.cancel();
       return "unreachable";
     }
-    return sandboxStatus.parse(await response.json());
+    const status = sandboxStatus.parse(await response.json());
+    // An answering runtime is alive, whatever admission's earlier reads saw.
+    noteSandboxAnswered(sandbox);
+    return status;
   } catch {
     return "unreachable";
   }
@@ -67,10 +92,11 @@ type StatusProject = {
 /**
  * The status the sidebar and the thread tab both show. A running sandbox reports its own
  * status, which is saved on the project; otherwise the thread shows the last status saved.
+ * `running` is a `listRunningSandboxes()` result shared across a list of projects.
  */
-export async function readThreadStatus(project: StatusProject) {
+export async function readThreadStatus(project: StatusProject, running: RunningSandboxes = null) {
   if (sandboxStarting(project.id)) return { status: "starting" as const, sandbox: null };
-  const sandbox = await readSandboxStatus(project.id);
+  const sandbox = await readSandboxStatus(project.id, running);
   if (sandbox === "unreachable") return { status: project.lastStatus ?? "ready", sandbox: null };
   if (sandbox) {
     if (sandbox.status !== project.lastStatus)

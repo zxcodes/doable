@@ -2,7 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { readSession } from "../features/auth/auth.server";
-import { forgetProjectSandbox, resolveProjectSandbox } from "../features/projects/sandbox.server";
+import {
+  archivedProjectResponse,
+  forgetProjectSandbox,
+  resolveProjectSandbox,
+} from "../features/projects/sandbox.server";
 import { getProject } from "../features/projects/store.server";
 
 const requestQuery = z.discriminatedUnion("view", [
@@ -25,6 +29,8 @@ async function relay(request: Request, projectId: string) {
   const project = await getProject(session.ownerId, projectId);
   if (!project || (!project.localChat && project.id !== process.env.DOABLE_LOCAL_SESSION_ID))
     return new Response("Project not found", { status: 404 });
+  const archived = archivedProjectResponse(project, request.method);
+  if (archived) return archived;
 
   const query = requestQuery.safeParse(Object.fromEntries(new URL(request.url).searchParams));
   if (!query.success) return new Response("Invalid workbench request", { status: 400 });

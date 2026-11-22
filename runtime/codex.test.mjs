@@ -102,3 +102,42 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test("a turn started after app-server exited still ends, so it never stays active", { timeout: 5000 }, async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "doable-codex-test-"));
+  const path = process.env.PATH;
+  // app-server opens the thread, then exits before the runtime starts the turn.
+  const fixture = `#!${process.execPath}
+const { createInterface } = require('node:readline');
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method } = JSON.parse(line);
+  if (!id) return;
+  send({ id, result: method === 'thread/start' ? { thread: { id: 'thread-1' } } : {} });
+  if (method === 'thread/start') setTimeout(() => process.exit(0), 10);
+});`;
+  await writeFile(join(cwd, "codex"), fixture, { mode: 0o700 });
+  process.env.PATH = `${cwd}:${path}`;
+  let turn;
+  try {
+    const exited = Promise.withResolvers();
+    const ended = Promise.withResolvers();
+    const ends = [];
+    turn = await openCodex({
+      cwd, home: join(cwd, "home"), instructions: "Test exit", session: null,
+      auth: { accessToken: "synthetic-secret", chatgptAccountId: "test" },
+      onFrame: () => {},
+      onEnd: (outcome) => { ends.push(outcome); ended.resolve(); },
+    });
+    setTimeout(exited.resolve, 300);
+    await exited.promise;
+    assert.deepEqual(ends, []);
+    turn.start("Build it", {});
+    await ended.promise;
+    assert.deepEqual(ends, [{ error: "Codex disconnected. The message was not replayed." }]);
+  } finally {
+    turn?.close();
+    process.env.PATH = path;
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

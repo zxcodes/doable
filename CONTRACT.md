@@ -18,6 +18,10 @@ the web read (new threads start `not-started`). The sidebar and the thread tab
 both show the running sandbox's status; while it is stopped they show
 `lastStatus`, with a saved `working` shown as `failed` (the runtime records
 that turn as failed when it next starts) and rows without it shown as `ready`.
+On Fargate the sidebar list reads every running sandbox from one ECS
+`ListTasks` (and one `DescribeTasks`), however many apps are stopped; when
+that listing fails, the poll shows each saved status without looking projects
+up one by one.
 The same table holds one encrypted `connection:codex` row per owner for the
 Codex credential; it is never a project.
 
@@ -43,7 +47,12 @@ kept projects lose `raceId` and `raceSide` (and take a new `updatedAt`); the
 other gets `archived: true` and its sandbox is asked to exit through private
 `POST /retire`, best effort (a running turn, queued prompt or request refuses,
 and it idles out instead). Each update is conditional on the race, so a second
-settle answers `{ error }`. Lists never return archived projects; project
+settle answers `{ error }`. Lists never return archived projects, and
+`readWorkspaceProject` returns null for one without looking up its sandbox. The
+chat relay and the workbench relay never start an archived project's sandbox:
+a chat `POST` answers 409 with the plain sentence "This app was archived." (as
+the relay's other refusals do), and the readiness probe, the event stream and
+workbench reads answer 410 with it. Project
 summaries and views carry `race: { id, side }` while the race is active, and
 lists show an active race as one row linking to `/race/$raceId`. Every race
 function resolves the owner from the session, as the other project functions do.
@@ -73,29 +82,67 @@ In production (`DOABLE_SANDBOX_DRIVER=fargate`) each thread is one ECS task with
 its own EFS access point. RunTask marks thread tasks `startedBy: doable-thread`;
 at most five run at once, and the web task never counts. A start that finds the
 cap full makes room inside the web's admission chain (one start at a time): it
-reads private `GET /status` from every running thread task, asks the best idle
-one to exit with private `POST /retire`, and waits up to 45 s until ECS no
-longer reports it running before RunTask. It never retires a sandbox with an
-active turn, a queued prompt or use in the last 30 seconds; it prefers an empty
-journal (an unclaimed warm start), then a sandbox no page is streaming, then
-the one idle the longest. When none qualifies the start fails as busy (see the
-readiness probe). A speculative warm start never retires anything: at the cap it
-is skipped silently. The runtime bearer
+reads private `GET /status` from every running thread task and frees a slot in
+this order, waiting up to 45 s each time until ECS no longer reports the task
+running before RunTask:
+
+1. A task ECS reports running whose runtime is dead is stopped with ECS
+   `StopTask` (reason "Doable: unreachable sandbox"): `/status` failed and
+   `/ping` (no Git, two tries) failed too, in reads at least two minutes apart
+   with no failure gap over three minutes and no answer in between (a status
+   read for the sidebar counts as an answer). A runtime that answers `/ping`
+   is alive and never a candidate.
+2. An idle sandbox is asked to exit with private `POST /retire`: never one with
+   an active turn, a queued prompt, chat use in the last 30 seconds, or an
+   opening message on its way (a project this web created or claimed from a
+   warm id in the last five minutes whose first send has not reached the
+   runtime). It prefers an empty journal (an unclaimed warm start), then a
+   sandbox no page is streaming, then within each of those a sandbox whose
+   preview was not leased in the last two minutes (`previewIdleMs`), then the
+   one idle the longest. An open preview is not chat use, so a background tab's
+   iframe never holds a slot.
+3. A runtime whose `/status` this web cannot parse (an older release) is asked
+   to retire. It is stopped with ECS ("Doable: old runtime") only when
+   `/retire` answers 404 or 405 (the runtime predates it) and its status body
+   does not say `working`; a timeout or any other answer leaves it running.
+4. Only then, a turn that looks hung is stopped with ECS ("Doable: hung
+   sandbox"): `active` with no journal record and no chat use for 20 minutes
+   (`journalIdleMs` and `idleMs`), the longest silent first. A sandbox with
+   recent activity is never stopped.
+
+When nothing frees a slot the start fails as busy (see the readiness probe). A
+speculative warm start never retires anything: at the cap it is skipped
+silently. ECS stops only tasks marked `startedBy: doable-thread`; the next boot
+records an interrupted turn as failed. The runtime exits promptly on SIGTERM
+after finishing the journal appends in flight. After a release, a start that
+finds the project's own task on another image than the current thread image,
+started before this web process booted (so during a rolling web deploy the old
+web never rolls a sandbox the new one started), rolls it when it could be
+retired now by the rules above: `POST /retire`, falling back to `StopTask` as
+in step 3, then, once ECS reports the old container stopped (up to 40 s), a
+fresh task on the current image. Both image strings are logged. A busy one
+keeps serving and rolls at its next idle start. The runtime bearer
 is an HMAC of the project id with `DOABLE_SANDBOX_SECRET`, sent in the RunTask
 override. Thread tasks accept ports 8080 and 5173 only from the web security
 group. The runtime exits
 after `DOABLE_IDLE_MS` without use, which the web sets from
 `DOABLE_THREAD_IDLE_MS` (default one hour); a sandbox with an empty journal
-exits after at most ten minutes. Every authorized request except `GET /status` and
-`POST /retire` counts as use, and an active turn, a queued prompt or an open event stream
-keeps it awake. The web reuses a resolved sandbox endpoint for
+exits after at most ten minutes. Every authorized request except `GET /status`,
+`POST /retire` and `POST /preview-lease` counts as chat use; a preview lease
+also delays the idle exit, and an active turn, a queued prompt or an open event
+stream keeps it awake. The web reuses a resolved sandbox endpoint for
 ten seconds and forgets it when a relay to it fails. The preview gateway
 exchanges the ten-minute signed claim link for a `__Host-` cookie scoped to the
 thread's preview host (`__Host-doable-preview`, Secure, HttpOnly, Lax); it lasts
-an hour and is re-signed on any request with less than five minutes left. The
-gateway serves only requests carrying the `x-doable-origin` key CloudFront
-adds, strips upstream `Set-Cookie`, and posts the runtime's `/preview-lease`
-every 20 seconds while a preview response is open. Server functions use TanStack Start's CSRF
+an hour and is re-signed on any request with less than five minutes left. Claim
+links and cookies are HMACs over different scopes (`preview-claim:` and
+`preview-cookie:`), so neither is accepted as the other. The gateway serves only
+requests carrying the `x-doable-origin` key CloudFront adds (compared in
+constant time, as the runtime compares its bearers), strips upstream
+`Set-Cookie`, and posts the runtime's `/preview-lease` every 20 seconds while a
+preview response or HMR socket is open. A connection reset on either side ends
+only that request or socket; the gateway shares its process with the web
+server. Server functions use TanStack Start's CSRF
 middleware (Sec-Fetch-Site same-origin, else the app's Origin).
 
 Locally, runtime and preview ports bind to loopback on the host. Doable uses
@@ -135,7 +182,17 @@ adding anyone else.
   Claude frames over 256 KiB are journaled without image bytes and with tool
   output cut to its last 64 KiB; other oversized frames are dropped.
   A queued prompt is sent whenever the agent becomes idle, including after a
-  turn fails and after the sandbox restarts.
+  turn fails and after the sandbox restarts. A queued Codex prompt waits for
+  ChatGPT access, which the sandbox keeps in memory only: when a Codex thread's
+  event stream opens, the relay hands the owner's current access to private
+  `POST /codex-auth` (`{ accessToken, chatgptAccountId }`, best effort), and a
+  send or edit carries it too. A Codex prompt still held without access ten
+  minutes after it was due fails visibly (a `message` record and an `end`
+  record with "Could not send the queued message: reconnect Codex in
+  Connections."), so it never pins the sandbox. A turn always ends with an `end` record, even
+  when app-server exits before the turn starts. A torn final journal line (a
+  crash mid-append) is skipped on replay and ended at boot, so the next record
+  stays readable.
 - Web `HEAD /api/projects/$projectId/chat` is the readiness probe. It starts a
   stopped sandbox and waits up to 1.5 s: 204 once the runtime answers `/ping`,
   else 202 with `x-doable-phase: reserving | loading | starting` (omitted when
@@ -151,8 +208,11 @@ adding anyone else.
   (Fargate), the probe, the event stream and chat actions answer 503 with
   `x-doable-sandbox: busy` and, except for HEAD, `{ error: "Every sandbox is
   busy with another app. Try again when one finishes." }`. A start that fails
-  this way after the probe answered 202 is reported by the next probe, once;
-  the probe after that starts again. The browser stops waiting at the first busy
+  this way after the probe answered 202 is reported by every probe for 5 s
+  after the first report (so both the page's readiness poll and a waiting first
+  message hear it); the probe after that starts again, as does any chat action
+  or a probe sent with `x-doable-retry: 1` (the owner's Retry of a first
+  message). The browser stops waiting at the first busy
   answer and shows the message on the message's delivery note, with Retry
   (which re-delivers to the same project).
 - A thread page that stays hidden for 60 seconds closes its event stream, so a
@@ -172,7 +232,13 @@ adding anyone else.
   own saved conversation. Message
   records retain the selection; queue records keep their prompt as `data` and
   store the queued selection separately as `choice`.
-- `GET /api/codex` returns `{ connected }` for the allowlisted owner. Same-origin
+- `GET /api/codex` returns `{ connected }` for the allowlisted owner. When
+  ChatGPT refuses the stored refresh token (400 or 401 from its token
+  endpoint) and the stored credential still holds the refused refresh token
+  (another web process may have rotated it), the web clears it, so the account reads as not
+  connected, and the chat send answers 409 "Your ChatGPT sign-in expired.
+  Reconnect Codex in Connections." without touching the sandbox; another
+  refresh failure answers 503 `{ error }` and keeps the credential. Same-origin
   JSON `POST` accepts `{ action: "start" | "poll" }` for ChatGPT device sign-in
   and `{ action: "disconnect" }`, which clears the stored credential (Codex sends
   then answer 409 until the owner connects again; a running turn keeps its
@@ -215,10 +281,14 @@ adding anyone else.
   Creating a public repository, committing, and pushing are agent tool calls,
   not automatic web or runtime side effects.
 - Private `GET /status` returns `{ status, limit, repository, head, active,
-  queued, empty, idleMs, viewers }`. The last five are for retirement: `active`
-  (a turn is running), `queued` (a prompt waits), `empty` (the journal has no
-  records), `idleMs` (since the last counted use) and `viewers` (open event
-  streams). Private `POST /retire` answers 409 `{ blocker: "turn" | "queue" |
+  queued, empty, idleMs, viewers, journalIdleMs, previewIdleMs }`. The last
+  seven are for
+  admission: `active` (a turn is running), `queued` (a prompt waits), `empty`
+  (the journal has no records), `idleMs` (since the last chat use), `viewers`
+  (open event streams), `journalIdleMs` (since the last journal record or
+  boot) and `previewIdleMs` (since the last preview lease, or null). The web
+  accepts runtimes without the last two and never treats their turns as hung. Private POST bodies are at most 64 KiB, counted as
+  they stream when there is no `content-length`. Private `POST /retire` answers 409 `{ blocker: "turn" | "queue" |
   "request" }` while a turn runs, a prompt is queued or an upload is in flight;
   otherwise 202, after which the runtime answers every request 503 and exits. Status is
   `not-started`, `working`, `ready`, `stopped`, `failed`, or `limited`. `limit`

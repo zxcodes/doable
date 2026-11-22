@@ -199,6 +199,14 @@ async function exchangeAuthorizationCode(input: {
   return TokenResponseSchema.parse(await response.json());
 }
 
+/** ChatGPT refused the stored refresh token: only signing in again restores Codex access. */
+export class CodexRefreshRejectedError extends Error {
+  constructor() {
+    super("ChatGPT refused the Codex refresh token.");
+    this.name = "CodexRefreshRejectedError";
+  }
+}
+
 export async function refreshCodexSubscriptionCredential(input: {
   credential: CodexSubscriptionCredential;
   fetchImpl?: FetchImplementation;
@@ -217,7 +225,13 @@ export async function refreshCodexSubscriptionCredential(input: {
     }).toString(),
     signal: input.signal,
   });
-  if (!response.ok) throw new Error("ChatGPT Codex token refresh failed.");
+  if (!response.ok) {
+    await response.body?.cancel();
+    // The token endpoint refuses a revoked or expired refresh token (invalid_grant) with 400 or
+    // 401; anything else (5xx, rate limits) may pass on a retry.
+    if (response.status === 400 || response.status === 401) throw new CodexRefreshRejectedError();
+    throw new Error("ChatGPT Codex token refresh failed.");
+  }
   const tokens = TokenResponseSchema.parse(await response.json());
   return credentialFromTokens(tokens, input.credential, (input.now ?? new Date()).getTime());
 }

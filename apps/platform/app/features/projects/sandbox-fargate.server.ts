@@ -6,10 +6,23 @@ import {
   ListTasksCommand,
   RegisterTaskDefinitionCommand,
   RunTaskCommand,
+  StopTaskCommand,
 } from "@aws-sdk/client-ecs";
 import { AccessPointAlreadyExists, CreateAccessPointCommand, EFSClient } from "@aws-sdk/client-efs";
 import { z } from "zod";
 
+import {
+  noteUnanswered,
+  rollAction,
+  roomPlan,
+  runtimeActivity,
+  runtimeOutdated,
+  stopAfterRetire,
+  type RoomStep,
+  type ThreadRead,
+  type ThreadTask,
+  type UnansweredStreak,
+} from "./sandbox-admission.server";
 import type { Sandbox, SandboxPhase } from "./sandbox.server";
 
 const ecs = new ECSClient({});
@@ -38,8 +51,11 @@ const threadStartedBy = "doable-thread";
 const threadLimit = 5;
 /** How long a start waits for the sandbox it retired to stop before giving up. */
 const retireWaitMs = 45_000;
-/** A sandbox used this recently may be about to receive its first message; it is never retired. */
-const retireAfterIdleMs = 30_000;
+/**
+ * How long a replacement waits for the old container to exit. The runtime exits promptly on
+ * SIGTERM; ECS sends SIGKILL after its 30 s stop timeout.
+ */
+const exitWaitMs = 40_000;
 export const sandboxBusyMessage =
   "Every sandbox is busy with another app. Try again when one finishes.";
 
@@ -56,104 +72,258 @@ export class SandboxCapacityError extends Error {
   }
 }
 
-/** What a running sandbox's private `GET /status` reports about how it is being used. */
-const runtimeActivity = z.object({
-  active: z.boolean(),
-  queued: z.boolean(),
-  empty: z.boolean(),
-  idleMs: z.number().nonnegative(),
-  viewers: z.int().nonnegative(),
-});
-export type RetireCandidate = z.infer<typeof runtimeActivity> & { arn: string; projectId: string };
+const threadFamily = /\/doable-thread-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}):\d+$/u;
+type Env = z.infer<typeof config>;
 
 /**
- * The running sandboxes a start may retire, best first. Never one with a turn running, a queued
- * prompt or recent use. Unclaimed warm sandboxes (empty journal) go first, then sandboxes no
- * page is watching (a watched one would start again as soon as its page reconnects), then the
- * one idle the longest.
+ * Projects this web just created or claimed (a warm id) whose first message is still on its way.
+ * Their sandbox has an empty journal and looks like an unclaimed warm start, so admission never
+ * retires it until the message is delivered or the hold lapses.
  */
-export function retirementOrder<T extends RetireCandidate>(candidates: T[]) {
-  return candidates
-    .filter((entry) => !entry.active && !entry.queued && entry.idleMs >= retireAfterIdleMs)
-    .sort(
-      (a, b) =>
-        Number(b.empty) - Number(a.empty) ||
-        Number(a.viewers > 0) - Number(b.viewers > 0) ||
-        b.idleMs - a.idleMs,
-    );
+const opening = new Map<string, number>();
+const openingHoldMs = 5 * 60_000;
+
+/** Hold a new project's sandbox until its opening message is delivered (or five minutes pass). */
+export function holdOpeningSandbox(projectId: string) {
+  opening.set(projectId, Date.now() + openingHoldMs);
 }
 
-const threadFamily = /\/doable-thread-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}):\d+$/u;
+/** The opening message reached the runtime; its own activity protects it from here. */
+export function releaseOpeningSandbox(projectId: string) {
+  opening.delete(projectId);
+}
 
-/** Read each running thread task's activity; a task that does not answer is not a candidate. */
-async function retireCandidates(env: z.infer<typeof config>, arns: string[]) {
+function isOpening(projectId: string) {
+  const until = opening.get(projectId);
+  if (until !== undefined && until <= Date.now()) opening.delete(projectId);
+  return until !== undefined && until > Date.now();
+}
+
+/**
+ * Each runtime's current run of failed reads, by its address. Any answer ends it, including the
+ * sidebar's status reads (`noteSandboxAnswered`), so only a runtime that stays silent across
+ * reads minutes apart ever counts as dead.
+ */
+const unanswered = new Map<string, UnansweredStreak>();
+
+/** A runtime answered `/status`: it is not dead, whatever earlier reads saw. */
+export function noteSandboxAnswered(sandbox: Sandbox) {
+  unanswered.delete(sandbox.runtime.host);
+}
+
+/** `/ping` never runs Git, so a runtime busy with a build still answers it quickly. */
+async function pings(sandbox: Sandbox) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ok = await fetch(new URL("/ping", sandbox.runtime), {
+      signal: AbortSignal.timeout(1500),
+      redirect: "error",
+    })
+      .then(async (response) => {
+        await response.body?.cancel();
+        return response.ok;
+      })
+      .catch(() => false);
+    if (ok) return true;
+  }
+  return false;
+}
+
+const rawTurnStatus = z.object({ status: z.string().max(32) });
+
+/** Read one running task's `/status`; a failure counts as unanswered only if `/ping` fails too. */
+async function readThread(sandbox: Sandbox): Promise<ThreadRead> {
+  const host = sandbox.runtime.host;
+  const response = await fetch(new URL("/status", sandbox.runtime), {
+    headers: { authorization: `Bearer ${sandbox.authority}` },
+    signal: AbortSignal.timeout(2500),
+    redirect: "error",
+  }).catch(() => null);
+  if (!response?.ok) {
+    await response?.body?.cancel();
+    if (await pings(sandbox)) return { kind: "slow" };
+    const now = Date.now();
+    const streak = noteUnanswered(unanswered.get(host), now);
+    unanswered.set(host, streak);
+    return { kind: "unanswered", forMs: now - streak.since };
+  }
+  unanswered.delete(host);
+  const body: unknown = await response.json().catch(() => null);
+  const activity = runtimeActivity.safeParse(body);
+  if (activity.success) return { kind: "known", activity: activity.data };
+  return { kind: "unknown", status: rawTurnStatus.safeParse(body).data?.status };
+}
+
+type ThreadTaskRead = { task: ThreadTask; sandbox: Sandbox };
+
+/** Every running thread task Doable started, with what its runtime reports. */
+async function readThreadTasks(env: Env, arns: string[]): Promise<ThreadTaskRead[]> {
   const { tasks = [] } = await ecs.send(
     new DescribeTasksCommand({ cluster: env.DOABLE_ECS_CLUSTER, tasks: arns }),
   );
+  // Forget streaks of runtimes long gone.
+  for (const [host, streak] of unanswered)
+    if (Date.now() - streak.last > 10 * 60_000) unanswered.delete(host);
   const read = await Promise.all(
     tasks.map(async (task) => {
       const projectId = threadFamily.exec(task.taskDefinitionArn ?? "")?.[1];
       const sandbox = projectId ? fargateEndpoint(env, projectId, task) : null;
-      if (!projectId || !sandbox || !task.taskArn || task.desiredStatus !== "RUNNING") return null;
-      const response = await fetch(new URL("/status", sandbox.runtime), {
-        headers: { authorization: `Bearer ${sandbox.authority}` },
-        signal: AbortSignal.timeout(2500),
-        redirect: "error",
-      }).catch(() => null);
-      if (!response?.ok) {
-        await response?.body?.cancel();
+      if (
+        !projectId ||
+        !sandbox ||
+        !task.taskArn ||
+        task.desiredStatus !== "RUNNING" ||
+        task.startedBy !== threadStartedBy
+      )
         return null;
-      }
-      const activity = runtimeActivity.safeParse(await response.json().catch(() => null));
-      if (!activity.success) return null;
-      return { ...activity.data, arn: task.taskArn, projectId, sandbox };
+      return {
+        task: {
+          arn: task.taskArn,
+          projectId,
+          opening: isOpening(projectId),
+          read: await readThread(sandbox),
+        },
+        sandbox,
+      };
     }),
   );
   return read.filter((entry) => entry !== null);
 }
 
-async function stopped(cluster: string, arn: string) {
-  const deadline = Date.now() + retireWaitMs;
+/**
+ * Wait until ECS reports the task stopped: `desiredStatus` is enough to free a slot elsewhere
+ * (`exited: false`); a replacement for the same project waits for the container itself to exit
+ * (`exited: true`), so two runtimes never write one workspace.
+ */
+async function stopped(cluster: string, arn: string, exited: boolean) {
+  const deadline = Date.now() + (exited ? exitWaitMs : retireWaitMs);
   while (Date.now() < deadline) {
     const { tasks } = await ecs.send(new DescribeTasksCommand({ cluster, tasks: [arn] }));
     const task = tasks?.[0];
-    if (!task || task.desiredStatus === "STOPPED" || task.lastStatus === "STOPPED") return true;
+    // The runtime has exited once its chat container stops; ECS then deprovisions the network
+    // interface before the task itself reads STOPPED, which a replacement need not wait for.
+    const containerExited = task?.containers?.some(
+      (container) => container.name === "chat" && container.lastStatus === "STOPPED",
+    );
+    if (
+      !task ||
+      task.lastStatus === "STOPPED" ||
+      task.lastStatus === "DEPROVISIONING" ||
+      containerExited ||
+      (!exited && task.desiredStatus === "STOPPED")
+    )
+      return true;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   return false;
 }
 
 /**
- * Free `count` thread slots by asking the best idle sandboxes to exit (`POST /retire`; the
- * runtime refuses with 409 if a turn or prompt arrived meanwhile), waiting until ECS no longer
- * counts each one. Runs inside the admission chain, so two starts never retire for one slot.
+ * Carry out one step of `roomPlan` (or a roll) and wait until ECS no longer counts the task.
+ * True once its slot is free; false when the runtime refused, did not answer, or the stop failed.
  */
-async function makeRoom(
-  env: z.infer<typeof config>,
-  arns: string[],
-  count: number,
+async function freeSlot(
+  env: Env,
+  { task, action, reason }: RoomStep,
+  sandbox: Sandbox,
   onRetire: (projectId: string) => void,
+  exited = false,
 ) {
-  const order = retirementOrder(await retireCandidates(env, arns));
-  let freed = 0;
-  for (const candidate of order) {
-    if (freed >= count) break;
-    const response = await fetch(new URL("/retire", candidate.sandbox.runtime), {
+  let status: number | undefined;
+  if (action !== "stop") {
+    const response = await fetch(new URL("/retire", sandbox.runtime), {
       method: "POST",
-      headers: { authorization: `Bearer ${candidate.sandbox.authority}` },
+      headers: { authorization: `Bearer ${sandbox.authority}` },
       signal: AbortSignal.timeout(5000),
       redirect: "error",
     }).catch(() => null);
     await response?.body?.cancel();
-    if (response?.status !== 202) continue;
-    console.info("Retired an idle sandbox to free a slot", candidate.projectId);
-    onRetire(candidate.projectId);
-    recentlyStarted.delete(`doable-thread-${candidate.projectId}`);
-    if (!(await stopped(env.DOABLE_ECS_CLUSTER, candidate.arn)))
-      throw new Error("The retired sandbox did not stop in time");
-    freed++;
+    status = response?.status;
+    // 409: a turn, prompt or upload arrived meanwhile; a timeout may be a busy runtime too.
+    if (status !== 202 && (action === "retire" || !stopAfterRetire(status, task.read)))
+      return false;
+  }
+  if (status !== 202) {
+    try {
+      await ecs.send(
+        new StopTaskCommand({ cluster: env.DOABLE_ECS_CLUSTER, task: task.arn, reason }),
+      );
+    } catch (error) {
+      console.error("Could not stop a thread task", task.projectId, reason, error);
+      return false;
+    }
+  }
+  console.info(status === 202 ? "Retired a sandbox" : "Stopped a sandbox", task.projectId, reason);
+  onRetire(task.projectId);
+  unanswered.delete(sandbox.runtime.host);
+  recentlyStarted.delete(`doable-thread-${task.projectId}`);
+  if (!(await stopped(env.DOABLE_ECS_CLUSTER, task.arn, exited)))
+    throw new Error("The retired sandbox did not stop in time");
+  return true;
+}
+
+/**
+ * Free `count` thread slots following `roomPlan`: retire idle sandboxes (the runtime refuses
+ * with 409 if a turn or prompt arrived meanwhile), and stop dead or hung ones with ECS only when
+ * nothing else frees enough. Runs inside the admission chain, so two starts never take one slot.
+ */
+async function makeRoom(
+  env: Env,
+  arns: string[],
+  count: number,
+  onRetire: (projectId: string) => void,
+) {
+  const reads = await readThreadTasks(env, arns);
+  const endpoints = new Map(reads.map(({ task, sandbox }) => [task.arn, sandbox]));
+  let freed = 0;
+  for (const step of roomPlan(reads.map(({ task }) => task))) {
+    if (freed >= count) break;
+    const sandbox = endpoints.get(step.task.arn);
+    if (sandbox && (await freeSlot(env, step, sandbox, onRetire))) freed++;
   }
   if (freed < count) throw new SandboxCapacityError(true);
+}
+
+/** When this web process started: it only rolls sandboxes started before it (`runtimeOutdated`). */
+const webBootedAt = new Date();
+
+/**
+ * After a release, replace this project's sandbox when it still runs an older image and could
+ * be retired now. True once the old container has exited and a fresh task should start.
+ */
+async function rollOutdated(
+  env: Env,
+  projectId: string,
+  arn: string,
+  onRetire: (projectId: string) => void,
+) {
+  const { tasks } = await ecs.send(
+    new DescribeTasksCommand({ cluster: env.DOABLE_ECS_CLUSTER, tasks: [arn] }),
+  );
+  const task = tasks?.[0];
+  const image = task?.containers?.find((container) => container.name === "chat")?.image;
+  if (
+    !task ||
+    task.startedBy !== threadStartedBy ||
+    !runtimeOutdated({ image, startedAt: task.startedAt }, env.DOABLE_ECS_THREAD_IMAGE, webBootedAt)
+  )
+    return false;
+  const sandbox = fargateEndpoint(env, projectId, task);
+  if (!sandbox) return false;
+  const read = await readThread(sandbox);
+  const action = rollAction(read, isOpening(projectId));
+  // Both strings, so a release can confirm the task's image and the configured one compare.
+  console.info("Sandbox runs an older image", projectId, {
+    task: image,
+    current: env.DOABLE_ECS_THREAD_IMAGE,
+    roll: action !== null,
+  });
+  if (!action) return false;
+  const step = {
+    task: { arn, projectId, opening: false, read },
+    action,
+    reason: "Doable: old runtime",
+  };
+  return freeSlot(env, step, sandbox, onRetire, true);
 }
 
 // The demo runs one web process; serialize admission across different threads as well.
@@ -191,19 +361,14 @@ async function accessPoint(fileSystemId: string, family: string) {
  */
 export type SandboxRoom = { makeRoom: boolean; onRetire: (projectId: string) => void };
 
-async function ensureTask(
-  env: z.infer<typeof config>,
-  projectId: string,
-  authority: string,
-  room: SandboxRoom,
-) {
+async function ensureTask(env: Env, projectId: string, authority: string, room: SandboxRoom) {
   const cluster = env.DOABLE_ECS_CLUSTER;
   const family = `doable-thread-${projectId}`;
   const running = await ecs.send(
     new ListTasksCommand({ cluster, family, desiredStatus: "RUNNING" }),
   );
   const existing = running.taskArns?.[0];
-  if (existing) return existing;
+  if (existing && !(await rollOutdated(env, projectId, existing, room.onRetire))) return existing;
   if (recentlyStarted.size) {
     // ListTasks can lag RunTask, so keep a launch only while ECS still reports it alive. ECS
     // forgets stopped tasks after about an hour; a missing task is gone too.
@@ -277,7 +442,7 @@ async function ensureTask(
   return arn;
 }
 
-async function threadTaskDefinition(env: z.infer<typeof config>, family: string) {
+async function threadTaskDefinition(env: Env, family: string) {
   const ap = await accessPoint(env.DOABLE_EFS_ID, family);
   // Registering identical content still adds a revision, so register once per definition.
   const key = JSON.stringify([ap, env.DOABLE_ECS_THREAD_IMAGE, env.DOABLE_CLAUDE_SECRET_ARN]);
@@ -374,7 +539,7 @@ export async function startFargateSandbox(
 }
 
 function fargateEndpoint(
-  env: z.infer<typeof config>,
+  env: Env,
   projectId: string,
   task?: import("@aws-sdk/client-ecs").Task,
 ): Sandbox | null {
@@ -387,7 +552,7 @@ function fargateEndpoint(
     .digest("hex");
   const expires = Math.floor(Date.now() / 1000) + 600;
   const signature = createHmac("sha256", env.DOABLE_SANDBOX_SECRET)
-    .update(`preview:${projectId}:${expires}`)
+    .update(`preview-claim:${projectId}:${expires}`)
     .digest("hex");
   return {
     runtime: new URL(`http://${z.ipv4().parse(address)}:8080`),
@@ -407,4 +572,30 @@ export async function findFargateSandbox(projectId: string): Promise<Sandbox | n
   if (!arn) return null;
   const { tasks } = await ecs.send(new DescribeTasksCommand({ cluster, tasks: [arn] }));
   return fargateEndpoint(env, projectId, tasks?.[0]);
+}
+
+/**
+ * Every running thread sandbox by project, in one ListTasks and at most one DescribeTasks, so a
+ * list of many stopped apps costs the same as a list of one. Never starts a task.
+ */
+export async function runningFargateSandboxes(): Promise<Map<string, Sandbox>> {
+  const env = config.parse(process.env);
+  const cluster = env.DOABLE_ECS_CLUSTER;
+  const { taskArns = [] } = await ecs.send(
+    new ListTasksCommand({
+      cluster,
+      desiredStatus: "RUNNING",
+      startedBy: threadStartedBy,
+      maxResults: 100,
+    }),
+  );
+  const running = new Map<string, Sandbox>();
+  if (!taskArns.length) return running;
+  const { tasks = [] } = await ecs.send(new DescribeTasksCommand({ cluster, tasks: taskArns }));
+  for (const task of tasks) {
+    const projectId = threadFamily.exec(task.taskDefinitionArn ?? "")?.[1];
+    const sandbox = projectId ? fargateEndpoint(env, projectId, task) : null;
+    if (projectId && sandbox && task.desiredStatus === "RUNNING") running.set(projectId, sandbox);
+  }
+  return running;
 }

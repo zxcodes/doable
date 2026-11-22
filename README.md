@@ -117,7 +117,9 @@ once with `infra/demo/secrets.sh`.
   other people needs credential isolation first.
 - No hosted publish, database integration or visual editing yet; Ship goes to a public GitHub repo.
 - At most five sandboxes run at once; when full, the longest-idle one is put to sleep (never one
-  that's mid-turn).
+  that's mid-turn or about to get its first message). A turn silent for 20 minutes or a sandbox
+  that stopped answering is stopped only when nothing idle can make room. After a release, an idle
+  app's sandbox moves to the new image the next time it is opened.
 
 ## Credits
 

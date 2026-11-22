@@ -1,19 +1,22 @@
 import { execFile, spawn } from "node:child_process";
-import { constants, createReadStream } from "node:fs";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { constants } from "node:fs";
 import { appendFile, cp, mkdir, open, readFile, readdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
-import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 import { promisify, stripVTControlCharacters } from "node:util";
 
 import { openCodex } from "./codex.mjs";
 import { compactFrame } from "./frames.mjs";
+import { readJournal, repairJournal } from "./journal.mjs";
 import { previewRecord, previewTail, readLogFrom, scanPreviewLog } from "./preview-errors.mjs";
 import { retire } from "./retire.mjs";
 import { captureTree, inspectProject, listProjectTree, readTerminalTail, turnChanges } from "./workbench.mjs";
 
 // Local, allowlisted operator only. The web server is the sole caller. Browser
 // previews use a different port; this service never forwards arbitrary URLs.
-const root = "/mnt/workspace/chat";
+// The root and port are fixed in the image; runtime tests point them at a temporary sandbox.
+const root = process.env.DOABLE_CHAT_ROOT ?? "/mnt/workspace/chat";
+const runtimePort = Number(process.env.DOABLE_RUNTIME_PORT ?? 8080);
 const cwd = `${root}/app`;
 const journal = `${root}/events.jsonl`;
 const socketTokenFile = `${root}/bridge-token`;
@@ -25,6 +28,10 @@ const token = (process.env.CLAUDE_CODE_OAUTH_TOKEN ?? await readFile("/run/secre
 if (!/^sk-ant-oat01-[\w-]+$/u.test(token)) throw new Error("Claude subscription not connected");
 const authority = process.env.DOABLE_CHAT_AUTHORITY;
 if (!authority || authority.length < 32) throw new Error("Missing local chat authority");
+// Bearer checks compare fixed-length digests in constant time.
+const digest = (value) => createHash("sha256").update(value ?? "").digest();
+const sameSecret = (given, expected) => timingSafeEqual(digest(given), expected);
+const authorityBearer = digest(`Bearer ${authority}`);
 await mkdir(cwd, { recursive: true });
 const gitEnv = { HOME: process.env.HOME, PATH: process.env.PATH };
 const exec = promisify(execFile);
@@ -48,6 +55,7 @@ await writeFile(socketTokenFile, socketToken, { mode: 0o600 });
 // Claude reaches /mcp with this per-boot token only. The runtime bearer never enters its argv
 // or environment, so tools cannot drive /messages, /events or /github with it.
 const mcpToken = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
+const mcpBearer = digest(`Bearer ${mcpToken}`);
 
 let active = false;
 let queued = null;
@@ -70,14 +78,20 @@ const listeners = new Set();
 const idleMs = Number(process.env.DOABLE_IDLE_MS);
 // A speculative (warm) sandbox nobody claimed has an empty journal; it never waits the full idle.
 const unclaimedIdleMs = 10 * 60_000;
+// Chat use (every authorized request except status, retire and preview leases) is what the web
+// weighs when it retires a sandbox. An open preview only keeps the idle exit away.
 let lastUse = Date.now();
+let lastPreviewLease = 0;
+// When the journal last grew (or boot): a turn that stays silent this long looks hung.
+let lastRecordAt = Date.now();
 let requests = 0;
 // Set once the web retired this sandbox to free its slot; it exits moments later.
 let retiring = false;
 if (Number.isSafeInteger(idleMs) && idleMs > 0) {
   setInterval(() => {
     const limit = last === 0 ? Math.min(idleMs, unclaimedIdleMs) : idleMs;
-    if (!active && queued === null && listeners.size === 0 && requests === 0 && Date.now() - lastUse >= limit)
+    const used = Math.max(lastUse, lastPreviewLease);
+    if (!active && queued === null && listeners.size === 0 && requests === 0 && Date.now() - used >= limit)
       process.exit(0);
   }, Math.min(idleMs, 10_000)).unref();
 }
@@ -87,12 +101,14 @@ function serial(work) {
   return next;
 }
 
-async function* history() {
-  if (!(await Bun.file(journal).exists())) return;
-  for await (const line of createInterface({ input: createReadStream(journal) })) {
-    yield JSON.parse(line);
-  }
-}
+let reportedTornLine = false;
+const history = () => readJournal(journal, () => {
+  if (reportedTornLine) return;
+  reportedTornLine = true;
+  console.error("[doable] skipped an unreadable journal line");
+});
+// A crash mid-append leaves a torn final line; end it so the next record is readable.
+if (await repairJournal(journal)) console.error("[doable] ended a torn journal line");
 
 function observeLimit(frame) {
   if (frame.type === "result" && frame.api_error_status === 429) quotaRejected = true;
@@ -182,6 +198,7 @@ async function record(kind, data, choice) {
   const text = redact(JSON.stringify({ index: last + 1, at: new Date().toISOString(), kind, data, choice }));
   await appendFile(journal, `${text}\n`, { mode: 0o600 });
   last++;
+  lastRecordAt = Date.now();
   for (const send of listeners) send(text);
 }
 // A recorded error stays current after a restart until the log shows the app recovered.
@@ -221,7 +238,17 @@ async function endTurn(outcome) {
 // As in Doable, queued input continues whenever the agent is idle and nobody is holding it:
 // after a turn ends for any reason, and after boot recovery. Nothing else drains the queue.
 async function sendQueued() {
-  if (queued === null || active) return;
+  if (queued === null || active) {
+    codexHeldSince = undefined;
+    return;
+  }
+  // ChatGPT access lives in memory only, so after a restart a queued Codex prompt waits for the
+  // web to supply it again (it does when the event stream opens) rather than failing.
+  if (queuedChoice.agent === "codex" && !codexAuth) {
+    codexHeldSince ??= Date.now();
+    return;
+  }
+  codexHeldSince = undefined;
   const next = queued;
   queued = null;
   await record("queue", null);
@@ -234,6 +261,30 @@ async function sendQueued() {
     finishTurn(failure);
   }
 }
+
+// A held Codex prompt keeps the sandbox awake and unretirable, so it waits a bounded time: with
+// no access by then it fails visibly, like any queued prompt that could not start.
+let codexHeldSince;
+const codexHoldMs = Number(process.env.DOABLE_CODEX_QUEUE_HOLD_MS ?? 10 * 60_000);
+async function dropHeldCodexPrompt() {
+  if (queued === null || active || queuedChoice.agent !== "codex" || codexAuth) {
+    codexHeldSince = undefined;
+    return;
+  }
+  if (codexHeldSince === undefined || Date.now() - codexHeldSince < codexHoldMs) return;
+  const prompt = queued;
+  queued = null;
+  codexHeldSince = undefined;
+  await record("queue", null);
+  await record("message", { prompt, model: queuedChoice.model, effort: queuedChoice.effort, attachments: queuedChoice.attachments });
+  const failure = { error: "Could not send the queued message: reconnect Codex in Connections." };
+  await record("end", failure);
+  finishTurn(failure);
+}
+setInterval(() => {
+  if (codexHeldSince === undefined || Date.now() - codexHeldSince < codexHoldMs) return;
+  void serial(dropHeldCodexPrompt).catch(() => console.error("Could not drop the held queued message"));
+}, Math.max(100, Math.min(codexHoldMs, 30_000))).unref();
 
 async function openClaude(choice) {
   // Only rotate between turns. The replacement resumes the persisted Claude session.
@@ -259,7 +310,7 @@ async function openClaude(choice) {
     "--permission-mode", "bypassPermissions",
     "--append-system-prompt", instructions,
     "--strict-mcp-config", "--mcp-config", JSON.stringify({ mcpServers: { doable: {
-      type: "http", url: "http://127.0.0.1:8080/mcp", headers: { Authorization: `Bearer ${mcpToken}` },
+      type: "http", url: `http://127.0.0.1:${runtimePort}/mcp`, headers: { Authorization: `Bearer ${mcpToken}` },
     } } }),
     ...(choice.model ? ["--model", choice.model] : []),
     ...(choice.effort ? ["--effort", choice.effort] : []),
@@ -576,8 +627,43 @@ function schedulePreviewWatch() {
   }, 1000).unref();
 }
 
+// Private POST bodies are small JSON. The limit holds without a content-length, too.
+const postLimit = 64 * 1024;
+const tooLarge = Symbol("too large");
+async function readJson(request) {
+  if (Number(request.headers.get("content-length")) > postLimit) return tooLarge;
+  const reader = request.body?.getReader();
+  if (!reader) return null;
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > postLimit) {
+      await reader.cancel().catch(() => undefined);
+      return tooLarge;
+    }
+    chunks.push(value);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return null; }
+}
+
+/** The web's in-memory ChatGPT access for Codex turns, or null when it is malformed. */
+function codexAccessOf(value) {
+  const { accessToken, chatgptAccountId } = value ?? {};
+  if (typeof accessToken !== "string" || !accessToken || accessToken.length > 16_384 ||
+      typeof chatgptAccountId !== "string" || !chatgptAccountId || chatgptAccountId.length > 256)
+    return null;
+  return { accessToken, chatgptAccountId };
+}
+function acceptCodexAccess(access) {
+  accessTokens.add(access.accessToken);
+  codexAuth = access;
+}
+
 const runtimeServer = Bun.serve({
-  port: 8080,
+  port: runtimePort,
   hostname: "0.0.0.0",
   idleTimeout: 0,
   maxRequestBodySize: 50 * 1024 * 1024,
@@ -586,14 +672,14 @@ const runtimeServer = Bun.serve({
     if (url.pathname === "/ping") return new Response("ok");
     // The MCP token is accepted on /mcp only, and the runtime bearer is not accepted there.
     if (url.pathname === "/mcp") {
-      if (request.headers.get("authorization") !== `Bearer ${mcpToken}`) return new Response(null, { status: 401 });
+      if (!sameSecret(request.headers.get("authorization"), mcpBearer)) return new Response(null, { status: 401 });
       lastUse = Date.now();
       return previewMcp(request);
     }
-    if (request.headers.get("authorization") !== `Bearer ${authority}`) return new Response(null, { status: 401 });
+    if (!sameSecret(request.headers.get("authorization"), authorityBearer)) return new Response(null, { status: 401 });
     if (retiring) return new Response(null, { status: 503 });
-    // Reading status, or asking to retire, never counts as use.
-    if (url.pathname !== "/status" && url.pathname !== "/retire") lastUse = Date.now();
+    // Reading status, or asking to retire, never counts as use; a preview lease is not chat use.
+    if (!["/status", "/retire", "/preview-lease"].includes(url.pathname)) lastUse = Date.now();
     if (url.pathname === "/retire" && request.method === "POST") {
       return serial(() => {
         const response = retire({ active, queued, requests }, () => process.exit(0));
@@ -604,7 +690,10 @@ const runtimeServer = Bun.serve({
         return response;
       });
     }
-    if (url.pathname === "/preview-lease" && request.method === "POST") return new Response(null, { status: 204 });
+    if (url.pathname === "/preview-lease" && request.method === "POST") {
+      lastPreviewLease = Date.now();
+      return new Response(null, { status: 204 });
+    }
     const attachment = attachmentPath.exec(url.pathname);
     if (attachment && request.method === "PUT") {
       requests++;
@@ -612,15 +701,26 @@ const runtimeServer = Bun.serve({
         .catch(() => new Response(null, { status: 503 }))
         .finally(() => { requests--; lastUse = Date.now(); });
     }
-    if (request.method === "POST" && Number(request.headers.get("content-length")) > 64 * 1024)
-      return new Response(null, { status: 413 });
+    const input = request.method === "POST" ? await readJson(request) : null;
+    if (input === tooLarge) return new Response(null, { status: 413 });
     if (url.pathname === "/github" && request.method === "POST") {
-      const input = await request.json().catch(() => null);
       if (typeof input?.token !== "string" || !/^(?:gh[opusr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})$/u.test(input.token)) {
         return new Response(null, { status: 400 });
       }
       return serial(() => {
         githubToken = input.token;
+        return new Response(null, { status: 204 });
+      });
+    }
+    // The web hands over ChatGPT access when a Codex thread's event stream opens, so a prompt
+    // queued before a restart is sent.
+    if (url.pathname === "/codex-auth" && request.method === "POST") {
+      const access = codexAccessOf(input);
+      if (!access) return new Response(null, { status: 400 });
+      return serial(async () => {
+        if (retiring) return new Response(null, { status: 503 });
+        acceptCodexAccess(access);
+        await sendQueued();
         return new Response(null, { status: 204 });
       });
     }
@@ -643,6 +743,8 @@ const runtimeServer = Bun.serve({
         empty: last === 0,
         idleMs: Date.now() - lastUse,
         viewers: listeners.size,
+        journalIdleMs: Date.now() - lastRecordAt,
+        previewIdleMs: lastPreviewLease ? Date.now() - lastPreviewLease : null,
       });
     }
     if (url.pathname === "/events" && request.method === "GET") {
@@ -706,7 +808,6 @@ const runtimeServer = Bun.serve({
       }
     }
     if (url.pathname !== "/messages" || request.method !== "POST") return new Response(null, { status: 404 });
-    const input = await request.json().catch(() => null);
     return serial(async () => {
       if (retiring) return new Response(null, { status: 503 });
       if (input?.action === "stop" && active) {
@@ -717,6 +818,7 @@ const runtimeServer = Bun.serve({
         }
       } else if (input?.action === "remove" && queued !== null) {
         queued = null;
+        codexHeldSince = undefined;
         await record("queue", null);
       } else if (["send", "edit"].includes(input?.action) && typeof input.prompt === "string" && (input.prompt.trim() || input.attachmentText) && Buffer.byteLength(input.prompt) <= 16_000) {
         if (input.action === "edit" ? queued === null : queued !== null) return new Response(null, { status: 409 });
@@ -725,22 +827,28 @@ const runtimeServer = Bun.serve({
           return new Response(null, { status: 400 });
         }
         if (choice.agent === "codex") {
-          const { accessToken, chatgptAccountId } = input.codex ?? {};
-          if (typeof accessToken !== "string" || !accessToken || accessToken.length > 16_384 ||
-              typeof chatgptAccountId !== "string" || !chatgptAccountId || chatgptAccountId.length > 256)
-            return new Response(null, { status: 400 });
-          accessTokens.add(accessToken);
-          codexAuth = { accessToken, chatgptAccountId };
+          const access = codexAccessOf(input.codex);
+          if (!access) return new Response(null, { status: 400 });
+          acceptCodexAccess(access);
         }
         if (active || input.action === "edit") {
           queued = input.prompt.trim();
           queuedChoice = choice;
           await record("queue", queued, choice);
+          // An edit while idle (a prompt that waited for Codex access) goes now.
+          await sendQueued();
         } else await sendMessage(input.prompt.trim(), choice);
       } else return new Response(null, { status: 400 });
       return new Response(null, { status: 204 });
     });
   },
+});
+// ECS stops a task with SIGTERM (a retired, hung or rolled sandbox): finish the journal appends
+// in flight, answer nothing new, and exit before the SIGKILL.
+process.once("SIGTERM", () => {
+  retiring = true;
+  console.info("[doable] stopping");
+  void Promise.race([tail, Bun.sleep(5000)]).finally(() => process.exit(0));
 });
 console.info(`[doable] listening on ${runtimeServer.port} (${Date.now() - startup}ms)`);
 // A prompt queued before the sandbox stopped is sent once recovery ends, never left blocking sends.

@@ -230,6 +230,12 @@ Resources:
                 Action: ["ecs:ListTasks", "ecs:DescribeTasks"]
                 Resource: "*"
                 Condition: { ArnEquals: { "ecs:cluster": !GetAtt Cluster.Arn } }
+              # Stop a hung thread sandbox that holds a slot, or an idle one on an old runtime
+              # image after a release. Only tasks in Doable's cluster.
+              - Effect: Allow
+                Action: "ecs:StopTask"
+                Resource: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/${Cluster}/*"
+                Condition: { ArnEquals: { "ecs:cluster": !GetAtt Cluster.Arn } }
               - Effect: Allow
                 Action: "ecs:RegisterTaskDefinition"
                 Resource: "*"

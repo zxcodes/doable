@@ -52,9 +52,11 @@ export async function openCodex({ cwd, home, instructions, auth, githubToken, se
   let stopped = false;
   let started = false;
   let closed = false;
+  let closedWith;
   function close(outcome) {
     if (closed) return;
     closed = true;
+    closedWith = outcome;
     lines.close();
     child.kill();
     for (const finish of pending.values()) finish();
@@ -163,6 +165,11 @@ export async function openCodex({ cwd, home, instructions, auth, githubToken, se
       close,
       start(text, choice) {
         started = true;
+        // app-server can exit after the thread opened and before this call: the turn still ends.
+        if (closed) {
+          onEnd(closedWith ?? { error: "Codex disconnected. The message was not replayed." });
+          return;
+        }
         void request("turn/start", {
           threadId, input: [{ type: "text", text, text_elements: [] }],
           approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" },

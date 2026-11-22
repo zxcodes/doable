@@ -19,9 +19,12 @@ const sandboxPhases = ["reserving", "loading", "starting"] as const;
 export type SandboxPhase = (typeof sandboxPhases)[number];
 
 const pending = new Map<string, { start: Promise<Sandbox>; speculative: boolean }>();
-// Starts that found every slot busy, until the next readiness probe reports it once.
-const busy = new Map<string, number>();
+// Starts that found every slot busy: when they failed, and when a probe first reported it.
+const busy = new Map<string, { at: number; reportedAt?: number }>();
 const busyMs = 60_000;
+// Every prober of the project hears it: the readiness poll and a waiting first message both
+// probe every 1.5 s, so a once-only answer could reach the one that is not waiting.
+const busyReportMs = 5_000;
 // Recorded by the start itself, so reading a phase never calls ECS or Docker.
 const phases = new Map<string, SandboxPhase>();
 
@@ -80,13 +83,27 @@ export function sandboxPhase(projectId: string): SandboxPhase | null {
 
 /**
  * Whether this project's last start found every sandbox busy. A start that outlived the probe's
- * wait failed after it answered 202, so the next probe reports it; reading clears it, and the
- * probe after that starts again.
+ * wait failed after it answered 202, so probes report it: every probe for a few seconds after
+ * the first report, so each of the page's probers hears it, then the next probe starts again.
+ * A new start (a chat action) clears it.
  */
-export function takeSandboxBusy(projectId: string) {
-  const at = busy.get(projectId);
+export function takeSandboxBusy(projectId: string, now = Date.now()) {
+  const entry = busy.get(projectId);
+  if (!entry) return false;
+  entry.reportedAt ??= now;
+  if (now - entry.at < busyMs && now - entry.reportedAt < busyReportMs) return true;
   busy.delete(projectId);
-  return at !== undefined && Date.now() - at < busyMs;
+  return false;
+}
+
+/** The owner's explicit Retry: the next probe starts the sandbox again instead of reporting. */
+export function clearSandboxBusy(projectId: string) {
+  busy.delete(projectId);
+}
+
+/** Records a start that found every slot busy (exported for tests). */
+export function recordSandboxBusy(projectId: string, now = Date.now()) {
+  busy.set(projectId, { at: now });
 }
 
 /**
@@ -101,6 +118,19 @@ export function sandboxBusyResponse() {
       headers: { "cache-control": "no-store", "x-doable-sandbox": "busy" },
     },
   );
+}
+
+/**
+ * The race side that was not kept never starts its sandbox again: at the cap, starting it would
+ * retire a live app. A chat send answers 409 like the relay's other refusals (the composer shows
+ * the sentence); the readiness probe, the event stream and workbench reads answer 410.
+ */
+export function archivedProjectResponse(project: { archived?: true }, method: string) {
+  if (!project.archived) return null;
+  return new Response("This app was archived.", {
+    status: method === "POST" ? 409 : 410,
+    headers: { "cache-control": "no-store" },
+  });
 }
 
 /** The chat HEAD probe: 204 once the sandbox answers, else 202 naming the start's phase. */
@@ -150,7 +180,7 @@ export function resolveProjectSandbox(projectId: string, speculative = false): P
       return sandbox;
     })
     .catch((error) => {
-      if (error instanceof SandboxCapacityError && error.busy) busy.set(projectId, Date.now());
+      if (error instanceof SandboxCapacityError && error.busy) recordSandboxBusy(projectId);
       throw error;
     })
     .finally(() => {
