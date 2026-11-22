@@ -70,8 +70,8 @@ reservations are in web memory; an unclaimed sandbox exits on its own.
 ## Sandbox lifecycle and trust boundary
 
 Every thread has one sandbox from the chat image (`runtime/Dockerfile.chat`),
-which runs `runtime/chat.mjs`. It owns the Claude Code process, the append-only
-event log and the workspace. Concurrent lookups for one project share startup.
+which runs `runtime/chat.mjs`. It owns the Claude Code or Codex app-server
+process, the append-only event log and the workspace. Concurrent lookups for one project share startup.
 Closing a tab or restarting the web server does not stop Claude. Stopping the
 sandbox preserves files and the log; an interrupted turn is not replayed, and
 the runtime restarts the saved preview on its next boot.
@@ -154,8 +154,8 @@ not receive app cookies. Except for `/ping` and `/mcp` (its own token), runtime
 endpoints require the server-only bearer. Do not expose the runtime or give
 another user access: full-access tools can read the Claude subscription
 credential (mounted locally, a task secret on Fargate), the owner's own Claude
-token in the Claude process's environment, and any GitHub token provided to
-their sandbox. Move credentials outside tool execution before
+token in the Claude process's environment, the owner's ChatGPT access token
+held by the runtime, and any GitHub token provided to their sandbox. Move credentials outside tool execution before
 adding anyone else.
 
 ## Chat and status
@@ -386,10 +386,20 @@ adding anyone else.
   operator. Same-origin `POST` accepts TanStack AI transcription input and
   `x-doable-audio-duration-ms`, verifies WebM or MP4 audio (10 MiB and 120 seconds
   maximum), and streams the transcription as SSE. The language is pinned to English
-  (`language: "en"`), not auto-detected, and voice mode reads replies aloud in
-  `en-US`. Without `OPENROUTER_API_KEY`
+  (`language: "en"`), not auto-detected. Without `OPENROUTER_API_KEY`
   (`.amp/in/local.env` locally, the `doable/web` secret in production), POST
   returns 503. Dictation does not send a chat turn.
+- Same-origin `POST /api/voice/speech` takes `{ text }` (strict, 1 to 1,000
+  characters after trimming, 8 KiB body) from an allowlisted session and returns
+  the sentence as `audio/mpeg` (`no-store`, `nosniff`) for voice mode's
+  read-aloud. It uses the same `OPENROUTER_API_KEY` (503 `{ configured: false }`
+  without it, and the browser's own `en-US` voice reads instead; other 503s are
+  retried per sentence): `openai/gpt-4o-mini-tts-2025-12-15`, voice `coral`, fixed
+  speaking instructions; the client cannot choose the model or voice. 120
+  requests per owner per minute and 200,000 characters per owner per UTC day,
+  in process memory (429, the daily one with `{ limit: "daily" }`), a 30-second
+  provider timeout, and
+  provider errors return only 502; the text and key are never logged or echoed.
 - Before each send, when a GitHub token is available, the web sends `{ token }`
   to private `POST /github`. The runtime retains it in memory for Claude's
   GitHub tooling and does not return it to the browser or log it in the transcript.
@@ -461,7 +471,7 @@ summary and the tail in a fenced code block.
 - **Web, storage and runtime:** `apps/platform/app/features/{auth,github,projects}/`,
   every `apps/platform/app/routes/api.*` route, `packages/`, `runtime/` and `infra/`.
   Owns session, project persistence, sandbox lookup and startup, chat, model,
-  upload and dictation endpoints, the Claude process, workbench reads, GitHub
+  connection, upload, dictation and speech endpoints, the agent processes, workbench reads, GitHub
   verification, the preview gateway, and local and production releases.
 - **Transcript and thread UI:** `apps/platform/app/components/`, `styles.css`,
   `DESIGN.md`, `__root.tsx` and `apps/platform/app/features/workspace/` except

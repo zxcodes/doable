@@ -281,6 +281,15 @@ only signal; every ring has an accessible label (or is decorative beside the sam
 Reduced motion stops the turn and the pulse; the dashed ring and the dot still read.
 `StatusMark` sizes: `sm` 12px, default 14px, `lg` 20px. The brand never uses a status ring.
 
+**Mark inside the ring (sidebar rows).** Given children, `SidebarStatusRing` frames the agent's
+`HarnessMark` instead of drawing a dot or bar: a 22px circle (24px touch) around a 14px mark
+(16px touch), Claude in its accent and Codex in `foreground`. The ring keeps the state's colour
+and motion (Working dashed and turning); Limited is dotted, so it never reads as Ready by colour
+alone. A race is `shape="pill"`: both marks (12px) in one pill-shaped ring with the race's status
+(Working while either side works, then Failed, Limited, Ready, Not started); a pill that works
+pulses instead of turning. The label names agent and state ("Claude Code · Working"; a race
+names both sides). The ring sits on its own layer, so the mark never turns with it.
+
 ### Brand mark
 
 `BrandMark` (`components/brand-mark.tsx`): a squircle tile in `foreground` with a lowercase d
@@ -377,7 +386,7 @@ bubble.
     the reason and its one fix (the button stays pressable, so touch can ask), never a strip;
   - input problems (an upload, a paste, an expired file, a refused command, dictation) are one
     destructive line inside the composer surface; the queue's own state is a line on its tray.
-- Left toolbar: `+` attach menu. Right: one model trigger, mic (only when dictation is
+- Left toolbar: `+` attach menu. Right: one model trigger (three while a new app races Both), mic (only when dictation is
   configured), send (primary when sendable; Stop while a turn runs). Attachment chips sit above
   the textarea; sent attachments repeat as chips above the owner's bubble.
 - Model menu: rows of mark + model name + one-line description; current model checked; effort
@@ -406,14 +415,17 @@ shows the reason in a destructive `Alert` below the group.
 - 272px on the canvas: the brand mark, "Search apps" and the sidebar toggle on top, then
   "New app", apps grouped by day, the account menu (appearance and Sign out) at the bottom. An
   off-canvas sheet on phones.
-- App rows (`SidebarThreadRow`): single line, 32px (44px touch): `SidebarStatusRing`, title
-  (`text-ui`, truncates), relative time. The current app is the plate.
+- App rows (`SidebarThreadRow`): single line, 32px (44px touch): `SidebarStatusRing` with the
+  agent's mark inside (see "Status rings"), title (`text-ui`, truncates), then the relative time,
+  or `SidebarThreadStatus` in its place: "Building" (`working`) while the agent works or the
+  workspace starts, "Failed" (`danger`) when it failed. The current app is the plate.
 - Search: label and placeholder "Search apps"; no match says "No apps match."; a failed load
   with no rows says "Apps unavailable".
-- An active race is one row (and one recent-app card): both status rings overlapping
-  (`RaceStatusRings`, Claude's then Codex's 4px over it, each named "Claude: …" / "Codex: …"),
-  the title with " · race", the newer side's time, linking to the race page. Archived race sides
-  are never listed.
+- An active race is one row: both agents' marks in one pill ring with the race's status, named
+  "Claude Code · …, Codex · …", the title with " · race", then Building, Failed or the newer
+  side's time, linking to the race page. Its recent-app card and the race header keep both
+  status rings overlapping (`RaceStatusRings`, Claude's then Codex's 4px over it, each named
+  "Claude: …" / "Codex: …"). Archived race sides are never listed.
 
 ### App page (Studio)
 
@@ -447,6 +459,19 @@ model picker opens with a "Side by side" group: "Claude and Codex, side by side"
 overlapping); chosen, the trigger shows both marks and "Both". Without ChatGPT it opens the
 Connections dialog instead. Sending with Both starts a race and opens the race page.
 
+Race picker (variant A of the race-models mock): with Both chosen the toolbar's one model
+trigger becomes three, `[Both] · [Claude: model] vs [Codex: model]`, all ghost `sm` triggers
+with the agent's mark. Both's list keeps the side-by-side row checked and offers "Claude only" /
+"Codex only" under "One agent", which leave the race with that side's model. Each side trigger
+opens that agent's own list and effort ("Claude's side", Codex's with Connect ChatGPT when
+disconnected) and sets only that side. Each side keeps the model and effort last picked for it,
+in or out of the race (a single-agent pick becomes its side's); defaults are Claude's "default"
+and Codex's catalog default. Accessible names say whose race model each trigger chooses. Under
+40rem the side triggers fold into Both's sheet as an "Each side" group whose rows show that
+side's list in the same sheet (its first row, "Both" with a back arrow, returns to Both's list),
+and Both's name lists both sides' models. The model trigger stays
+mounted whether or not Both is chosen, so closing any of these lists returns focus to it.
+
 ### Race page
 
 Layout A of the race mock, at `/race/$raceId`:
@@ -457,7 +482,11 @@ Layout A of the race mock, at `/race/$raceId`:
 - **Prompt strip:** one muted `text-ui` line under a hairline, truncating: the first prompt in
   quotes, or `Then: “…”` for the newest follow-up.
 - **Lanes:** two equal panel cards (`bg-card shadow-panel rounded-panel`) on the canvas with a
-  10px gap. Each has a 44px header (agent mark, agent name, muted model, status ring), one 32px
+  10px gap. Each has a 44px header (agent mark, agent name, the model as a ghost `xs` button
+  opening that agent's model list for this side's next follow-up, also applied to a prompt
+  already queued on that side unless it has started; the race page keeps the picks for voice
+  mode too, status ring),
+  one 32px
   step line (the live step from the turn's tool activity, shimmering, or "Working"; then
   "Worked for 1m 48s · 7 files", "Turn failed · worked 1m 05s", "Stopped after …", "Message not
   sent" with Retry; "· Queued" while a prompt waits), the preview filling the rest (the
@@ -469,7 +498,7 @@ Layout A of the race mock, at `/race/$raceId`:
   finished.
 - **Composer:** the shared composer, placeholder "Ask both for a change. Keep one when you're
   sure.", with a muted "Sends to both" and both marks in place of the model picker (each side
-  keeps its own model). Send posts the message to both through each side's chat action; Stop
+  sends with its lane's model: the one picked on its header, else its latest turn's). Send posts the message to both through each side's chat action; Stop
   interrupts both; the queue tray edits or removes the queued prompt on both.
 - **Phones:** a Claude / Codex segmented switch under the header shows one lane at a time.
 - Keep this one stops the other side if it runs, ends the race and opens the kept app's page;
@@ -511,17 +540,20 @@ a WebGL flame sphere with no shell, ported from the approved mock, as `Button va
 
 - **States:** idle (cool blue-violet, breathing), listening (follows the live voice: loudness,
   pitch and three bands from a `VoiceMeter` on the recorder's stream), transcribing (a one-second
-  spin-up, then calm), sending (a 2s ring in `foreground` around the orb while the flames turn to
-  the agent's colours), building (the agent's colours, pulsing: Claude warm, Codex silver, Both
+  spin-up, then calm), sending (calm while the flames turn to the agent's colours over 2s; no
+  ring or outline in any state), building (the agent's colours, pulsing: Claude warm, Codex silver, Both
   intertwined), error (a short red flicker, then dim red).
 - **Sizes:** `hero` 176px (224px from `md`); `compact` the 32px icon-button footprint (44px touch
   target). The canvas overhangs the button so the glow reaches the page; layout never moves.
 - **Palettes:** the flames keep their own colours. The glow reads the orb's tokens: its outer tail
-  leans toward `--brand`, the ring is `--foreground`, and on light pages a soft glow in the page's
+  leans toward `--brand`, and on light pages a soft glow in the page's
   `--foreground` sits behind the flames so they read as emitted light without a hard disc.
 - **Cost and access:** pauses while the tab is hidden or the orb is off screen, drops resolution
-  after three seconds under 45fps, frees its GL context on unmount, and shows a still soft
-  gradient without WebGL. Reduced motion slows flow and spin to about a third, shrinks the swell
+  after three seconds under 45fps, and shows a still soft gradient without WebGL. A new canvas
+  fades in on its first drawn frame (never a blank or white frame). An unmounted orb keeps its
+  canvas and GL context for 2s, and the next orb of the same size continues it mid-motion (the
+  pending screen, then the app, when the first sentence opens it); otherwise the context is freed.
+  A lost context is not restored: that orb shows the still gradient and is never handed over. Reduced motion slows flow and spin to about a third, shrinks the swell
   and holds the error flash steady. Its accessible name follows the state ("Talk to Doable",
   "Stop listening").
 - **Hands-free stop** (`voice-activity.ts`): speech is 250ms over max(0.14, noise floor + 0.1)
@@ -533,25 +565,40 @@ a WebGL flame sphere with no shell, ported from the approved mock, as `Button va
 Half duplex, from the approved mock (`.amp/mocks/doable-voice-mode.html`): speech-to-text is the
 dictation endpoint, the builder is the app's own agent through the normal send, queue and stream.
 
-- **Entry:** a "Voice mode" `Switch` top right of the new-app page, shown only when dictation is
+- **Entry:** the voice mode toggle top right of the new-app page, shown only when dictation is
   configured and the browser can record and has Web Audio (without it nothing hears the owner
   stop talking), off by default and kept in this browser
   (`doable-voice-mode`). On, the hero and composer give way to the free-floating orb, with the
   composer's own model picker in the bottom row until the first sentence. That sentence creates
   the app with the picker's agent and model (Both starts a race; the page keeps the choice while
-  the switch flips) and opens it
+  the toggle flips) and opens it
   with `?voice=true`; `/p/$projectId?voice=true` and `/race/$raceId?voice=true` render voice mode
   in place of the transcript or lanes from the same queries and stream, under the app header.
-  "End voice mode" drops the param and turns the switch off; "Type instead" only drops the param
+  "End voice mode" drops the param and turns the toggle off; "Type instead" only drops the param
   (on the new-app page both turn it off). Where voice cannot run (no speech-to-text key, recorder
   or Web Audio) the headline says "Voice needs a microphone and speech-to-text", the orb is
   disabled and Type instead stays; it never shows a "Listening" it cannot do.
-- **Layout:** the hero orb, one `text-xs` muted headline under it (`aria-live`), the caption
-  stream (168px, 152px on phones, max 600px wide), then Try again or Stop when they apply beside
-  the outline "End voice mode", then "Read replies aloud" (`Switch`) and the "Type instead" link.
+- **Toggle:** `VoiceModeToggle`, `Button variant="voice" size="sm"`, the one pill-shaped button: a
+  20px mini orb (`OrbMark`), then "Voice" (off) or "Voice on" (on); `aria-pressed`, and the
+  visible words are its accessible name. Turning it on blurs it so focus goes to the orb (Space
+  then pauses listening, not the toggle). Off, the mini orb turns slowly in the idle colours with a breathing highlight; on, it
+  turns faster in the listening colours and the pill gets a soft `--brand` glow. It presses to
+  0.97. The mini orb is CSS, not a second `VoiceOrb`: the orb is a button of its own and its one
+  parked GL context belongs to the hero orb. Reduced motion holds it still.
+- **Layout:** `VoiceStage`, slots of fixed height so the orb never moves: the hero orb (176px,
+  224px from `md`, shrinking to 26svh / 30svh on short screens), `mt-4` (`mt-6` from `md`) to a
+  two-line `text-xs` muted headline slot (`aria-live`), `mt-2` to the caption stream (176px,
+  152px on phones, also shrinking with height; max 600px wide), `mt-4` (`mt-6`) to the controls:
+  Try again or Stop when they apply beside the outline "End voice mode", then "Read replies
+  aloud" (`Switch`) and a ghost `sm` "Type instead". On phones the new-app picker takes its own
+  row under those, below the fixed layout. A screen too short for it all scrolls (centred while it
+  fits) rather than clipping. The pending screen (`VoiceSkeleton`) is the same stage, inert, with
+  the real controls and an orb that continues the previous page's; it keeps that page's look only
+  when a sentence was going out to the app it opens (else idle), and focus on the orb carries
+  over to the live view's orb. Only the headline and captions wait.
 - **Loop:** listening (the orb follows a `VoiceMeter` on the recorder's stream; "Listening", no
   partial words), hands-free stop after silence, transcribing ("Got it", the orb's spin), the
-  sentence fades in as the owner's line and goes out as a normal message (the orb's Sending ring),
+  sentence fades in as the owner's line and goes out as a normal message (the orb turns to the agent's colours),
   then building in the agent's colours ("Claude is working", shimmering; the agent's name while
   reply text streams). When the turn ends it listens again. It never listens while a message is
   in flight or failed, a turn runs, the sandbox starts, the stream is down, a reply is read aloud
@@ -569,15 +616,15 @@ dictation endpoint, the builder is the app's own agent through the normal send, 
   sent yet. Waiting for the connection" (or "Try again to send it"), and a primary Try again (also
   the orb and Space). Nothing else drops it: only sending it or Discard. End voice mode or Type
   instead with a held sentence asks "Discard the unsent sentence?" (Keep it / Discard and leave).
-- **Captions:** the two newest exchanges, newest last: the owner's sentence (`text-sm`), reply
-  text (`text-lg font-medium`, word by word as it streams, Markdown flattened to plain words),
+- **Captions:** the two newest exchanges, newest last, as one pair in `text-base leading-relaxed`
+  (max 520px): the owner's sentence `font-medium` muted, as the prompt; reply text regular in
+  `foreground` (word by word as it streams, Markdown flattened to plain words),
   each tool step as one quiet `text-ui` row (the step's icon and verb + mono target, shimmering
   while it runs, a tick once done), "Stopped" / "Turn failed" / "Provider limit reached", and
-  "Queued “…”" while a prompt waits. A question the agent asks (AskUserQuestion) is a `text-sm`
+  "Queued “…”" while a prompt waits. A question the agent asks (AskUserQuestion) is a `text-base`
   line with the question and its options ("Which style? Modern, Rustic or Minimal?"), to answer
   aloud; its checklist (TodoWrite) is one quiet row, "Step 2 of 5: …", the newest replacing the
-  older. At most six lines; older lines fade (0.5, 0.26, 0.12; the
-  owner's lines turn muted first) and, once the space is full, glide up under a top fade. A race
+  older. At most six lines; older lines fade (0.5, 0.26, 0.12; the owner's lines more slowly: 1, 0.5, 0.25) and, once the space is full, glide up under a top fade. A race
   labels each line Claude or Codex and interleaves both by time. Delivery failures sit under the
   owner's line with the transcript's own note, Retry and Discard.
 - **Controls:** tapping the orb or Space (outside a field or control; the orb itself counts)
@@ -599,10 +646,21 @@ dictation endpoint, the builder is the app's own agent through the normal send, 
   app; with no exposed app it goes to the agent. Listening pauses while the preview is open
   ("Paused while the preview is open") and resumes when it closes. Card thumbnails are live
   cross-origin frames, so their sound cannot be muted from Doable.
-- **Read replies aloud:** off by default, kept in this browser. The browser's own speech reads
-  only each turn's final reply, and a question it asked after it (not steps, not replayed
-  history; a race prefixes the agent's name). Stop, pause, End, Type instead and turning it off cancel it; listening waits until it
-  ends so the microphone never hears the speaker.
+- **Read replies aloud:** off by default, kept in this browser. A natural voice
+  (`POST /api/voice/speech`, OpenRouter text-to-speech on the dictation key) reads each reply of a
+  turn this page watched run, sentence by sentence as it streams (a page that opens or
+  reconnects mid-turn starts from what arrives next), and a question the agent asks
+  (not steps, plans, outcomes, code blocks or link targets, never replayed history). Each
+  sentence's audio is fetched while the one before plays, and they play in order. A race lets one
+  side's reply finish before the other speaks and starts each reply with "Claude." or "Codex.".
+  Stop, pause, End, Type instead and turning it off cancel playback and pending fetches at once
+  and silence the rest of the running turn. Listening waits until 250ms after the last sentence
+  ends, so the microphone never hears the speaker; a sentence whose audio stalls is skipped after a generous
+  limit. Without the endpoint (no key), or when a sentence's audio fails, the browser's best
+  English voice reads instead; when that happens, or the browser blocks audio, the headline says
+  "Reading aloud with the browser's voice" while it speaks ("Today's read-aloud allowance is used
+  up. Reading with the browser's voice" once the daily allowance is spent). Blocked audio stays on
+  the browser's voice, fetching nothing, until a tap or key on the page unlocks playback.
 - **Screen readers:** the captions stay quiet (`role="log"`, `aria-live="off"`) so streamed words
   are not read one by one; each finished reply is announced once in a polite live region.
 - Reduced motion drops the line and word animations; the orb follows its own reduced path.

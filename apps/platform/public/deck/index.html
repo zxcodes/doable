@@ -545,7 +545,7 @@
   <h2 id="t-studio">Chat on the left.<br />Your app on the right.</h2>
   <div class="studio-layout">
     <ul class="feats">
-      <li><b>Your subscription.</b> Claude or ChatGPT, signed in inside the sandbox.</li>
+      <li><b>Your subscription.</b> Claude or ChatGPT, connected once, used inside the sandbox.</li>
       <li><b>Glass box.</b> Every command, diff and terminal line. Plus a plan.</li>
       <li><b><img src="/deck/assets/claude/claude-favicon.svg" alt="" /><img src="/deck/assets/openai/openai-github-avatar.png" alt="" />Claude vs Codex.</b> Same prompt, two sandboxes, keep the winner.</li>
       <li><b>Fix it.</b> One click sends the error to the agent.</li>
@@ -644,8 +644,8 @@
 <!-- 06 -->
 <section id="architecture" class="slide arch-slide" aria-labelledby="t-arch">
   <span class="small">architecture / AWS us-west-2</span>
-  <h2 id="t-arch">Eight boxes. Zero servers to patch.</h2>
-  <div class="arch" role="img" aria-label="Architecture: browser to CloudFront to Application Load Balancer to an ECS Fargate web service, which launches one Fargate sandbox per app with RunTask. Each sandbox mounts its own EFS access point. The web service uses DynamoDB and Secrets Manager; images come from ECR; logs go to CloudWatch. Sandboxes call Claude and ChatGPT directly, outside AWS.">
+  <h2 id="t-arch">Nine boxes. Zero servers to patch.</h2>
+  <div class="arch" role="img" aria-label="Architecture: browser to CloudFront to Application Load Balancer to an ECS Fargate web service, which launches one Fargate sandbox per app with RunTask. Each sandbox mounts its own EFS access point. The web service uses DynamoDB and Secrets Manager; images come from ECR; logs go to CloudWatch. Sandboxes call Claude and ChatGPT directly, outside AWS; the web service calls OpenRouter for speech-to-text and read-aloud, also outside AWS.">
     <svg class="sketch" viewBox="0 0 1100 500" fill="none" aria-hidden="true">
       <path d="M150 34 Q148 22 162 22 L922 26 Q936 27 935 40 L930 470 Q929 482 916 482 L164 479 Q151 478 151 466 Z" stroke="#858585" stroke-width="2" stroke-dasharray="8 7" stroke-linejoin="round"/>
       <text x="170" y="48" fill="#858585" font-size="13" font-family="JetBrains Mono, monospace">aws / us-west-2</text>
@@ -679,7 +679,7 @@
   </div>
   <div class="strip">
     <div class="chips"><span class="small">why</span><span class="chip">Fargate: one box per app</span><span class="chip">EFS: survives sleep</span><span class="chip">DynamoDB: pay per request</span><span class="chip">idle 60 min, then sleep</span></div>
-    <div class="chips"><span class="small">why not</span><span class="chip no"><s>Lambda</s> long-lived streams</span><span class="chip no"><s>EC2</s> ops, and banned</span><span class="chip no"><s>Bedrock</s> models come from your plan</span></div>
+    <div class="chips"><span class="small">why not</span><span class="chip no"><s>Lambda</s> long-lived streams</span><span class="chip no"><s>EC2</s> ops, and banned</span><span class="chip no"><s>Bedrock</s> agents on your plan, voice on OpenRouter</span></div>
   </div>
   <p class="footnote">Previews live on their own subdomain. A generated app can try to read Doable’s cookies. It can keep trying.</p>
 </section>
@@ -800,7 +800,7 @@
 </main>
 
 <footer hidden>
-  <div class="position"><span id="counter" aria-live="polite" aria-atomic="true">01 / 08</span><span id="slide-name">hello</span></div>
+  <div class="position"><span id="counter" aria-live="polite" aria-atomic="true">01 / 10</span><span id="slide-name">hello</span></div>
   <nav aria-label="Slide navigation"><button id="previous" aria-label="Previous slide"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8h-9m4-4-4 4 4 4"/></svg></button><span class="key-hint">use your arrow keys</span><button id="next" aria-label="Next slide"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9m-4-4 4 4-4 4"/></svg></button></nav>
   <div class="progress" aria-hidden="true"><div id="progress-fill"></div></div>
 </footer>

@@ -4,7 +4,7 @@ How Doable fits together today. `CONTRACT.md` is the wire contract between the w
 sandbox runtime and storage. `AGENTS.md` holds the rules, and `DESIGN.md` owns the UI. Update this
 file when a change moves a boundary, a credential or a data owner.
 
-Doable is a trimmed Doable: one owner chats with Claude Code about a React/Vite app, and each
+Doable is a trimmed Doable: one owner chats with Claude Code or Codex about a React/Vite app, and each
 thread gets its own sandbox, preview and workbench. The same web app and runtime run in two
 places, chosen by `DOABLE_SANDBOX_DRIVER`:
 
@@ -23,10 +23,12 @@ Browser ──HTTPS──▶ CloudFront doable.farmaan.dev ──http + origin k
    │                                                                            └─▶ TanStack Start (Nitro, loopback :3001)
    │                                                                                 ├─ ECS RunTask: one task per thread
    │                                                                                 │    └─ runtime/chat.mjs :8080 ─ Claude Code CLI ──▶ Anthropic
+   │                                                                                 │                               └ Codex app-server ──▶ OpenAI (ChatGPT)
    │                                                                                 │       workspace: EFS access point per thread
    │                                                                                 ├─▶ DynamoDB doable-projects
+   │                                                                                 ├─▶ Secrets Manager doable/web, doable/claude (task secrets)
    │                                                                                 ├─▶ GitHub (OAuth, repository checks)
-   │                                                                                 └─▶ OpenRouter (dictation, only when OPENROUTER_API_KEY is set)
+   │                                                                                 └─▶ OpenRouter (dictation and read-aloud, only when OPENROUTER_API_KEY is set)
    └──iframe──▶ CloudFront *.preview.doable.farmaan.dev ──▶ ALB ──▶ gateway.mjs ──▶ thread task :5173
 ```
 
@@ -36,15 +38,34 @@ Local:
 Browser ──HTTP/SSE──▶ Web app (TanStack Start on Nitro, http://127.0.0.1:3000)
    │                     │  docker CLI: create/start one container per thread
    │                     │  loopback HTTP + bearer ──▶ runtime/chat.mjs (port 8080 in the container)
-   │                     │                               └─ Claude Code CLI ──▶ Anthropic (subscription token)
+   │                     │                               ├─ Claude Code CLI ──▶ Anthropic (subscription token)
+   │                     │                               └─ Codex app-server ──▶ OpenAI (ChatGPT sign-in)
    │                     ├─▶ DynamoDB Local (project records)
    │                     ├─▶ GitHub (OAuth, repository checks)
-   │                     └─▶ OpenRouter (dictation, only when OPENROUTER_API_KEY is set)
+   │                     └─▶ OpenRouter (dictation and read-aloud, only when OPENROUTER_API_KEY is set)
    └──iframe──▶ http://localhost:<port> ──▶ the thread's dev server on port 5173
 ```
 
-No model call goes through AWS. Claude Code talks to Anthropic with the owner's subscription
-token, and dictation talks to OpenRouter with a server-only key.
+No model call goes through AWS, and Bedrock is never used. Claude Code talks to Anthropic with
+the owner's subscription token, Codex to OpenAI with the owner's ChatGPT sign-in, and speech to
+OpenRouter with a server-only key. CloudWatch Logs keeps `/doable/web` and `/doable/thread` for
+three days; ECR holds the web and `doable-chat` images.
+
+## Models
+
+| Use                       | Model and settings                                                                                                              | Where                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Claude agent              | Claude Code 2.1.330 and its native catalog; Claude Code's default when no model is picked                                       | `runtime/Dockerfile.chat`                             |
+| Codex agent               | Codex 0.169.0; `gpt-5.6-sol` when no model is picked and `model/list` offers it, with that model's default effort               | `runtime/Dockerfile.chat`, `codex-models.server.ts`   |
+| Dictation and voice input | OpenRouter `openai/gpt-4o-mini-transcribe`, `language: "en"`, WebM or MP4 up to 10 MiB and 120 s                                | `routes/api.composer.transcription.ts`                |
+| Read-aloud                | OpenRouter `openai/gpt-4o-mini-tts-2025-12-15`, voice `coral`, MP3, fixed instructions; the browser's English voice as fallback | `features/voice/speech.server.ts`, `voice-session.ts` |
+
+Model discovery sends no turn. For Claude the web runs `claude -p` in stream-json mode and sends
+only the `initialize` control request (on Fargate inside the web task, whose image is built on
+the chat image; locally in a short-lived container on the sandbox image with the token mounted
+read-only), with a 45 s timeout. For Codex it runs `codex app-server` in a throwaway
+`CODEX_HOME` and pages `model/list`, with a 20 s timeout, retried at most once a minute after a
+failure. Both catalogs are cached for five minutes.
 
 ## Components
 
@@ -65,7 +86,10 @@ so an open tab picks up a new deploy instead of failing a navigation. Raw routes
 - `routes/api.claude.ts`: owner-only pasted Claude setup token (connect, remove, status).
 - `routes/api.composer.uploads.ts`, `routes/api.composer.uploads.$uploadId.ts` and
   `routes/api.composer.transcription.ts`: attachment upload, reading back an owner's own upload
-  (images inline, other files as downloads) and dictation.
+  (images inline, other files as downloads) and dictation (also voice mode's speech-to-text).
+- `routes/api.voice.speech.ts` (`features/voice/speech.server.ts`): one sentence of a reply as
+  MP3 for voice mode's read-aloud, rate-limited per owner (120 a minute, 200,000 characters a UTC
+  day) in process memory.
 - `routes/api.auth.$.ts`: Better Auth.
 
 **Gateway** (`infra/demo/gateway.mjs`, production only). The web container's entry point on port 3000. It answers the ALB health check, passes app-host requests carrying the app origin key to
@@ -98,7 +122,11 @@ Transcript, preview and repository come from the sandbox. The Codex credential i
   chain it reads each running task's `/status`, posts `/retire` to the best candidate (never one
   with a turn, a queued prompt or use in the last 30 s; unclaimed warm sandboxes first, then
   unwatched ones, then the longest idle) and waits up to 45 s for ECS to stop it. The runtime
-  exits only if it is still idle, so no new IAM is needed. If every sandbox is busy, the chat
+  exits only if it is still idle. Before that, a task ECS reports running whose runtime failed
+  `/status` and `/ping` for two minutes is stopped with `ecs:StopTask`, and only after idle ones
+  a turn silent for 20 minutes; the web role may call `ecs:StopTask` only on tasks in Doable's
+  cluster. After a release a project's idle sandbox on an older image is retired and restarted on
+  the current one when it is next opened. If every sandbox is busy, the chat
   relay answers 503 `x-doable-sandbox: busy` and the browser shows that on the message at once.
   Warm starts never retire. A thread page hidden for 60 s closes its event stream so a
   background tab does not keep a sandbox awake. Thread tasks accept ports 8080 and
@@ -152,13 +180,20 @@ primitives:
 
 - shadcn `Sidebar` (`components/ui/sidebar.tsx`) with day-grouped thread rows, search and the
   account menu (appearance, Connections and Sign out);
-- the thread tab bar (`thread-tabs.tsx`) with the thread menu (Ship changes, behind a confirm
-  dialog), connection glyph and workbench toggle;
+- each row's `SidebarStatusRing` with the agent's mark inside (a race is one pill ring with both
+  marks);
+- the app header (`app-header.tsx`) with the status ring, title, connection glyph, stage toggle
+  and the thread menu (`task-menu.tsx`; Ship, behind a confirm dialog, in `task-ship.tsx`);
 - error, not-found and per-route skeleton screens (`error-boundary.tsx`, `not-found.tsx`,
   `route-skeletons.tsx`);
 - the transcript: Doable markdown, tool activity groups, `TranscriptCard`, delivery notes on
   owner messages and image previews of attachments;
-- the `InputGroup` composer with model picker, uploads and dictation;
+- the `InputGroup` composer with model picker (per-side pickers in a race), uploads and
+  dictation;
+- voice mode (`features/voice`): the WebGL flame orb (`voice-orb.tsx`, `orb-renderer.ts`,
+  `orb-shader.ts`), the new-app page's Voice pill (`voice-mode-toggle.tsx`), the half-duplex
+  loop (`voice-mode.ts`, `voice-session.ts`; hands-free stop in `voice-activity.ts`), the
+  preview card and read-aloud (`read-aloud.ts`), for one app or a race (`?voice=true`);
 - the workbench dock (Preview, Files, Changes, Terminal), which starts closed and remembers its
   state per thread for the session.
 
@@ -175,8 +210,8 @@ primitives:
 | App and preview origin keys     | Production: `doable/web`; CloudFront sends them as `x-doable-origin`                                                                | CloudFront and the gateway                                                     |
 | Owner's GitHub token            | Better Auth account, sent to `POST /github`                                                                                         | The web server; held in sandbox memory for Claude                              |
 | Runtime bearer                  | Production: HMAC per thread, in the RunTask override. Local: generated per sandbox                                                  | The web server, the gateway (production) and that sandbox                      |
-| MCP token                       | Random per runtime boot, in Claude's MCP config                                                                                     | That runtime and its Claude process                                            |
-| `OPENROUTER_API_KEY` (optional) | Production: `doable/web` (empty by default). Local: `.amp/in/local.env`                                                             | The web server                                                                 |
+| MCP token                       | Random per runtime boot, in Claude's MCP config and Codex app-server's `DOABLE_MCP_TOKEN`                                           | That runtime and its agent process (not Codex's shell tools)                   |
+| `OPENROUTER_API_KEY` (optional) | Production: `doable/web` (`secrets.sh` writes it empty). Local: `.amp/in/local.env`                                                 | The web server (dictation and read-aloud)                                      |
 
 Doable is single-owner. Full-access sandbox tools must not be treated as isolated from
 credentials held by other processes in the same sandbox. Keep the refresh token out of
@@ -207,5 +242,6 @@ the sandbox and move provider access outside tool reach before adding anyone els
 - Codex apps from the UI: ChatGPT device sign-in, a Codex turn and mid-turn token refresh have
   not been exercised end to end.
 - Preview sharing.
-- Dictation: no OpenRouter key is set (the production secret ships it empty), so the mic stays
-  hidden.
+- Dictation and voice mode: `secrets.sh` writes the production OpenRouter key empty, so the mic,
+  the Voice pill and read-aloud stay off until the key is added to `doable/web`. Whether it is
+  set now was not checked from the repository.

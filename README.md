@@ -21,7 +21,9 @@ system and components, its own identity and a smaller feature set.
   with a live checklist of the real start phases; idle apps sleep and come back with their dev
   server running.
 - **Bring attachments.** Images and files go to the agent; images get thumbnails and a viewer.
-- **Claude or Codex.** Pick the agent for a new app, then the model and effort per message.
+- **Claude or Codex.** Pick the agent for a new app, then the model and effort per message. Both
+  agents get the same plan checklist, questions, diffs and terminal rows, and both start the dev
+  server through Doable's `expose_app` MCP tool, so the preview outlives the turn.
 - **Connections.** From the account menu: paste a `claude setup-token` token so Claude apps run on
   your own Claude Pro or Max plan (without one they use Doable's server token), and sign in with
   ChatGPT once for Codex. Tokens are stored encrypted per account and only ever reach the sandbox
@@ -30,44 +32,74 @@ system and components, its own identity and a smaller feature set.
   yours from the first commit.
 
 - **Claude vs Codex, side by side.** Pick "Both" and the same prompt builds in two sandboxes, one
-  per agent, with both previews live. Ask both for changes, then keep one (or both).
-- **Voice mode.** Turn it on and build by talking: the orb listens hands-free, your sentence goes
-  to the agent as a normal message, its reply and steps run as captions, and it listens again when
-  the turn ends. Say "show me the app" to open the preview; replies can be read aloud. Speech-to-text
-  uses the dictation key; the agent is still your Claude or Codex.
+  per agent, with both previews live and a model picker per side. Ask both for changes, then keep
+  one (or both); the other is archived and its sandbox freed.
+- **Voice mode.** Flip the Voice pill on the new-app page and build by talking. A WebGL flame orb
+  listens hands-free (half duplex: it stops after 1.3 s of silence once you spoke), your sentence
+  goes to the agent as a normal message, its reply and steps run as captions, and it listens again
+  when the turn ends. A card shows the running preview; say "show me the app" to open it. Replies
+  can be read aloud in a natural voice as they stream (the browser's own voice is the fallback).
+  Races work in voice mode too. Speech uses the OpenRouter key; the agent is still your Claude or
+  Codex.
 - **Fix it.** When the dev server reports an error, one click sends the error and the end of the
   terminal log to the agent.
+- **Status at a glance.** Each sidebar row is a status ring with the agent's mark inside; a race
+  is one pill ring with both marks.
+- **The deck.** The hackathon slides are served at [`/deck`](https://doable.farmaan.dev/deck).
+
+## Models
+
+No model is reached through AWS or Bedrock. Every call uses a credential the owner supplies.
+
+| Use                       | Model                                                          | Credential                                                                           | Configured in                                                                |
+| ------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Claude apps               | Whatever Claude Code 2.1.330 offers; its default unless picked | Your `claude setup-token` token (Connections), else the server token `doable/claude` | `runtime/Dockerfile.chat` (CLI pin); catalog from Claude Code's `initialize` |
+| Codex apps                | `gpt-5.6-sol` by default; any model Codex 0.169.0 lists        | ChatGPT sign-in (device code, Connections)                                           | `features/projects/codex-models.server.ts` (`PREFERRED_CODEX_MODEL`)         |
+| Dictation and voice input | `openai/gpt-4o-mini-transcribe`, language pinned to `en`       | `OPENROUTER_API_KEY` (optional)                                                      | `routes/api.composer.transcription.ts`                                       |
+| Read-aloud (voice mode)   | `openai/gpt-4o-mini-tts-2025-12-15`, voice `coral`, MP3        | `OPENROUTER_API_KEY` (optional)                                                      | `features/voice/speech.server.ts`                                            |
+
+- Without `OPENROUTER_API_KEY` the mic and voice mode stay hidden. Read-aloud speaks one sentence
+  at a time (at most 1,000 characters each), 120 requests a minute and 200,000 characters a UTC
+  day per owner; past that, or when a sentence fails, the browser's own English voice reads.
+- A Codex message without a model runs `gpt-5.6-sol` when Codex's `model/list` offers it (else
+  Codex's own default), with that model's default effort. A Claude message without a model runs
+  Claude Code's default.
+- Model lists come from the agents themselves without a turn: Claude Code's `initialize` and
+  Codex app-server's `model/list`, each cached for five minutes.
 
 ## How it fits together
 
 ```text
 Browser ─▶ CloudFront ─▶ ALB ─▶ web (ECS Fargate: gateway + TanStack Start)
-                                   ├─ RunTask ─▶ one Fargate task per app (runtime + Claude Code)
+                                   ├─ RunTask ─▶ one Fargate task per app (runtime + Claude Code or Codex)
                                    │               └─ EFS access point per app (the workspace)
-                                   ├─ DynamoDB (app records)   └─ Secrets Manager, ECR, CloudWatch
+                                   ├─ DynamoDB doable-projects (apps, encrypted connections)
+                                   ├─ Secrets Manager doable/web, doable/claude; ECR; CloudWatch Logs
+                                   └─ OpenRouter (speech-to-text and read-aloud, outside AWS)
 Preview iframe ─▶ <app>.preview.doable.farmaan.dev ─▶ gateway (signed, sliding cookie) ─▶ app :5173
 ```
 
-Model calls go straight from the sandbox to Anthropic or OpenAI on your subscription, never
-through AWS. Locally the same app runs one Docker container per app instead of Fargate.
+Agent model calls go straight from the sandbox to Anthropic or OpenAI on your subscription;
+speech goes from the web server to OpenRouter. None goes through AWS. Locally the same app runs one Docker container per app instead of Fargate.
 
 Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Wire contract between web, runtime and
 storage: [`CONTRACT.md`](CONTRACT.md).
 
 ## Stack (and opinions)
 
-| Choice                                  | Instead of                           | Why                                                                                    |
-| --------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------- |
-| Vite 8 (Rolldown)                       | webpack                              | Fast builds, one bundler for dev and prod                                              |
-| React 19 + React Compiler               | hand-written `useMemo`/`useCallback` | The compiler memoises; humans stop guessing                                            |
-| TanStack Start, Router, Query           | ad-hoc fetch + state                 | One `QueryClient` owns server data; loaders only warm the cache; type-safe routes; SSR |
-| TypeScript 7 (native) + tsrs            | `tsc` in a separate step             | Type-aware linting inside oxlint, strict, no casts to keep inferred types              |
-| Oxlint + Oxfmt                          | ESLint + Prettier                    | Fast, with custom rules for the design system; warnings fail; suppressions are banned  |
-| Zod 4                                   | trusting input                       | Validation at every trust boundary                                                     |
-| shadcn + Radix + Tailwind 4 + Hugeicons | bespoke components                   | Primitives own appearance, consumers own placement (enforced by `@shadcn/lint`)        |
-| Better Auth                             | rolling auth                         | GitHub OAuth, cookie session, no database                                              |
-| Bun                                     | npm + node scripts                   | Package manager, test runner and the sandbox runtime (`Bun.serve`)                     |
-| knip + husky                            | hope                                 | Dead code fails CI; pre-commit runs every check                                        |
+| Choice                                                     | Instead of                           | Why                                                                                    |
+| ---------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------- |
+| Vite 8.3 (Rolldown)                                        | webpack                              | Fast builds, one bundler for dev and prod                                              |
+| React 19.3 + React Compiler 1.0                            | hand-written `useMemo`/`useCallback` | The compiler memoises; humans stop guessing                                            |
+| TanStack Start 1.169, Router 1.170, Query 5.107 on Nitro 3 | ad-hoc fetch + state                 | One `QueryClient` owns server data; loaders only warm the cache; type-safe routes; SSR |
+| TypeScript 7 (native) + tsrs 0.25                          | `tsc` in a separate step             | Type-aware linting inside oxlint, strict, no casts to keep inferred types              |
+| Oxlint 1.94 + Oxfmt 0.78                                   | ESLint + Prettier                    | Fast, with custom rules for the design system; warnings fail; suppressions are banned  |
+| Zod 4.6                                                    | trusting input                       | Validation at every trust boundary                                                     |
+| shadcn 4.23 + Radix + Tailwind 4.3 + Hugeicons 4.4         | bespoke components                   | Primitives own appearance, consumers own placement (enforced by `@shadcn/lint`)        |
+| Better Auth 1.7                                            | rolling auth                         | GitHub OAuth, cookie session, no database                                              |
+| TanStack AI 1.4 + Mediabunny 1.66                          | a bespoke upload format              | Dictation input and SSE output; real audio duration checked before any spend           |
+| Bun 1.4.4                                                  | npm + node scripts                   | Package manager, test runner and the sandbox runtime (`Bun.serve`)                     |
+| knip + husky                                               | hope                                 | Dead code fails CI; pre-commit runs every check                                        |
 
 ## Repository
 
@@ -76,6 +108,7 @@ apps/platform/       TanStack Start web app (routes, features, UI primitives)
 packages/protocol/   Shared transcript and contract types
 packages/agent-drivers/  Claude Code frame adapter
 runtime/             Sandbox runtime (chat.mjs, Codex adapter, workbench reads, image)
+apps/platform/public/deck/  The hackathon deck, served at /deck
 infra/demo/          AWS stacks and deploy script (production)
 infra/local/         Local launcher (Docker sandboxes, DynamoDB Local)
 docs/                Architecture
@@ -87,7 +120,8 @@ House rules for humans and agents live in [`AGENTS.md`](AGENTS.md); the visual c
 ## Run it locally
 
 You need Node 24, Bun, Docker, the AWS CLI, jq and curl, a GitHub OAuth app and a Claude
-subscription token. Full steps: [`infra/local/README.md`](infra/local/README.md).
+subscription token (`claude setup-token`). An OpenRouter key is optional and turns on dictation
+and voice mode. Full steps: [`infra/local/README.md`](infra/local/README.md).
 
 ```bash
 bun install
@@ -112,17 +146,19 @@ The pre-commit hook runs all of them.
 Production is AWS `us-west-2` (stacks `doable-demo` and `doable-demo-service`).
 `infra/demo/deploy.sh` deploys from a clean checkout: it builds and pushes both images to ECR,
 updates the stacks and leaves DNS alone if it's already right. It never prints secrets; set them
-once with `infra/demo/secrets.sh`.
+once with `infra/demo/secrets.sh`, which writes `doable/web` with an empty `OPENROUTER_API_KEY`
+(add the key to that secret to turn speech on) and `doable/claude` from `.amp/in/claude-token`.
 
 ## Honest limits
 
 - Single owner. The agent's tools can read the credentials inside its sandbox, so opening Doable to
   other people needs credential isolation first.
 - No hosted publish, database integration or visual editing yet; Ship goes to a public GitHub repo.
-- At most five sandboxes run at once; when full, the longest-idle one is put to sleep (never one
-  that's mid-turn or about to get its first message). A turn silent for 20 minutes or a sandbox
-  that stopped answering is stopped only when nothing idle can make room. After a release, an idle
-  app's sandbox moves to the new image the next time it is opened.
+- At most five sandboxes run at once (a race takes two); when full, the longest-idle one is put to
+  sleep (never one that's mid-turn or about to get its first message). A sandbox that stopped
+  answering is stopped first; a turn silent for 20 minutes only when nothing idle can make room. A
+  sandbox sleeps after an hour without use, and an unclaimed warm start after ten minutes. After a
+  release, an idle app's sandbox moves to the new image the next time it is opened.
 
 ## Credits
 
