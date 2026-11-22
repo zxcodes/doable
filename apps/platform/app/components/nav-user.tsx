@@ -8,7 +8,7 @@ import {
   UnfoldMoreIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -29,6 +29,7 @@ import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ConnectionsDialog } from "@/features/connections/connections-dialog";
+import { reviewerAllowanceQueryOptions, sessionQueryOptions } from "@/features/workspace/queries";
 
 const getInitials = (name: string) =>
   name
@@ -44,6 +45,20 @@ const themeOptions = [
   { value: "system", label: "System", icon: ComputerIcon },
 ] as const;
 
+/**
+ * A reviewer account's second line: today's messages left (sends that start a turn), or null
+ * for the owner. It refreshes after every send.
+ */
+function useReviewerAllowance() {
+  const reviewer = !!useQuery(sessionQueryOptions()).data?.reviewer;
+  const allowance = useQuery({ ...reviewerAllowanceQueryOptions(), enabled: reviewer }).data;
+  if (!reviewer) return null;
+  if (!allowance) return "Reviewer account";
+  return allowance.left
+    ? `${allowance.left} of ${allowance.perDay} messages left today`
+    : "No messages left today";
+}
+
 export function NavUser({
   user,
 }: {
@@ -54,6 +69,7 @@ export function NavUser({
   const displayName = user.name;
   const avatarFallbackDelay = user.image ? 600 : undefined;
   const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const allowance = useReviewerAllowance();
   const signOut = useMutation({
     mutationFn: async () => {
       const response = await fetch("/api/auth/sign-out", {
@@ -82,7 +98,9 @@ export function NavUser({
               </Avatar>
               <div className="grid min-w-0 flex-1 text-left text-sm leading-tight">
                 <span className="truncate text-ui font-medium text-foreground">{displayName}</span>
-                {user.email ? (
+                {allowance ? (
+                  <span className="truncate text-xs text-muted-foreground">{allowance}</span>
+                ) : user.email ? (
                   <span className="truncate text-xs text-muted-foreground">{user.email}</span>
                 ) : null}
               </div>

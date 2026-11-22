@@ -19,7 +19,12 @@ import {
 } from "./chat";
 import type { ProjectView, RaceView, ThreadSummary } from "./model";
 import { raceOpening, type RaceChoice } from "./new-app-choice";
-import { projectQueryOptions, projectsQueryOptions, raceQueryOptions } from "./queries";
+import {
+  projectQueryOptions,
+  projectsQueryOptions,
+  raceQueryOptions,
+  reviewerAllowanceQueryOptions,
+} from "./queries";
 import { raceSides } from "./race";
 
 const opening = z.object({
@@ -134,6 +139,7 @@ function useDeliverOpening() {
     },
     onSettled: (_, __, { projectId }) => {
       void queryClient.invalidateQueries({ queryKey: projectQueryOptions(projectId).queryKey });
+      void queryClient.invalidateQueries({ queryKey: reviewerAllowanceQueryOptions().queryKey });
       void queryClient.invalidateQueries({
         queryKey: projectsQueryOptions().queryKey,
         exact: true,

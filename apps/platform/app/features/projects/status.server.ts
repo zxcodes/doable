@@ -1,8 +1,10 @@
 import { z } from "zod";
 
+import { codexOwnerFor, reviewerForOwner } from "../auth/reviewers.server";
 import { supplyAgentAccess } from "./agent-access.server";
 import { ClaudeRejectionSchema, markClaudeRejected } from "./claude-connection.server";
 import { markCodexRejected, readCodexAccess } from "./codex-connection.server";
+import { findDockerSandbox } from "./sandbox-docker.server";
 import {
   findFargateSandbox,
   noteSandboxAnswered,
@@ -51,13 +53,23 @@ export async function listRunningSandboxes(): Promise<RunningSandboxes> {
   });
 }
 
-async function lookupSandbox(projectId: string, running: Map<string, Sandbox> | null) {
-  if (process.env.DOABLE_SANDBOX_DRIVER !== "fargate") return resolveProjectSandbox(projectId);
+async function lookupSandbox(
+  project: StatusProject,
+  running: Map<string, Sandbox> | null,
+): Promise<Sandbox | null> {
+  const projectId = project.id;
   const cached = cachedProjectSandbox(projectId);
+  // Locally a status read starts the owner's container; a reviewer's is only read, so their
+  // sidebar never starts more apps than their limit allows.
+  if (process.env.DOABLE_SANDBOX_DRIVER !== "fargate")
+    return reviewerForOwner(project.ownerId)
+      ? (cached ?? findDockerSandbox(projectId))
+      : resolveProjectSandbox(projectId, project.ownerId);
   if (cached) return cached;
   // Reading status never starts a thread task.
   const sandbox = running ? (running.get(projectId) ?? null) : await findFargateSandbox(projectId);
-  if (sandbox) rememberProjectSandbox(projectId, sandbox);
+  // Reviewer launchers validate credential provenance before caching a relay endpoint.
+  if (sandbox && !reviewerForOwner(project.ownerId)) rememberProjectSandbox(projectId, sandbox);
   return sandbox;
 }
 
@@ -65,10 +77,11 @@ async function lookupSandbox(projectId: string, running: Map<string, Sandbox> | 
  * The status a running sandbox reports, with the sandbox it came from; null when none is running,
  * "unreachable" when one is but did not answer.
  */
-async function readSandboxStatus(projectId: string, running: RunningSandboxes) {
+async function readSandboxStatus(project: StatusProject, running: RunningSandboxes) {
+  const projectId = project.id;
   try {
     if (running === "unknown") return "unreachable";
-    const sandbox = await lookupSandbox(projectId, running);
+    const sandbox = await lookupSandbox(project, running);
     if (!sandbox) return null;
     const { runtime, authority } = sandbox;
     const response = await fetch(new URL("/status", runtime), {
@@ -106,27 +119,26 @@ type StatusProject = {
  */
 export async function readThreadStatus(project: StatusProject, running: RunningSandboxes = null) {
   if (sandboxStarting(project.id)) return { status: "starting" as const, sandbox: null };
-  const read = await readSandboxStatus(project.id, running);
+  const read = await readSandboxStatus(project, running);
   if (read === "unreachable") return { status: project.lastStatus ?? "ready", sandbox: null };
   if (read) {
     const sandbox = read.reported;
     // The thread re-reads its status when a turn ends, so a refused token shows in Connections.
-    if (sandbox.claudeRejected)
+    if (sandbox.claudeRejected && !reviewerForOwner(project.ownerId))
       await markClaudeRejected(project.ownerId, sandbox.claudeRejected).catch((error) =>
         console.error("Could not mark the Claude token rejected", project.id, error),
       );
     // A Codex prompt queued behind the refused turn waits for access: hand it the refreshed
     // token (or nothing, when the refresh is refused and the owner must reconnect).
-    if (sandbox.codexRejected) {
-      const marked = await markCodexRejected(project.ownerId, sandbox.codexRejected).catch(
-        (error) => {
-          console.error("Could not mark the ChatGPT token rejected", project.id, error);
-          return false;
-        },
-      );
+    const codexOwner = codexOwnerFor(project.ownerId);
+    if (sandbox.codexRejected && codexOwner) {
+      const marked = await markCodexRejected(codexOwner, sandbox.codexRejected).catch((error) => {
+        console.error("Could not mark the ChatGPT token rejected", project.id, error);
+        return false;
+      });
       if (marked)
         void supplyAgentAccess(
-          () => readCodexAccess(project.ownerId),
+          () => readCodexAccess(codexOwner),
           "/codex-auth",
           read.target.runtime,
           { authorization: `Bearer ${read.target.authority}`, "content-type": "application/json" },

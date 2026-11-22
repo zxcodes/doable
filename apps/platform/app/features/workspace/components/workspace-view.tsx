@@ -27,6 +27,7 @@ import { useOnline } from "../connection-state";
 import type { KeyedDelivery } from "../deliveries";
 import type { ProjectStatus, ProjectView } from "../model";
 import { NewAppChoiceContext } from "../new-app-choice";
+import { sessionQueryOptions } from "../queries";
 import { initialStageView, useWorkspaceShell } from "../shell-context";
 import { workbenchQueries, workbenchVersion } from "../workbench.queries";
 import { AppHeader } from "./app-header";
@@ -444,6 +445,8 @@ function AppStudio({ project, ...props }: WorkspaceViewProps & { project: Projec
   const phase = journalPhase(latest, project);
   const viewProps = { ...props, project };
   const ship = messageAction(viewProps, latest, phase);
+  // Reviewer accounts have no GitHub account to ship to (the server never hands them a token).
+  const reviewer = !!useQuery(sessionQueryOptions()).data?.reviewer;
   const appError = previewAppError(viewProps, latest, ship);
   const exposed = liveExposure(props.turns);
   useEffect(() => {
@@ -485,8 +488,8 @@ function AppStudio({ project, ...props }: WorkspaceViewProps & { project: Projec
         <TaskShip
           projectId={project.id}
           repository={project.repository}
-          onSend={ship.send}
-          disabledReason={ship.reason}
+          onSend={reviewer ? undefined : ship.send}
+          disabledReason={reviewer ? "Reviewer accounts can't ship to GitHub" : ship.reason}
         />
         <TaskMenu repository={project.repository} />
         <StageToggle

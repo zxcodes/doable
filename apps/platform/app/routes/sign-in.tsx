@@ -9,9 +9,12 @@ import { MAIN_CONTENT_ID } from "@/components/main-content";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { LoginBranding } from "@/features/auth/login-branding";
-import { sessionQueryOptions } from "@/features/workspace/queries";
+import { reviewerSignInQueryOptions, sessionQueryOptions } from "@/features/workspace/queries";
 
 const redirectSchema = z.object({ url: z.url() });
 
@@ -20,6 +23,7 @@ export const Route = createFileRoute("/sign-in")({
     const session = await context.queryClient.ensureQueryData(sessionQueryOptions());
     if (session?.enabled) throw redirect({ to: "/" });
   },
+  loader: ({ context }) => context.queryClient.ensureQueryData(reviewerSignInQueryOptions()),
   head: () => ({ meta: [{ title: "Sign in — Doable" }] }),
   component: SignIn,
 });
@@ -28,6 +32,7 @@ function SignIn() {
   const hydrated = useHydrated();
   const queryClient = useQueryClient();
   const session = useQuery(sessionQueryOptions()).data;
+  const reviewers = useQuery(reviewerSignInQueryOptions()).data?.open;
   const signIn = useMutation({
     mutationFn: async () => {
       const response = await fetch("/api/auth/sign-in/social", {
@@ -121,10 +126,85 @@ function SignIn() {
                 <AlertDescription>{errorMessage}</AlertDescription>
               </Alert>
             ) : null}
+            {!session && reviewers ? <ReviewerSignIn /> : null}
           </div>
         </div>
       </section>
       <LoginBranding />
     </main>
+  );
+}
+
+const reviewerFailure = (status: number) =>
+  status === 401
+    ? "Wrong email or password."
+    : status === 429
+      ? "Too many attempts. Wait a few seconds and try again."
+      : status === 403 || status === 404
+        ? "Reviewer sign-in is closed."
+        : "Reviewer sign-in failed. Try again.";
+
+/**
+ * The hackathon reviewer accounts' email and password form, shown only while reviewer mode is on
+ * (DESIGN.md "Sign-in"). A success reloads into the workspace, as GitHub's callback does.
+ */
+function ReviewerSignIn() {
+  const hydrated = useHydrated();
+  const signIn = useMutation({
+    mutationFn: async (form: FormData) => {
+      const response = await fetch("/api/auth/sign-in/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
+      }).catch(() => null);
+      if (!response?.ok) throw new Error(reviewerFailure(response?.status ?? 0));
+      window.location.assign("/");
+    },
+  });
+  return (
+    <form
+      className="flex flex-col gap-4"
+      aria-labelledby="reviewer-sign-in"
+      onSubmit={(event) => {
+        event.preventDefault();
+        signIn.mutate(new FormData(event.currentTarget));
+      }}
+    >
+      <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <Separator className="flex-1" />
+        <h2 id="reviewer-sign-in">Reviewer sign-in</h2>
+        <Separator className="flex-1" />
+      </div>
+      <Field>
+        <FieldLabel htmlFor="reviewer-email">Email</FieldLabel>
+        <Input
+          id="reviewer-email"
+          name="email"
+          type="email"
+          autoComplete="username"
+          placeholder="reviewer1@doable.farmaan.dev"
+          required
+        />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="reviewer-password">Password</FieldLabel>
+        <Input
+          id="reviewer-password"
+          name="password"
+          type="password"
+          autoComplete="current-password"
+          required
+        />
+      </Field>
+      <Button type="submit" variant="outline" disabled={!hydrated || signIn.isPending}>
+        {signIn.isPending ? <Spinner data-icon="inline-start" /> : null}
+        Sign in as reviewer
+      </Button>
+      {signIn.error ? (
+        <Alert variant="destructive">
+          <AlertDescription>{signIn.error.message}</AlertDescription>
+        </Alert>
+      ) : null}
+    </form>
   );
 }

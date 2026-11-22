@@ -3,9 +3,11 @@ import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 
 import { readGitHubToken, readSession } from "../auth/auth.server";
+import { codexOwnerFor, reviewerForOwner, reviewerMode } from "../auth/reviewers.server";
 import { verifyGitHubRepository } from "../github/repository.server";
 import type { ProjectRace, ProjectView, RaceView, ThreadSummary } from "../workspace/model";
 import { codexConnected } from "./codex-connection.server";
+import { admitNewApps, ReviewerLimitError, reviewerTurnsLeft } from "./reviewer-limits.server";
 import { holdOpeningSandbox } from "./sandbox-fargate.server";
 import { resolveProjectSandbox, retireProjectSandbox } from "./sandbox.server";
 import { listRunningSandboxes, readThreadStatus } from "./status.server";
@@ -35,18 +37,34 @@ function projectRace(project: Project): ProjectRace | undefined {
 }
 
 /** Start a new project's sandbox, held from retirement until its opening message arrives. */
-function startSandbox(id: string) {
-  holdOpeningSandbox(id);
-  void resolveProjectSandbox(id).catch((error) =>
+function startSandbox(id: string, ownerId: string) {
+  if (!reviewerForOwner(ownerId)) holdOpeningSandbox(id);
+  void resolveProjectSandbox(id, ownerId).catch((error) =>
     console.error("Sandbox startup failed", id, error),
   );
 }
 
-async function owner() {
+async function ownerSession() {
   const session = await sessionForRequest();
   if (!session) throw new Response("Sign in to continue", { status: 401 });
   if (!session.enabled) throw new Response("Account not enabled", { status: 403 });
-  return session.ownerId;
+  return session;
+}
+
+async function owner() {
+  return (await ownerSession()).ownerId;
+}
+
+/** A reviewer cannot start an app on the owner's ChatGPT subscription. */
+async function codexAvailable(ownerId: string) {
+  const codexOwner = codexOwnerFor(ownerId);
+  return codexOwner !== null && codexConnected(codexOwner);
+}
+
+/** A reviewer over a limit gets its sentence as the create answer, like a missing connection. */
+function limitAnswer(error: Error) {
+  if (error instanceof ReviewerLimitError) return { error: error.message };
+  throw error;
 }
 
 export const readWorkspaceSession = createServerFn().handler(async () => {
@@ -58,9 +76,22 @@ export const readWorkspaceSession = createServerFn().handler(async () => {
         email: session.user.email ?? null,
         image: session.user.image ?? null,
         enabled: session.enabled,
+        // A reviewer account, with when reviewer access ends; null for GitHub accounts.
+        reviewer: session.reviewer ? { until: session.reviewer.until } : null,
       }
     : null;
 });
+
+/** Public: whether the sign-in page offers reviewer sign-in. */
+export const readReviewerSignIn = createServerFn().handler(async () => {
+  setResponseHeader("Cache-Control", "no-store");
+  return { open: reviewerMode() !== null };
+});
+
+/** A reviewer's turns left today, for the account menu; null for the owner. */
+export const readReviewerAllowance = createServerFn().handler(async () =>
+  reviewerTurnsLeft(await owner()),
+);
 
 export const readWorkspaceProjects = createServerFn().handler(
   async (): Promise<ThreadSummary[]> => {
@@ -90,15 +121,14 @@ export const createWorkspaceProject = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }): Promise<{ id: string } | { error: string }> => {
     const ownerId = await owner();
-    if (data.agent === "codex" && !(await codexConnected(ownerId))) return { error: codexRequired };
+    if (data.agent === "codex" && !(await codexAvailable(ownerId))) return { error: codexRequired };
     // A warm id becomes the project id only when this owner reserved it on the new-thread page.
-    const { id } = await createProject(
-      ownerId,
-      { title: data.title, agent: data.agent },
-      claimWarmProject(ownerId, data.warmId) ?? crypto.randomUUID(),
-    );
-    startSandbox(id);
-    return { id };
+    const id = claimWarmProject(ownerId, data.warmId) ?? crypto.randomUUID();
+    return admitNewApps(ownerId, [id], async () => {
+      await createProject(ownerId, { title: data.title, agent: data.agent }, id);
+      startSandbox(id, ownerId);
+      return { id };
+    }).catch(limitAnswer);
   });
 
 /**
@@ -114,16 +144,19 @@ export const createWorkspaceRace = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }): Promise<RaceView | { error: string }> => {
     const ownerId = await owner();
-    if (!(await codexConnected(ownerId))) return { error: codexRequired };
+    if (!(await codexAvailable(ownerId))) return { error: codexRequired };
     const ids = {
       raceId: crypto.randomUUID(),
       claude: claimWarmProject(ownerId, data.warmId) ?? crypto.randomUUID(),
       codex: crypto.randomUUID(),
     };
-    await createRace(ownerId, { title: data.title }, ids);
-    startSandbox(ids.claude);
-    startSandbox(ids.codex);
-    return { id: ids.raceId, title: data.title, claude: ids.claude, codex: ids.codex };
+    // A race is one reviewer app: its two sides may run together.
+    return admitNewApps(ownerId, [ids.claude, ids.codex], async () => {
+      await createRace(ownerId, { title: data.title }, ids);
+      startSandbox(ids.claude, ownerId);
+      startSandbox(ids.codex, ownerId);
+      return { id: ids.raceId, title: data.title, claude: ids.claude, codex: ids.codex };
+    }).catch(limitAnswer);
   });
 
 export const readWorkspaceRace = createServerFn()
@@ -158,7 +191,8 @@ export const settleWorkspaceRace = createServerFn({ method: "POST" })
 export const readWorkspaceProject = createServerFn()
   .validator(z.object({ projectId: z.uuid() }))
   .handler(async ({ data }): Promise<ProjectView | null> => {
-    const ownerId = await owner();
+    const session = await ownerSession();
+    const { ownerId } = session;
     const project = await getProject(ownerId, data.projectId);
     // An archived race side is gone: reading it must not start or look up its sandbox.
     if (
@@ -169,8 +203,9 @@ export const readWorkspaceProject = createServerFn()
       return null;
     const { id, title } = project;
     const { status, sandbox } = await readThreadStatus(project);
+    // Reviewers have no GitHub account, so their apps never show a repository.
     const verified =
-      sandbox?.repository && sandbox.head
+      !session.reviewer && sandbox?.repository && sandbox.head
         ? await verifyGitHubRepository(
             ownerId,
             sandbox.repository,

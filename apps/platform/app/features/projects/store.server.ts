@@ -43,7 +43,7 @@ const projectSchema = z.object({
 
 export type Project = z.infer<typeof projectSchema>;
 
-export async function listProjects(ownerId: string): Promise<Project[]> {
+export async function listProjects(ownerId: string, includeArchived = false): Promise<Project[]> {
   const projects: Project[] = [];
   for await (const page of paginateQuery(
     { client: db },
@@ -55,7 +55,7 @@ export async function listProjects(ownerId: string): Promise<Project[]> {
     },
   )) {
     for (const item of page.Items ?? []) {
-      if (item.archived === true) continue;
+      if (item.archived === true && !includeArchived) continue;
       if (item.localChat === true || item.id === process.env.DOABLE_LOCAL_SESSION_ID)
         projects.push(projectSchema.parse(item));
     }
@@ -240,4 +240,101 @@ export async function writeConnectionSecret(
       Item: { ownerId: ownerIdSchema.parse(ownerId), id: `connection:${kind}`, ciphertext },
     }),
   );
+}
+
+/**
+ * Agent turns an owner started on one UTC day, kept as a `usage:turns:<day>` row beside their
+ * projects (never listed as one). Only reviewer accounts are counted.
+ */
+function usageKey(ownerId: string, day: string, kind: "apps" | "turns") {
+  return { ownerId: ownerIdSchema.parse(ownerId), id: `usage:${kind}:${z.iso.date().parse(day)}` };
+}
+
+const slotSchema = z.object({ launch: z.uuid(), task: z.string().min(1).optional(), at: z.int() });
+
+/** One durable Fargate slot per public login, including during a rolling web deploy. */
+export async function readReviewerSlot(ownerId: string) {
+  const { Item } = await db.send(
+    new GetCommand({
+      TableName: projectsTable,
+      Key: { ownerId, id: "reviewer:slot" },
+      ConsistentRead: true,
+    }),
+  );
+  return Item ? slotSchema.parse(Item) : null;
+}
+
+export async function writeReviewerSlot(
+  ownerId: string,
+  previous: string | undefined,
+  slot: z.infer<typeof slotSchema>,
+) {
+  try {
+    await db.send(
+      new PutCommand({
+        TableName: projectsTable,
+        Item: { ownerId, id: "reviewer:slot", ...slot },
+        ConditionExpression: previous ? "launch = :previous" : "attribute_not_exists(id)",
+        ExpressionAttributeValues: previous ? { ":previous": previous } : undefined,
+      }),
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.name === "ConditionalCheckFailedException") return false;
+    throw error;
+  }
+}
+
+export async function readDailyTurns(ownerId: string, day: string) {
+  const { Item } = await db.send(
+    new GetCommand({
+      TableName: projectsTable,
+      Key: usageKey(ownerId, day, "turns"),
+      ConsistentRead: true,
+    }),
+  );
+  return Item ? z.int().nonnegative().parse(Item.turns) : 0;
+}
+
+/** Reserve one daily app creation or turn before side effects, across web processes. */
+export async function spendDailyAllowance(
+  ownerId: string,
+  day: string,
+  max: number,
+  kind: "apps" | "turns",
+) {
+  try {
+    await db.send(
+      new UpdateCommand({
+        TableName: projectsTable,
+        Key: usageKey(ownerId, day, kind),
+        UpdateExpression: "ADD #used :one",
+        ConditionExpression: "attribute_not_exists(#used) OR #used < :max",
+        ExpressionAttributeNames: { "#used": kind },
+        ExpressionAttributeValues: { ":one": 1, ":max": max },
+      }),
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.name === "ConditionalCheckFailedException") return false;
+    throw error;
+  }
+}
+
+/** Gives back a counted turn the sandbox did not accept. */
+export async function refundDailyTurn(ownerId: string, day: string) {
+  try {
+    await db.send(
+      new UpdateCommand({
+        TableName: projectsTable,
+        Key: usageKey(ownerId, day, "turns"),
+        UpdateExpression: "ADD turns :minus",
+        ConditionExpression: "turns > :zero",
+        ExpressionAttributeValues: { ":minus": -1, ":zero": 0 },
+      }),
+    );
+  } catch (error) {
+    // Nothing was counted that day: nothing to give back.
+    if (!(error instanceof Error && error.name === "ConditionalCheckFailedException")) throw error;
+  }
 }

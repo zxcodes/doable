@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { startDockerSandbox } from "./sandbox-docker.server";
+import { sandboxClaudeSource } from "../auth/reviewers.server";
+import { findDockerSandbox, startDockerSandbox } from "./sandbox-docker.server";
 import {
   findFargateSandbox,
   SandboxCapacityError,
@@ -145,8 +146,13 @@ export function readinessResponse(status: 204 | 202, phase: SandboxPhase | null)
  * full cap retires the best idle sandbox first; a `speculative` (warm) start never does, and
  * fails with a SandboxCapacityError instead.
  */
-export function resolveProjectSandbox(projectId: string, speculative = false): Promise<Sandbox> {
+export async function resolveProjectSandbox(
+  projectId: string,
+  ownerId: string,
+  speculative = false,
+): Promise<Sandbox> {
   if (!z.uuid().safeParse(projectId).success) throw new Error("Invalid sandbox ID");
+  sandboxClaudeSource(ownerId);
   const cached = cachedProjectSandbox(projectId);
   if (cached) return Promise.resolve(cached);
   const existing = pending.get(projectId);
@@ -154,7 +160,7 @@ export function resolveProjectSandbox(projectId: string, speculative = false): P
   if (existing && !speculative && existing.speculative)
     return existing.start.catch((error) => {
       if (error instanceof SandboxCapacityError && !error.busy)
-        return resolveProjectSandbox(projectId);
+        return resolveProjectSandbox(projectId, ownerId);
       throw error;
     });
   if (existing) return existing.start;
@@ -165,11 +171,11 @@ export function resolveProjectSandbox(projectId: string, speculative = false): P
   const onPhase = (phase: SandboxPhase) => advancePhase(projectId, phase);
   const started =
     mode === "fargate"
-      ? startFargateSandbox(projectId, onPhase, {
+      ? startFargateSandbox(projectId, ownerId, onPhase, {
           makeRoom: !speculative,
           onRetire: forgetProjectSandbox,
         })
-      : startDockerSandbox(projectId);
+      : startDockerSandbox(projectId, ownerId);
   const result = started
     .then((sandbox) => {
       advancePhase(projectId, "starting");
@@ -200,7 +206,9 @@ export async function retireProjectSandbox(projectId: string) {
   if (!z.uuid().safeParse(projectId).success) throw new Error("Invalid sandbox ID");
   const sandbox =
     cachedProjectSandbox(projectId) ??
-    (process.env.DOABLE_SANDBOX_DRIVER === "fargate" ? await findFargateSandbox(projectId) : null);
+    (process.env.DOABLE_SANDBOX_DRIVER === "fargate"
+      ? await findFargateSandbox(projectId)
+      : await findDockerSandbox(projectId).catch(() => null));
   if (!sandbox) return false;
   const response = await fetch(new URL("/retire", sandbox.runtime), {
     method: "POST",

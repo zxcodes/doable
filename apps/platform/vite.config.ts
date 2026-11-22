@@ -21,7 +21,11 @@ export default defineConfig({
         },
       },
     }),
-    nitro({ serveStatic: true, awsLambda: { streaming: true } }),
+    nitro({
+      plugins: ["./server/plugins/reviewer-window"],
+      serveStatic: true,
+      awsLambda: { streaming: true },
+    }),
     viteReact(),
     babel({ presets: [reactCompilerPreset()] }),
   ],

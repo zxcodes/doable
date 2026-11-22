@@ -91,6 +91,22 @@ speech goes from the web server to OpenRouter. None goes through AWS. Locally th
 Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Wire contract between web, runtime and
 storage: [`CONTRACT.md`](CONTRACT.md).
 
+## Reviewer access
+
+For the hackathon review, five reviewer logins can sign in on the sign-in page's "Reviewer
+sign-in" form while reviewer mode is on: `reviewer1@doable.farmaan.dev` to
+`reviewer5@doable.farmaan.dev`, all with one shared password. Each reviewer has their own apps
+(each login has separate apps). Claude apps run on Doable's dedicated reviewer token.
+Reviewers cannot use the owner's ChatGPT connection; Codex and races are unavailable to them.
+Each login gets one running app, 10 new apps and 30 messages per UTC day. Reopening an idle app does not use a creation. The account menu shows remaining messages. Reviewers cannot ship to GitHub, upload attachments or use the owner's funded voice services.
+
+Reviewer mode is off unless the web server has `DOABLE_REVIEWERS=on`,
+`DOABLE_REVIEWER_PASSWORD` (12+ characters) and `DOABLE_REVIEWERS_UNTIL` (an ISO date; access
+ends after that UTC day). Turning it off or passing the date closes sign-in and signs every
+reviewer out on their next request. Locally, put the three in `.amp/in/local.env`; in
+production they are keys of the `doable/web` secret (see [`CONTRACT.md`](CONTRACT.md) "Reviewer
+accounts").
+
 ## Stack (and opinions)
 
 | Choice                                                     | Instead of                           | Why                                                                                    |
@@ -102,7 +118,7 @@ storage: [`CONTRACT.md`](CONTRACT.md).
 | Oxlint 1.94 + Oxfmt 0.78                                   | ESLint + Prettier                    | Fast, with custom rules for the design system; warnings fail; suppressions are banned  |
 | Zod 4.6                                                    | trusting input                       | Validation at every trust boundary                                                     |
 | shadcn 4.23 + Radix + Tailwind 4.3 + Hugeicons 4.4         | bespoke components                   | Primitives own appearance, consumers own placement (enforced by `@shadcn/lint`)        |
-| Better Auth 1.7                                            | rolling auth                         | GitHub OAuth, cookie session, no database                                              |
+| Better Auth 1.7                                            | rolling auth                         | GitHub OAuth (plus reviewer passwords), cookie session, no database                    |
 | TanStack AI 1.4 + Mediabunny 1.66                          | a bespoke upload format              | Dictation input and SSE output; real audio duration checked before any spend           |
 | Bun 1.4.4                                                  | npm + node scripts                   | Package manager, test runner and the sandbox runtime (`Bun.serve`)                     |
 | knip + husky                                               | hope                                 | Dead code fails CI; pre-commit runs every check                                        |
@@ -157,10 +173,12 @@ once with `infra/demo/secrets.sh`, which writes `doable/web` with an empty `OPEN
 
 ## Honest limits
 
-- Single owner. The agent's tools can read the credentials inside its sandbox, so opening Doable to
-  other people needs credential isolation first.
+- Single owner, plus time-boxed reviewer accounts. The agent's tools can read the credentials
+  inside its sandbox (the dedicated reviewer Claude token, and in a Codex app the owner's current ChatGPT
+  access token), so reviewer mode stays off outside a review window, and opening Doable to other
+  people needs credential isolation first.
 - No hosted publish, database integration or visual editing yet; Ship goes to a public GitHub repo.
-- At most five sandboxes run at once (a race takes two); when full, the longest-idle one is put to
+- At most five sandboxes run at once outside judging, ten during judging (an owner race takes two); when full, the longest-idle one is put to
   sleep (never one that's mid-turn or about to get its first message). A sandbox that stopped
   answering is stopped first; a turn silent for 20 minutes only when nothing idle can make room. A
   sandbox sleeps after an hour without use, and an unclaimed warm start after ten minutes. After a

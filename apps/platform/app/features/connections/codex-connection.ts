@@ -6,7 +6,8 @@ import { z } from "zod";
 /** ChatGPT's device page; the server's device sign-in names the same page. */
 export const CODEX_CHATGPT_VERIFICATION_URI = "https://auth.openai.com/codex/device";
 
-const connectionSchema = z.object({ connected: z.boolean() });
+// `provided` marks the read-only reviewer status, never access to an owner's connection.
+const connectionSchema = z.object({ connected: z.boolean(), provided: z.boolean().optional() });
 const challengeSchema = z.object({
   userCode: z.string().min(4).max(32),
   expiresAt: z.iso.datetime(),

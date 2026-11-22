@@ -3,6 +3,11 @@ import { z } from "zod";
 
 import { readSession } from "../features/auth/auth.server";
 import {
+  admitSandbox,
+  ReviewerLimitError,
+  reviewerLimitResponse,
+} from "../features/projects/reviewer-limits.server";
+import {
   archivedProjectResponse,
   forgetProjectSandbox,
   resolveProjectSandbox,
@@ -31,11 +36,16 @@ async function relay(request: Request, projectId: string) {
     return new Response("Project not found", { status: 404 });
   const archived = archivedProjectResponse(project, request.method);
   if (archived) return archived;
+  if (session.reviewer && project.agent === "codex")
+    return new Response("Reviewer Codex access isn't configured", { status: 403 });
 
   const query = requestQuery.safeParse(Object.fromEntries(new URL(request.url).searchParams));
   if (!query.success) return new Response("Invalid workbench request", { status: 400 });
   const { view } = query.data;
-  const sandbox = await resolveProjectSandbox(projectId).catch(() => null);
+  const sandbox = await admitSandbox(session.ownerId, project, () =>
+    resolveProjectSandbox(projectId, session.ownerId),
+  ).catch((error: Error) => (error instanceof ReviewerLimitError ? error : null));
+  if (sandbox instanceof ReviewerLimitError) return reviewerLimitResponse(sandbox);
   if (!sandbox) return new Response("Local sandbox is unavailable", { status: 503 });
   const { runtime, authority, previewOrigin } = sandbox;
   // A real origin is needed for Vite modules and HMR; never share the app's cookie host.

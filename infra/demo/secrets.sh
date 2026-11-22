@@ -28,7 +28,7 @@ trap 'rm -f "$payload"' EXIT
   openssl rand -hex 32
   openssl rand -hex 32
   openssl rand -hex 32
-} | jq -Rn '[inputs] | {GITHUB_CLIENT_ID:.[0],GITHUB_CLIENT_SECRET:.[1],DOABLE_GITHUB_ALLOWLIST:.[2],BETTER_AUTH_SECRET:.[3],DOABLE_SANDBOX_SECRET:.[4],DOABLE_APP_ORIGIN_KEY:.[5],DOABLE_PREVIEW_ORIGIN_KEY:.[6],OPENROUTER_API_KEY:""}' > "$payload"
+} | jq -Rn '[inputs] | {GITHUB_CLIENT_ID:.[0],GITHUB_CLIENT_SECRET:.[1],DOABLE_GITHUB_ALLOWLIST:.[2],BETTER_AUTH_SECRET:.[3],DOABLE_SANDBOX_SECRET:.[4],DOABLE_APP_ORIGIN_KEY:.[5],DOABLE_PREVIEW_ORIGIN_KEY:.[6],OPENROUTER_API_KEY:"",DOABLE_REVIEWERS:"off",DOABLE_REVIEWER_PASSWORD:"",DOABLE_REVIEWERS_UNTIL:""}' > "$payload"
 unset id secret
 "${aws_demo[@]}" secretsmanager put-secret-value --secret-id doable/web --secret-string "file://$payload" >/dev/null
 "${aws_demo[@]}" secretsmanager put-secret-value --secret-id doable/claude --secret-string "file://$token_file" >/dev/null

@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 
 import {
   DescribeTasksCommand,
@@ -12,6 +12,12 @@ import { AccessPointAlreadyExists, CreateAccessPointCommand, EFSClient } from "@
 import { z } from "zod";
 
 import {
+  reviewerForOwner,
+  reviewerMode,
+  ReviewerClaudeError,
+  sandboxClaudeSource,
+} from "../auth/reviewers.server";
+import {
   noteUnanswered,
   rollAction,
   roomPlan,
@@ -24,6 +30,7 @@ import {
   type UnansweredStreak,
 } from "./sandbox-admission.server";
 import type { Sandbox, SandboxPhase } from "./sandbox.server";
+import { readReviewerSlot, writeReviewerSlot } from "./store.server";
 
 const ecs = new ECSClient({});
 const efs = new EFSClient({});
@@ -49,6 +56,7 @@ const threadStartedBy = "doable-thread";
  * hour, so a full cap of idle sandboxes costs about $0.20 an hour.
  */
 const threadLimit = 5;
+const reviewerGroupPrefix = "doable-reviewer-";
 /** How long a start waits for the sandbox it retired to stop before giving up. */
 const retireWaitMs = 45_000;
 /**
@@ -361,13 +369,24 @@ async function accessPoint(fileSystemId: string, family: string) {
  */
 export type SandboxRoom = { makeRoom: boolean; onRetire: (projectId: string) => void };
 
-async function ensureTask(env: Env, projectId: string, authority: string, room: SandboxRoom) {
+async function ensureTask(
+  env: Env,
+  projectId: string,
+  authority: string,
+  room: SandboxRoom,
+  group: string | undefined,
+  ownerId: string,
+) {
   const cluster = env.DOABLE_ECS_CLUSTER;
   const family = `doable-thread-${projectId}`;
   const running = await ecs.send(
     new ListTasksCommand({ cluster, family, desiredStatus: "RUNNING" }),
   );
   const existing = running.taskArns?.[0];
+  if (existing && group) {
+    const { tasks } = await ecs.send(new DescribeTasksCommand({ cluster, tasks: [existing] }));
+    if (tasks?.[0]?.group !== group) throw new ReviewerClaudeError();
+  }
   if (existing && !(await rollOutdated(env, projectId, existing, room.onRetire))) return existing;
   if (recentlyStarted.size) {
     // ListTasks can lag RunTask, so keep a launch only while ECS still reports it alive. ECS
@@ -392,7 +411,6 @@ async function ensureTask(env: Env, projectId: string, authority: string, room: 
   const threads = await ecs.send(
     new ListTasksCommand({
       cluster,
-      desiredStatus: "RUNNING",
       startedBy: threadStartedBy,
       maxResults: 100,
     }),
@@ -401,20 +419,44 @@ async function ensureTask(env: Env, projectId: string, authority: string, room: 
     ...(threads.taskArns ?? []),
     ...Array.from(recentlyStarted.values(), ({ arn }) => arn),
   ]);
-  if (known.size >= threadLimit) {
+  const limit = reviewerMode() ? 10 : threadLimit;
+  if (known.size >= limit) {
+    // Each of the five reviewers has one durable slot; none may evict an owner's task.
+    if (group) throw new SandboxCapacityError(true);
     if (!room.makeRoom) throw new SandboxCapacityError(false);
-    await makeRoom(env, [...known], known.size - threadLimit + 1, room.onRetire);
+    await makeRoom(env, [...known], known.size - limit + 1, room.onRetire);
   }
 
   const taskDefinition = await threadTaskDefinition(env, family);
+  const launch = crypto.randomUUID();
+  const at = Date.now();
+  if (group) {
+    const previous = await readReviewerSlot(ownerId);
+    if (previous) {
+      // An ambiguous RunTask outcome holds its slot for operator reconciliation. Do not
+      // release a pending launch merely because another web process cannot see it yet.
+      if (!previous.task) throw new SandboxCapacityError(true);
+      const { tasks, failures } = await ecs.send(
+        new DescribeTasksCommand({ cluster, tasks: [previous.task] }),
+      );
+      const gone =
+        Date.now() - previous.at > 3_600_000 &&
+        failures?.some((failure) => failure.arn === previous.task && failure.reason === "MISSING");
+      if (!gone && !(tasks?.[0] && (await stopped(cluster, previous.task, true))))
+        throw new SandboxCapacityError(true);
+    }
+    if (!reviewerMode() || !(await writeReviewerSlot(ownerId, previous?.launch, { launch, at })))
+      throw new SandboxCapacityError(true);
+  }
   const result = await ecs.send(
     new RunTaskCommand({
       cluster,
       taskDefinition,
+      group,
       launchType: "FARGATE",
       platformVersion: "1.4.0",
       count: 1,
-      clientToken: crypto.randomUUID(),
+      clientToken: launch,
       startedBy: threadStartedBy,
       networkConfiguration: {
         awsvpcConfiguration: {
@@ -438,6 +480,8 @@ async function ensureTask(env: Env, projectId: string, authority: string, room: 
   );
   const arn = result.tasks?.[0]?.taskArn;
   if (!arn) throw new Error("Thread task did not launch");
+  if (group && !(await writeReviewerSlot(ownerId, launch, { launch, at, task: arn })))
+    throw new SandboxCapacityError(true);
   recentlyStarted.set(family, { arn, at: Date.now() });
   return arn;
 }
@@ -507,14 +551,23 @@ export function fargatePhase(lastStatus: string | undefined): SandboxPhase {
 
 export async function startFargateSandbox(
   projectId: string,
+  ownerId: string,
   onPhase: (phase: SandboxPhase) => void,
   room: SandboxRoom,
 ): Promise<Sandbox> {
-  const env = config.parse(process.env);
+  const env = config.parse({
+    ...process.env,
+    DOABLE_CLAUDE_SECRET_ARN: sandboxClaudeSource(ownerId),
+  });
   const authority = createHmac("sha256", env.DOABLE_SANDBOX_SECRET)
     .update(`runtime:${projectId}`)
     .digest("hex");
-  const launch = admission.then(() => ensureTask(env, projectId, authority, room));
+  // ECS fixes the group at launch. It identifies the source ARN used to register this
+  // exact revision, across web restarts, without reading the definition or the secret.
+  const group = reviewerForOwner(ownerId)
+    ? `${reviewerGroupPrefix}${ownerId}-${createHash("sha256").update(env.DOABLE_CLAUDE_SECRET_ARN).digest("hex")}`
+    : undefined;
+  const launch = admission.then(() => ensureTask(env, projectId, authority, room, group, ownerId));
   admission = launch.then(
     () => undefined,
     () => undefined,
@@ -527,6 +580,7 @@ export async function startFargateSandbox(
     );
     const task = tasks?.[0];
     onPhase(fargatePhase(task?.lastStatus));
+    if (task && group && task.group !== group) throw new ReviewerClaudeError();
     if (task?.lastStatus === "STOPPED")
       throw new Error(
         `Thread task stopped before becoming ready: ${task.stoppedReason ?? task.stopCode ?? "no ECS reason"}`,
@@ -571,7 +625,39 @@ export async function findFargateSandbox(projectId: string): Promise<Sandbox | n
   const arn = result.taskArns?.[0];
   if (!arn) return null;
   const { tasks } = await ecs.send(new DescribeTasksCommand({ cluster, tasks: [arn] }));
+  if (tasks?.[0]?.group?.startsWith(reviewerGroupPrefix) && !reviewerMode()) return null;
   return fargateEndpoint(env, projectId, tasks?.[0]);
+}
+
+/** Enforce closure from outside the sandbox, including busy tasks and pending launches. */
+export async function stopClosedReviewerTasks() {
+  const cluster = process.env.DOABLE_ECS_CLUSTER;
+  if (!cluster || reviewerMode()) return;
+  const { taskArns } = await ecs.send(
+    new ListTasksCommand({ cluster, startedBy: threadStartedBy, maxResults: 100 }),
+  );
+  if (!taskArns?.length) return;
+  const { tasks } = await ecs.send(new DescribeTasksCommand({ cluster, tasks: taskArns }));
+  await Promise.all(
+    (tasks ?? [])
+      .filter(
+        (task) =>
+          task.taskArn &&
+          task.startedBy === threadStartedBy &&
+          task.group?.startsWith(reviewerGroupPrefix) &&
+          task.desiredStatus === "RUNNING" &&
+          threadFamily.test(task.taskDefinitionArn ?? ""),
+      )
+      .map((task) =>
+        ecs.send(
+          new StopTaskCommand({
+            cluster,
+            task: task.taskArn,
+            reason: "Doable: reviewer access closed",
+          }),
+        ),
+      ),
+  );
 }
 
 /**
@@ -584,7 +670,6 @@ export async function runningFargateSandboxes(): Promise<Map<string, Sandbox>> {
   const { taskArns = [] } = await ecs.send(
     new ListTasksCommand({
       cluster,
-      desiredStatus: "RUNNING",
       startedBy: threadStartedBy,
       maxResults: 100,
     }),

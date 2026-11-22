@@ -429,6 +429,27 @@ shows the reason in a destructive `Alert` below the group.
   its status ring) or `RaceStatusPill` (both marks in the race's pill), with the same names. Pure
   state marks (a race lane's own status at the end of its header, empties) keep the plain ring.
 
+### Sign-in
+
+The signed-out page: brand mark and "Doable", the heading and one line, then the outline GitHub
+button. While reviewer mode is on, a compact "Reviewer sign-in" form follows: a muted `text-xs`
+label between two `Separator` rules, Email and Password `Field`s (`Input`, labels above), and an
+outline "Sign in as reviewer" button with the Spinner while it signs in. A failure is one
+destructive `Alert` under the button ("Wrong email or password.", "Reviewer sign-in is closed.",
+"Too many attempts. Wait a few seconds and try again."). Off, nothing of it renders.
+
+### Reviewer accounts
+
+- The account menu trigger's second line is the day's allowance instead of the email ("27 of 30
+  messages left today", "No messages left today"); nothing is added near the composer.
+- A send over the daily limit, or a start refused because another of the reviewer's apps is
+  mid-turn, is the message's delivery note with the server's sentence (Retry where it can work).
+- Connections: the dialog description reads "Reviewer accounts use the agents Doable provides."
+  The Claude Code row reads "Not connected · Using Doable's server token" and the Codex row
+  "Connected · Provided by Doable" (or "Not connected"), neither with an action.
+- Ship stays in the header, inert, with the reason "Reviewer accounts can't ship to GitHub" (its
+  tooltip, popover and accessible description).
+
 ### App page (Studio)
 
 The stage is hidden by default: the chat fills the inset panel, its transcript and composer

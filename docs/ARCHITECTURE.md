@@ -103,7 +103,13 @@ and posts `/preview-lease` to the runtime every 20 seconds while a preview respo
 
 **Session and allowlist** (`features/auth/auth.server.ts`). Better Auth with GitHub as the only
 provider and no database: an encrypted cookie session lasting eight hours. GitHub OAuth asks for
-`public_repo`. Only the numeric GitHub ID in `DOABLE_GITHUB_ALLOWLIST` gets in.
+`public_repo`. Only the numeric GitHub ID in `DOABLE_GITHUB_ALLOWLIST` gets in, plus, while
+reviewer mode is on, five reviewer email and password accounts (`features/auth/reviewers.server.ts`)
+seeded into Better Auth's in-process memory store before each process's first reviewer sign-in.
+Each reviewer is its own owner (`reviewer-<n>`) with server-enforced limits
+(`features/projects/reviewer-limits.server.ts`: one running app, 30 sends a UTC day counted in a
+`usage:turns:<day>` row, no GitHub token), runs Claude on a dedicated reviewer token and
+cannot use the owner's Codex connection. See `CONTRACT.md` "Reviewer accounts".
 
 **Projects** (`features/projects/store.server.ts`). A DynamoDB table keyed by `(ownerId, id)`:
 `doable-projects` in production, DynamoDB Local in local dev. A project record holds the title,
@@ -117,7 +123,7 @@ Transcript, preview and repository come from the sandbox. The Codex credential i
 - _Fargate_ (`sandbox-fargate.server.ts`). One ECS task per thread from the chat image
   (1 vCPU, 2 GB, ARM64), task definition family `doable-thread-<projectId>`, with its workspace on
   an EFS access point created per thread. RunTask marks thread tasks `startedBy: doable-thread`;
-  at most five run at once (`threadLimit`; about $0.04 an hour each), and the web task is not
+  at most five run outside judging, ten during judging (about $0.04 an hour each), and the web task is not
   counted. At the cap, a start retires an idle sandbox instead of failing: inside the admission
   chain it reads each running task's `/status`, posts `/retire` to the best candidate (never one
   with a turn, a queued prompt or use in the last 30 s; unclaimed warm sandboxes first, then
@@ -213,9 +219,24 @@ primitives:
 | MCP token                       | Random per runtime boot, in Claude's MCP config and Codex app-server's `DOABLE_MCP_TOKEN`                                           | That runtime and its agent process (not Codex's shell tools)                   |
 | `OPENROUTER_API_KEY` (optional) | Production: `doable/web` (`secrets.sh` writes it empty). Local: `.amp/in/local.env`                                                 | The web server (dictation and read-aloud)                                      |
 
-Doable is single-owner. Full-access sandbox tools must not be treated as isolated from
+Doable is single-owner, plus reviewer accounts while reviewer mode is on: their sandboxes hold
+the dedicated `doable/claude-reviewer` token (locally `.amp/in/claude-token-reviewer`),
+readable by their tools. Full-access sandbox tools must not be treated as isolated from
 credentials held by other processes in the same sandbox. Keep the refresh token out of
 the sandbox and move provider access outside tool reach before adding anyone else.
+
+Reviewer credential selection is based on the authenticated owner passed into the sandbox
+launcher, not on client input. Missing reviewer configuration never falls back to an owner
+token. Existing containers/tasks with a different source are refused. The runtime bearer and
+MCP token remain reachable to arbitrary code in that sandbox, and therefore authorize only
+that sandbox. The Fargate task role cannot read Secrets Manager or DynamoDB, but its EFS
+ClientMount/ClientWrite grant covers thread access points other than uploads; this is not
+per-reviewer IAM isolation. The execution role, used by ECS rather than sandbox code, injects
+the selected Claude secret. Read-only Connections protects management, not token use:
+reviewer Codex is refused. Doable's message counter cannot constrain direct use of a
+dedicated reviewer credential after it enters a sandbox.
+
+At the end of judging, disable reviewer access, roll the web to pick up the changed secret, confirm reviewer tasks have stopped, and revoke the dedicated Claude token at its issuer. Changing Secrets Manager does not revoke a token. The web rechecks at boot and enforces the deadline outside the sandbox. Each reviewer Fargate launch holds a conditional DynamoDB slot until its task is confirmed gone; if a launch outcome is unknown, reconcile ECS task metadata before releasing that reservation. Never clear it just because a listing is empty.
 
 ## Data
 

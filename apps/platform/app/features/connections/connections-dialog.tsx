@@ -1,5 +1,6 @@
 import { Delete02Icon, Key01Icon, MoreHorizontalIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -38,6 +39,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { HarnessMark } from "@/features/workspace/components/harness-mark";
+import { sessionQueryOptions } from "@/features/workspace/queries";
 
 import { claudeSetupTokenProblem, useClaudeConnection } from "./claude-connection";
 import { useCodexConnection } from "./codex-connection";
@@ -106,7 +108,8 @@ function CodexConnectionActions({
   codex: CodexConnection;
   onRemove: () => void;
 }) {
-  if (!codex.connection.data) return null;
+  // Reviewer connections are read-only; no owner's access is lent to reviewers.
+  if (!codex.connection.data || codex.connection.data.provided) return null;
   if (!codex.connection.data.connected)
     return (
       <Button size="sm" aria-busy={codex.busy} disabled={codex.busy} onClick={codex.connect}>
@@ -219,7 +222,9 @@ function ClaudeConnectionActions({
   onConnect: () => void;
   onRemove: () => void;
 }) {
-  if (!claude.connection.data || pasting || claude.connect.isPending) return null;
+  // A reviewer's Claude apps run on the dedicated judging credential.
+  if (!claude.connection.data?.status || claude.connection.data.provided) return null;
+  if (pasting || claude.connect.isPending) return null;
   const { status } = claude.connection.data;
   const busy = claude.remove.isPending;
   if (status !== "connected")
@@ -379,6 +384,21 @@ function RemoveClaudeDialog({
   );
 }
 
+/** Under the group: the device code while signing in, else how to connect a missing Codex. */
+function CodexSignInHint({ codex }: { codex: CodexConnection }) {
+  if (codex.challenge)
+    return <CodexSubscriptionAuth challenge={codex.challenge} onCancelLogin={codex.cancel} />;
+  // A reviewer cannot connect one: Doable provides it, or Codex is unavailable.
+  if (!codex.connection.data || codex.connection.data.provided || codex.connection.data.connected)
+    return null;
+  return (
+    <p className="text-sm text-muted-foreground">
+      Sign in with the ChatGPT device code. This uses your Codex subscription, not an OpenAI API
+      key.
+    </p>
+  );
+}
+
 function ConnectionsPanel() {
   const codex = useCodexConnection();
   const claude = useClaudeConnection();
@@ -423,7 +443,9 @@ function ConnectionsPanel() {
             <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
               <CodexConnectionStatus codex={codex} />
               <span aria-hidden="true">·</span>
-              <span>ChatGPT Plus/Pro</span>
+              <span>
+                {codex.connection.data?.provided ? "Provided by Doable" : "ChatGPT Plus/Pro"}
+              </span>
             </div>
           </ItemContent>
           <ItemActions>
@@ -445,14 +467,7 @@ function ConnectionsPanel() {
           </AlertDescription>
         </Alert>
       ) : null}
-      {codex.challenge ? (
-        <CodexSubscriptionAuth challenge={codex.challenge} onCancelLogin={codex.cancel} />
-      ) : codex.connection.data && !codex.connection.data.connected ? (
-        <p className="text-sm text-muted-foreground">
-          Sign in with the ChatGPT device code. This uses your Codex subscription, not an OpenAI API
-          key.
-        </p>
-      ) : null}
+      <CodexSignInHint codex={codex} />
       {codex.pendingMessage && !removing ? (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <Spinner />
@@ -513,6 +528,7 @@ export function ConnectionsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const reviewer = !!useQuery(sessionQueryOptions()).data?.reviewer;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -523,7 +539,11 @@ export function ConnectionsDialog({
       >
         <div className="flex flex-col gap-1 pr-8">
           <DialogTitle size="lg">Connections</DialogTitle>
-          <DialogDescription>Connect a coding agent with your own subscription.</DialogDescription>
+          <DialogDescription>
+            {reviewer
+              ? "Reviewer accounts use the agents Doable provides."
+              : "Connect a coding agent with your own subscription."}
+          </DialogDescription>
         </div>
         {/* Mounted only while open, so closing the dialog drops the login it was running. */}
         {open ? <ConnectionsPanel /> : null}

@@ -12,7 +12,7 @@ import {
 import { useEffect } from "react";
 import { z } from "zod";
 
-import { projectQueryOptions } from "./queries";
+import { projectQueryOptions, reviewerAllowanceQueryOptions } from "./queries";
 import { workbenchQueries } from "./workbench.queries";
 
 const base = { index: z.int().positive(), at: z.iso.datetime() };
@@ -110,10 +110,20 @@ export const sandboxBusy = "Every sandbox is busy with another app. Try again wh
 const isBusy = (response: Response | null) =>
   response?.status === 503 && response.headers.get("x-doable-sandbox") === "busy";
 
+/**
+ * A reviewer account over a limit: 429 with `x-doable-reviewer-limit: apps` (another of their
+ * apps holds their one sandbox) or `turns` (today's messages are spent). The body is the sentence;
+ * HEAD answers carry none, so the browser keeps the copy for `apps`.
+ */
+export const reviewerAppLimit =
+  "Reviewer limit reached: one app runs at a time. Stop the turn in your other app or wait for it to finish, then try again.";
+const reviewerLimit = (response: Response | null) =>
+  response?.status === 429 ? response.headers.get("x-doable-reviewer-limit") : null;
+
 /** The readiness probe found every sandbox slot busy; it backs off and starts again. */
 class SandboxBusyError extends Error {
-  constructor() {
-    super(sandboxBusy);
+  constructor(message = sandboxBusy) {
+    super(message);
     this.name = "SandboxBusyError";
   }
 }
@@ -139,6 +149,7 @@ export async function waitForChat(projectId: string, cancel?: AbortSignal, retry
       throw new Error("This app was archived. Your message was not sent.");
     // Every slot is busy: stop waiting now rather than at the timeout.
     if (isBusy(response)) throw new Error(`${sandboxBusy} Your message was not sent.`);
+    if (reviewerLimit(response)) throw new Error(`${reviewerAppLimit} Your message was not sent.`);
     if (response?.status !== 202) break;
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
@@ -188,6 +199,12 @@ export async function postChatAction(projectId: string, action: ChatAction, sign
   if (response.status === 204) return;
   // Not sent, and worth retrying once a sandbox frees up.
   if (isBusy(response)) throw new ChatActionError(sandboxBusy, false);
+  // A reviewer limit: today's turns are spent (refused), or another app holds their sandbox.
+  const limit = reviewerLimit(response);
+  if (limit) {
+    const text = (await response.text().catch(() => "")).trim();
+    throw new ChatActionError(text || reviewerAppLimit, limit === "turns");
+  }
   if (response.status === 409) {
     // The relay names a refusal of its own (Codex needs ChatGPT connected again, Claude refused
     // the owner's token, an archived app); the runtime's bare 409 is a conversation that moved on.
@@ -343,6 +360,8 @@ async function probeChat(
     return { state: "unavailable", phase: null, seen: {} };
   // The probe retries with backoff, and starts the sandbox again once a slot frees up.
   if (isBusy(response)) throw new SandboxBusyError();
+  // A reviewer's other app holds their sandbox: the same back-off, until it sleeps or finishes.
+  if (reviewerLimit(response)) throw new SandboxBusyError(reviewerAppLimit);
   throw new Error("The sandbox did not answer.");
 }
 
@@ -578,6 +597,9 @@ export function useProjectChat(projectId: string, starting: boolean) {
   const action = useMutation({
     mutationKey: chatActionKey(projectId),
     mutationFn: (input: ChatAction) => postChatAction(projectId, input),
+    // A reviewer's turns left today, shown in the account menu.
+    onSettled: () =>
+      client.invalidateQueries({ queryKey: reviewerAllowanceQueryOptions().queryKey }),
     // The transcript's turn count when the action started: a send stays pending on its bubble
     // until the journal echoes it as a new turn.
     onMutate: () => ({

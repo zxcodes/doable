@@ -27,7 +27,11 @@ export function claudeSetupTokenProblem(value: string) {
  * Claude sends wait for a new one. `not-connected`: turns use Doable's server token.
  */
 const ClaudeConnectionStatusSchema = z.enum(["connected", "rejected", "not-connected"]);
-const connectionSchema = z.object({ status: ClaudeConnectionStatusSchema });
+// `provided`: a reviewer account, whose Claude apps always use Doable's server token.
+const connectionSchema = z.object({
+  status: ClaudeConnectionStatusSchema,
+  provided: z.boolean().optional(),
+});
 const errorSchema = z.object({ error: z.string().max(200) });
 
 export const claudeConnectionQueryOptions = () =>

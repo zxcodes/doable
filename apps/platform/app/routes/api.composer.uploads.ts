@@ -14,6 +14,11 @@ async function upload(request: Request) {
   const session = await readSession(request.headers);
   if (!session) return Response.json({ error: "Sign in to continue" }, { status: 401, headers });
   if (!session.enabled) return Response.json({ error: "Forbidden" }, { status: 403, headers });
+  if (session.reviewer)
+    return Response.json(
+      { error: "Uploads are unavailable for reviewer accounts." },
+      { status: 403, headers },
+    );
   try {
     return Response.json(await createUpload(request, session.ownerId), { status: 201, headers });
   } catch (error) {

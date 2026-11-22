@@ -15,13 +15,13 @@ Internal engineering rules for coding agents working on this repo are in `docs/A
 
 ## Prerequisites
 
-| Tool | Version |
-| --- | --- |
-| Bun | 1.4.4 |
-| Node | 24 |
-| Docker | any recent (arm64 or amd64) |
+| Tool                 | Version                                                 |
+| -------------------- | ------------------------------------------------------- |
+| Bun                  | 1.4.4                                                   |
+| Node                 | 24                                                      |
+| Docker               | any recent (arm64 or amd64)                             |
 | AWS CLI v2, jq, curl | used only against DynamoDB Local with dummy credentials |
-| Claude Code CLI | to run `claude setup-token` once |
+| Claude Code CLI      | to run `claude setup-token` once                        |
 
 No database to install: DynamoDB Local runs in Docker. No AWS account is needed locally.
 
@@ -29,11 +29,11 @@ No database to install: DynamoDB Local runs in Docker. No AWS account is needed 
 
 Copy `.env.example` to `.amp/in/local.env` (mode 600) and fill in:
 
-| Variable | Required | What |
-| --- | --- | --- |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | yes | GitHub OAuth app; homepage `http://127.0.0.1:3000`, callback `http://127.0.0.1:3000/api/auth/callback/github` |
-| `DOABLE_GITHUB_ALLOWLIST` | yes | your numeric GitHub user id (the only account allowed in) |
-| `OPENROUTER_API_KEY` | no | dictation, voice mode, read-aloud; without it those are hidden |
+| Variable                                   | Required | What                                                                                                          |
+| ------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | yes      | GitHub OAuth app; homepage `http://127.0.0.1:3000`, callback `http://127.0.0.1:3000/api/auth/callback/github` |
+| `DOABLE_GITHUB_ALLOWLIST`                  | yes      | your numeric GitHub user id (the only account allowed in)                                                     |
+| `OPENROUTER_API_KEY`                       | no       | dictation, voice mode, read-aloud; without it those are hidden                                                |
 
 Save the one-line output of `claude setup-token` to `.amp/in/claude-token` (mode 600). Codex is optional: connect ChatGPT inside the app (Connections).
 

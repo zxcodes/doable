@@ -1,14 +1,22 @@
 import { execFile } from "node:child_process";
 import { createHmac } from "node:crypto";
+import { lstat, stat } from "node:fs/promises";
 import { promisify } from "node:util";
 
 import { z } from "zod";
 
+import {
+  reviewerForOwner,
+  reviewerMode,
+  ReviewerClaudeError,
+  sandboxClaudeSource,
+} from "../auth/reviewers.server";
 import type { Sandbox } from "./sandbox.server";
 
 const exec = promisify(execFile);
 const port = z.string().regex(/^127\.0\.0\.1:[1-9]\d{0,4}$/u);
 const label = "doable.local.sandbox";
+const reviewerLabel = "doable.local.reviewer";
 const sandboxImageLimit = "1g";
 
 async function docker(args: string[], authority?: string) {
@@ -32,12 +40,77 @@ async function endpoints(name: string, authority: string) {
   };
 }
 
-export async function startDockerSandbox(projectId: string): Promise<Sandbox> {
-  const image = process.env.DOABLE_LOCAL_IMAGE;
-  const token = process.env.DOABLE_LOCAL_TOKEN_FILE;
+const threadContainer =
+  /^doable-local-thread-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/u;
+
+/** Projects whose local sandbox container is running, read without starting any. */
+export async function runningDockerProjects() {
+  const names = await docker([
+    "ps",
+    "--filter",
+    `label=${label}`,
+    "--filter",
+    "status=running",
+    "--format",
+    "{{.Names}}",
+  ]);
+  return new Set(
+    names
+      .split("\n")
+      .map((name) => threadContainer.exec(name)?.[1])
+      .filter((id) => id !== undefined),
+  );
+}
+
+/** A running local sandbox, or null; never starts one. */
+export async function findDockerSandbox(projectId: string): Promise<Sandbox | null> {
   const secret = process.env.DOABLE_LOCAL_SANDBOX_SECRET;
+  if (!secret || !(await runningDockerProjects()).has(projectId)) return null;
+  const authority = createHmac("sha256", secret).update(projectId).digest("hex");
+  return endpoints(`doable-local-thread-${projectId}`, authority);
+}
+
+// Each local stack reaps only reviewer containers it launched, never an owner's container.
+function localReviewerLabel(secret: string) {
+  return `${reviewerLabel}=${createHmac("sha256", secret).update("reviewer-containers").digest("hex")}`;
+}
+
+export async function stopClosedReviewerContainers() {
+  const secret = process.env.DOABLE_LOCAL_SANDBOX_SECRET;
+  if (!secret || reviewerMode()) return;
+  const ids = await docker([
+    "ps",
+    "--filter",
+    `label=${label}`,
+    "--filter",
+    `label=${localReviewerLabel(secret)}`,
+    "--format",
+    "{{.ID}}",
+  ]);
+  if (ids) await docker(["stop", ...ids.split("\n")]);
+}
+
+export async function startDockerSandbox(projectId: string, ownerId: string): Promise<Sandbox> {
+  const image = process.env.DOABLE_LOCAL_IMAGE;
+  const token = sandboxClaudeSource(ownerId);
+  const secret = process.env.DOABLE_LOCAL_SANDBOX_SECRET;
+  const reviewer = reviewerForOwner(ownerId);
+  if (reviewer) {
+    const file = token ? await lstat(token).catch(() => null) : null;
+    const ownerFile = process.env.DOABLE_LOCAL_TOKEN_FILE
+      ? await stat(process.env.DOABLE_LOCAL_TOKEN_FILE).catch(() => null)
+      : null;
+    if (
+      !file?.isFile() ||
+      !file.size ||
+      (file.mode & 0o777) !== 0o600 ||
+      (ownerFile && file.dev === ownerFile.dev && file.ino === ownerFile.ino)
+    )
+      throw new ReviewerClaudeError();
+  }
   if (!image || !token || !secret) throw new Error("Local sandboxes are unavailable");
   if (projectId === process.env.DOABLE_LOCAL_SESSION_ID) {
+    if (reviewer) throw new ReviewerClaudeError();
     const authority = process.env.DOABLE_CHAT_AUTHORITY;
     if (!authority) throw new Error("The original chat sandbox is unavailable");
     await docker(["start", "doable-local-chat"]);
@@ -56,6 +129,23 @@ export async function startDockerSandbox(projectId: string): Promise<Sandbox> {
   ]);
   const entries = containers ? containers.split("\n") : [];
   const state = entries.find((entry) => entry.startsWith(`${name} `))?.split(" ")[1];
+  if (state && reviewer) {
+    // Inspect only mount metadata, never the container environment or secret contents.
+    const source = await docker([
+      "inspect",
+      "--format",
+      '{{range .Mounts}}{{if and (eq .Destination "/run/secrets/doable-claude-token") (eq .Type "bind") (not .RW)}}{{.Source}}{{end}}{{end}}',
+      name,
+    ]);
+    const marker = await docker([
+      "inspect",
+      "--format",
+      `{{index .Config.Labels "${reviewerLabel}"}}`,
+      name,
+    ]);
+    if (source !== token || `${reviewerLabel}=${marker}` !== localReviewerLabel(secret))
+      throw new ReviewerClaudeError();
+  }
   if (state === "running") return endpoints(name, authority);
   if (state) {
     await docker(["start", name]);
@@ -97,6 +187,7 @@ export async function startDockerSandbox(projectId: string): Promise<Sandbox> {
       name,
       "--label",
       label,
+      ...(reviewer ? ["--label", localReviewerLabel(secret)] : []),
       "--network",
       name,
       "--memory",

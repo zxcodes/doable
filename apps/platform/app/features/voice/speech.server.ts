@@ -95,7 +95,7 @@ export async function speechResponse(request: Request) {
   const session = await readSession(request.headers);
   if (!session) return respond("Sign in to continue", 401);
   if (!session.enabled) return respond("Forbidden", 403);
-  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  const apiKey = session.reviewer ? undefined : process.env.OPENROUTER_API_KEY?.trim();
   // `configured: false` tells the client to stop asking; any other 503 is worth a retry.
   if (!apiKey) return respond("Speech is not configured.", 503, { configured: false });
   const text = await readText(request);

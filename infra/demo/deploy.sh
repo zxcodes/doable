@@ -22,6 +22,7 @@ for repo in doable-chat doable-web; do
 done
 web_secret=$("${aws_demo[@]}" secretsmanager describe-secret --secret-id doable/web --query ARN --output text)
 claude_secret=$("${aws_demo[@]}" secretsmanager describe-secret --secret-id doable/claude --query ARN --output text)
+reviewer_claude_secret=$("${aws_demo[@]}" secretsmanager describe-secret --secret-id doable/claude-reviewer --query ARN --output text)
 mkdir -p .amp/in
 docker_config=$(mktemp -d "$PWD/.amp/in/doable-docker.XXXXXX")
 trap 'rm -rf "$docker_config"' EXIT
@@ -45,7 +46,7 @@ while IFS=$'\t' read -r key value; do parameters+=("$key=$value"); done < <(
 "${aws_demo[@]}" cloudformation deploy --stack-name doable-demo-service --template-file infra/demo/service.yaml \
   --no-fail-on-empty-changeset --parameter-overrides "${parameters[@]}" \
   "SubnetA=$subnet_a" "SubnetB=$subnet_b" "WebImage=$web_image" "ThreadImage=$thread_image" \
-  "WebSecret=$web_secret" "ClaudeSecret=$claude_secret" "Certificate=$DOABLE_CERTIFICATE_ARN"
+  "WebSecret=$web_secret" "ClaudeSecret=$claude_secret" "ReviewerClaudeSecret=$reviewer_claude_secret" "Certificate=$DOABLE_CERTIFICATE_ARN"
 
 while IFS=$'\t' read -r key domain; do
   case $key in AppDomain) name=doable.farmaan.dev ;; PreviewDomain) name='*.preview.doable.farmaan.dev' ;; *) exit 1 ;; esac

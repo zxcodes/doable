@@ -166,7 +166,10 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: "secretsmanager:GetSecretValue"
-                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:doable/claude-??????"
+                # Only ECS injection reads these; the sandbox task role cannot fetch secrets.
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:doable/claude-??????"
+                  - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:doable/claude-reviewer-??????"
   ThreadRole:
     Type: AWS::IAM::Role
     Properties:

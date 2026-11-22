@@ -5,7 +5,7 @@ This is local development. Production runs on AWS from [`infra/demo`](../demo) (
 Use Node 24, Bun, Docker, AWS CLI v2, jq and curl from the repository root. The CLI calls only DynamoDB Local with dummy credentials. GitHub OAuth and Claude subscription auth are real. Chat does not publish, commit, or push as a side effect of a message.
 
 1. Set up a GitHub OAuth app with homepage `http://127.0.0.1:3000` and callback `http://127.0.0.1:3000/api/auth/callback/github`.
-2. In `.amp/in/local.env` (mode `600`), set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `DOABLE_GITHUB_ALLOWLIST` (one numeric GitHub ID). Optionally set `OPENROUTER_API_KEY` to turn on composer dictation; without it the mic stays hidden. The launcher generates the Better Auth secret separately.
+2. In `.amp/in/local.env` (mode `600`), set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `DOABLE_GITHUB_ALLOWLIST` (one numeric GitHub ID). Optionally set `OPENROUTER_API_KEY` to turn on composer dictation; without it the mic stays hidden. For reviewer accounts set `DOABLE_REVIEWERS=on`, `DOABLE_REVIEWER_PASSWORD` (12+ characters) and `DOABLE_REVIEWERS_UNTIL` (an ISO date); left out, reviewer mode is off. The launcher generates the Better Auth secret separately.
 3. Save the one-line output of `claude setup-token` to `.amp/in/claude-token` (mode `600`). Do not paste either secret into chat or commit it.
 
 ```bash

@@ -8,6 +8,7 @@ cd "$root"
 state=$root/.amp/in/local
 env_file=${DOABLE_LOCAL_ENV_FILE:-$root/.amp/in/local.env}
 token=${DOABLE_LOCAL_TOKEN_FILE:-$root/.amp/in/claude-token}
+export DOABLE_LOCAL_REVIEWER_TOKEN_FILE=${DOABLE_LOCAL_REVIEWER_TOKEN_FILE:-$root/.amp/in/claude-token-reviewer}
 image=${DOABLE_LOCAL_IMAGE:-doable-runtime:agent-chat}
 dynamo_image=amazon/dynamodb-local:2.6.1
 name=doable-local
@@ -118,5 +119,18 @@ export OPENROUTER_API_KEY
 OPENROUTER_API_KEY=$(auth OPENROUTER_API_KEY)
 export BETTER_AUTH_SECRET
 BETTER_AUTH_SECRET=$(cat "$state/auth-secret")
+# Reviewer accounts (off unless local.env says DOABLE_REVIEWERS=on). The web refuses them without
+# a password of 12+ characters and a future DOABLE_REVIEWERS_UNTIL; the password is never printed.
+export DOABLE_REVIEWERS DOABLE_REVIEWER_PASSWORD DOABLE_REVIEWERS_UNTIL
+DOABLE_REVIEWERS=$(auth DOABLE_REVIEWERS)
+DOABLE_REVIEWERS=${DOABLE_REVIEWERS:-off}
+[[ $DOABLE_REVIEWERS == on || $DOABLE_REVIEWERS == off ]] || fail 'Set DOABLE_REVIEWERS to on or off in local.env'
+DOABLE_REVIEWER_PASSWORD=$(auth DOABLE_REVIEWER_PASSWORD)
+DOABLE_REVIEWERS_UNTIL=$(auth DOABLE_REVIEWERS_UNTIL)
+if [[ $DOABLE_REVIEWERS == on ]]; then
+  (( ${#DOABLE_REVIEWER_PASSWORD} >= 12 )) || fail 'Set DOABLE_REVIEWER_PASSWORD (12+ characters) in local.env'
+  [[ -n $DOABLE_REVIEWERS_UNTIL ]] || fail 'Set DOABLE_REVIEWERS_UNTIL (an ISO date) in local.env'
+  printf 'Reviewer sign-in: on until %s (reviewer1-5@doable.farmaan.dev).\n' "$DOABLE_REVIEWERS_UNTIL"
+fi
 printf 'Doable: %s (project %s; local storage only).\n' "$origin" "$session"
 exec node "$output/server/index.mjs"

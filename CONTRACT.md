@@ -7,6 +7,66 @@ web resolves `ownerId` from the authenticated GitHub account, never from client
 input. Project access requires a session, the local operator allowlist, and a
 project belonging to that owner. GitHub OAuth requests `public_repo`.
 
+### Reviewer accounts
+
+While reviewer mode is on, five hackathon reviewer logins also sign in, with
+email and password (Better Auth `emailAndPassword`, `disableSignUp`):
+`reviewer1@doable.farmaan.dev` to `reviewer5@doable.farmaan.dev`, all with the
+password in `DOABLE_REVIEWER_PASSWORD` (published for reviewers, so public).
+Reviewer mode is on only with `DOABLE_REVIEWERS=on`, a password of 12 to 128
+characters and `DOABLE_REVIEWERS_UNTIL` (an ISO date, meaning through that UTC
+day, or an ISO date-time) still in the future; anything else is off. While off,
+`POST /api/auth/sign-in/email` answers 404, the sign-in page has no reviewer
+form (public `readReviewerSignIn()` answers `{ open }`), and an existing
+reviewer session reads as signed out on every request. Sign-up, password change
+and reset routes are never served. Better Auth has no database here: its users
+live in each web process's memory, so the accounts are seeded idempotently
+(created, or their hash replaced when the password changed) before that
+process's first reviewer sign-in, and sessions stay the encrypted eight-hour
+cookie. A seeded user carries a server-only `reviewer` field (never set from
+input); a user with a `githubId` is never a reviewer.
+
+Each reviewer is its own owner, `reviewer-<n>`, which no GitHub ID can equal, so
+projects, races, uploads, warm reservations, connection rows, read-aloud
+allowances and preview claims are scoped to that reviewer as they are to the
+owner (every project read, relay and claim checks `(ownerId, id)` first).
+`readWorkspaceSession` returns `reviewer: { until } | null`. Reviewers differ
+from the owner only here, all enforced by the web:
+
+- Reviewer sandboxes always use the separate reviewer Claude token, including Codex sandboxes:
+  Fargate injects `DOABLE_REVIEWER_CLAUDE_SECRET_ARN` (`doable/claude-reviewer`), and local Docker
+  mounts `DOABLE_LOCAL_REVIEWER_TOKEN_FILE` (default `.amp/in/claude-token-reviewer`, mode 600).
+  Missing configuration, an owner source, or a pre-existing sandbox with a different source
+  refuses access with "Reviewer Claude access isn't configured". Such a legacy sandbox must
+  be stopped and replaced before use; changing a secret never changes a running container.
+  Owner sandboxes are unchanged. Reviewers never receive a pasted owner token via `/claude-auth`
+  or `/messages`; null selects their sandbox's reviewer token. `GET /api/claude` answers
+  `{ status: "not-connected", provided: true }` and every `POST` 403.
+- Reviewer Codex and races are unavailable. The owner's access token must not enter a
+  reviewer sandbox, including on reconnect or rejection. `GET /api/codex` answers
+  `{ connected: false, provided: true }` and every `POST` is 403 for reviewers.
+- No GitHub token is ever sent to a reviewer's sandbox (`POST /github` is
+  skipped), repositories are never verified for them, and Ship is disabled.
+- One running app at a time, both sides of a race counting as one: before a
+  reviewer's sandbox starts (chat probe, stream or action, workbench read,
+  creating an app or race), every other running app of theirs is asked to
+  sleep with `POST /retire`; if one refuses (a turn, a queued prompt or a
+  request) the start is refused. The relay answers 429 with
+  `x-doable-reviewer-limit: apps` and a sentence; `createWorkspaceProject` and
+  `createWorkspaceRace` answer `{ error }`. Admissions are serialized per
+  reviewer. Warm starts are skipped for reviewers. Locally a reviewer's sidebar
+  status reads never start a container.
+- At most 10 new apps per login per UTC day (`usage:apps:<YYYY-MM-DD>`), reserved before creation. Reopening an app does not spend a creation. Reviewer logins cannot upload files or use the owner's OpenRouter speech or transcription key.
+- While judging, Fargate allows 10 threads. Each reviewer has a single DynamoDB `reviewer:slot` launch reservation across web processes; an uncertain launch holds the slot for operator reconciliation. A reviewer cannot evict owner tasks to make space. Outside the window the cap is five. The web stops reviewer-marked tasks or local containers when the window closes and retries every minute. Revoke the dedicated provider credential separately.
+- 30 sends per UTC day across their apps (an edit replaces the queued prompt and
+  is not counted): a conditional `ADD` on a `usage:turns:<YYYY-MM-DD>` row under
+  their `ownerId` (never listed as a project), given back for an explicit invalid
+  message (400) or occupied queue (409). A lost response or internal failure
+  may follow acceptance and stays counted. Over the limit a send answers 429 with
+  `x-doable-reviewer-limit: turns` and "Reviewer limit reached for today. Your
+  30 messages reset at midnight UTC." before the sandbox is touched.
+  `readReviewerAllowance()` returns `{ left, perDay }` (null for the owner).
+
 A DynamoDB table (`doable-projects` in production, DynamoDB Local in local
 dev) stores projects keyed by `(ownerId, id)`: `ownerId`, project UUID
 `id`, `title`, `createdAt` and `updatedAt` (ISO timestamps), and `localChat: true`
@@ -83,7 +143,7 @@ containers without deleting their volumes.
 
 In production (`DOABLE_SANDBOX_DRIVER=fargate`) each thread is one ECS task with
 its own EFS access point. RunTask marks thread tasks `startedBy: doable-thread`;
-at most five run at once, and the web task never counts. A start that finds the
+at most five run at once outside judging (ten during judging), and the web task never counts. An owner start that finds the
 cap full makes room inside the web's admission chain (one start at a time): it
 reads private `GET /status` from every running thread task and frees a slot in
 this order, waiting up to 45 s each time until ECS no longer reports the task
@@ -156,7 +216,9 @@ another user access: full-access tools can read the Claude subscription
 credential (mounted locally, a task secret on Fargate), the owner's own Claude
 token in the Claude process's environment, the owner's ChatGPT access token
 held by the runtime, and any GitHub token provided to their sandbox. Move credentials outside tool execution before
-adding anyone else.
+adding anyone else. A reviewer's agent can read the dedicated reviewer Claude token.
+The web counter does not limit use of that token outside Doable. Keep reviewer mode
+off except during a review window and revoke the dedicated token afterward.
 
 ## Chat and status
 

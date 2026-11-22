@@ -86,7 +86,7 @@ async function transcription(request: Request) {
   const session = await readSession(request.headers);
   if (!session) return respond("Sign in to continue", 401);
   if (!session.enabled) return respond("Forbidden", 403);
-  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  const apiKey = session.reviewer ? undefined : process.env.OPENROUTER_API_KEY?.trim();
   if (request.method === "GET") return Response.json({ configured: Boolean(apiKey) }, { headers });
   if (!apiKey) return respond("Dictation is not configured.", 503);
   let params;

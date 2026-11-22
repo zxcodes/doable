@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { createServer, request } from "node:http";
-import { isIPv4 } from "node:net";
+import { isIP, isIPv4 } from "node:net";
 import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 
@@ -98,6 +98,11 @@ export function createGateway({
       }
       const headers = { ...req.headers, "x-forwarded-proto": "https" };
       delete headers["x-doable-origin"];
+      // The authenticated CloudFront origin appends the viewer, then our ALB appends the edge.
+      // Ignore all viewer-supplied prefixes and always replace the internal single-IP header.
+      const chain = String(req.headers["x-forwarded-for"] ?? "").split(",");
+      const viewer = chain.at(-2)?.trim() ?? "";
+      headers["x-doable-client-ip"] = isIP(viewer) && isIP(chain.at(-1).trim()) ? viewer : "";
       proxy(
         req,
         res,

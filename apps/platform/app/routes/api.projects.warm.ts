@@ -15,8 +15,9 @@ async function warm(request: Request) {
   if (!session) return new Response("Sign in to continue", { status: 401 });
   if (!session.enabled) return new Response("Forbidden", { status: 403 });
   const { id, started } = reserveWarmProject(session.ownerId);
-  // The start outlives this request; a failure only means the first send starts cold.
-  if (started)
+  // The start outlives this request; a failure only means the first send starts cold. A
+  // reviewer's app starts when it is created, once their other apps made room.
+  if (started && !session.reviewer)
     void startWarmProject(session.ownerId, id).catch((error) =>
       console.error("Speculative sandbox start failed", id, error),
     );

@@ -9,6 +9,7 @@ Parameters:
   ThreadImage: { Type: String }
   WebSecret: { Type: String }
   ClaudeSecret: { Type: String }
+  ReviewerClaudeSecret: { Type: String, Default: "" }
   Certificate: { Type: String }
   SubnetA: { Type: "AWS::EC2::Subnet::Id" }
   SubnetB: { Type: "AWS::EC2::Subnet::Id" }
@@ -60,6 +61,8 @@ Resources:
             - { Name: DOABLE_ECS_THREAD_ROLE, Value: !Ref ThreadRole }
             - { Name: DOABLE_EFS_ID, Value: !Ref Workspace }
             - { Name: DOABLE_CLAUDE_SECRET_ARN, Value: !Ref ClaudeSecret }
+            # An ARN only: reviewer sandboxes inject this separate secret, never the web token.
+            - { Name: DOABLE_REVIEWER_CLAUDE_SECRET_ARN, Value: !Ref ReviewerClaudeSecret }
             - { Name: DOABLE_THREAD_IDLE_MS, Value: "3600000" }
           Secrets:
             - { Name: CLAUDE_CODE_OAUTH_TOKEN, ValueFrom: !Ref ClaudeSecret }
@@ -83,6 +86,18 @@ Resources:
                 ValueFrom: !Sub "${WebSecret}:DOABLE_PREVIEW_ORIGIN_KEY::",
               }
             - { Name: OPENROUTER_API_KEY, ValueFrom: !Sub "${WebSecret}:OPENROUTER_API_KEY::" }
+            # Reviewer accounts (CONTRACT.md "Reviewer accounts"): off unless the secret says
+            # DOABLE_REVIEWERS=on with a password and a future DOABLE_REVIEWERS_UNTIL. The three
+            # keys must exist in doable/web (empty is fine) or the web task cannot start.
+            - { Name: DOABLE_REVIEWERS, ValueFrom: !Sub "${WebSecret}:DOABLE_REVIEWERS::" }
+            - {
+                Name: DOABLE_REVIEWER_PASSWORD,
+                ValueFrom: !Sub "${WebSecret}:DOABLE_REVIEWER_PASSWORD::",
+              }
+            - {
+                Name: DOABLE_REVIEWERS_UNTIL,
+                ValueFrom: !Sub "${WebSecret}:DOABLE_REVIEWERS_UNTIL::",
+              }
           LogConfiguration:
             LogDriver: awslogs
             Options:

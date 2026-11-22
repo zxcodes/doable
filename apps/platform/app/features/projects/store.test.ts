@@ -10,7 +10,10 @@ import {
   listProjects,
   listRace,
   readConnectionSecret,
+  readDailyTurns,
+  refundDailyTurn,
   settleRace,
+  spendDailyAllowance,
   writeConnectionSecret,
 } from "./store.server";
 
@@ -128,6 +131,95 @@ test.skipIf(withoutDynamo)(
       await Promise.all(
         [ids.claude, ids.codex, both.claude, both.codex].map((projectId) =>
           db.send(new DeleteCommand({ TableName: table, Key: { ownerId, id: projectId } })),
+        ),
+      );
+      client.destroy();
+    }
+  },
+);
+
+test.skipIf(withoutDynamo)(
+  "reviewer owners see only their own apps, connections and turn counts",
+  async () => {
+    const table = localTable();
+    // Reviewer-shaped owner IDs beside a GitHub-shaped one; unique so a shared table stays clean.
+    const run = crypto.randomUUID().slice(0, 8);
+    const owner = `9${Date.now()}`;
+    const [first, second] = [`reviewer-smoke-${run}-1`, `reviewer-smoke-${run}-2`];
+    const ids = { owner: crypto.randomUUID(), first: crypto.randomUUID() };
+    const race = {
+      raceId: crypto.randomUUID(),
+      claude: crypto.randomUUID(),
+      codex: crypto.randomUUID(),
+    };
+    const day = "2000-01-01";
+    const client = new DynamoDBClient({});
+    const db = DynamoDBDocumentClient.from(client);
+    try {
+      await createProject(owner, { title: "Owner app" }, ids.owner);
+      await createProject(first, { title: "Reviewer app" }, ids.first);
+      await createRace(first, { title: "Reviewer race" }, race);
+      await writeConnectionSecret(owner, "codex", "synthetic-owner-codex");
+
+      // Each owner lists, reads and settles only their own apps.
+      expect((await listProjects(owner)).map((project) => project.id)).toEqual([ids.owner]);
+      expect((await listProjects(first)).map((project) => project.id).sort()).toEqual(
+        [ids.first, race.claude, race.codex].sort(),
+      );
+      expect(await listProjects(second)).toEqual([]);
+      for (const [reader, id] of [
+        [first, ids.owner],
+        [second, ids.first],
+        [owner, ids.first],
+        [second, race.codex],
+      ] as const)
+        expect(await getProject(reader, id)).toBeNull();
+      expect(await listRace(second, race.raceId)).toBeNull();
+      expect(await settleRace(second, race.raceId, "both")).toBeNull();
+      expect(await settleRace(owner, race.raceId, race.claude)).toBeNull();
+      // The owner's Codex credential is never a reviewer's row.
+      expect(await readConnectionSecret(first, "codex")).toBeNull();
+      expect(await readConnectionSecret(second, "codex")).toBeNull();
+
+      // Turn counts are per owner and per day, stop at the limit, and never go below zero.
+      expect(await readDailyTurns(first, day)).toBe(0);
+      expect(await spendDailyAllowance(first, day, 2, "turns")).toBe(true);
+      expect(await spendDailyAllowance(first, day, 2, "turns")).toBe(true);
+      expect(await spendDailyAllowance(first, day, 2, "turns")).toBe(false);
+      expect(await readDailyTurns(first, day)).toBe(2);
+      expect(await readDailyTurns(second, day)).toBe(0);
+      expect(await readDailyTurns(first, "2000-01-02")).toBe(0);
+      await refundDailyTurn(first, day);
+      expect(await readDailyTurns(first, day)).toBe(1);
+      await refundDailyTurn(second, day);
+      expect(await readDailyTurns(second, day)).toBe(0);
+      // Concurrent sends cannot overspend.
+      const spent = await Promise.all(
+        Array.from({ length: 6 }, () => spendDailyAllowance(second, day, 3, "turns")),
+      );
+      expect(spent.filter(Boolean)).toHaveLength(3);
+      expect(await readDailyTurns(second, day)).toBe(3);
+      const created = await Promise.all(
+        Array.from({ length: 6 }, () => spendDailyAllowance(second, day, 2, "apps")),
+      );
+      expect(created.filter(Boolean)).toHaveLength(2);
+      expect(await readDailyTurns(second, day)).toBe(3);
+      // The counter row is never listed as an app.
+      expect((await listProjects(second)).length).toBe(0);
+    } finally {
+      const keys = [
+        [owner, ids.owner],
+        [owner, "connection:codex"],
+        [first, ids.first],
+        [first, race.claude],
+        [first, race.codex],
+        [first, `usage:turns:${day}`],
+        [second, `usage:turns:${day}`],
+        [second, `usage:apps:${day}`],
+      ];
+      await Promise.all(
+        keys.map(([ownerId, id]) =>
+          db.send(new DeleteCommand({ TableName: table, Key: { ownerId, id } })),
         ),
       );
       client.destroy();
