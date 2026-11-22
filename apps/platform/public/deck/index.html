@@ -148,7 +148,6 @@
   .keep.go { border-color: var(--sage); color: var(--sage); }
   .race-prompt { grid-column: 1 / -1; justify-self: center; border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; background: #26262b; color: var(--lead); font-family: var(--body-font); font-size: 12px; margin-bottom: 2px; }
   .race-note { position: absolute; right: -4px; bottom: -40px; transform: rotate(-3deg); }
-  .race-arrow { position: absolute; left: 46%; top: -30px; width: 70px; height: 40px; }
 
   /* 5 differentiators */
   .cards6 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px 40px; }
@@ -354,6 +353,7 @@
     .lede { font-size: clamp(17px, 3.2cqh, 22px); }
     strong.big { font-size: clamp(56px, 14cqh, 110px); }
     .studio { height: clamp(240px, 52cqh, 380px); }
+    .lane { height: clamp(220px, 46cqh, 330px); }
     .opening-art svg { max-height: 44cqh; }
     .meter { width: clamp(150px, 30cqh, 240px); }
     .cards6 { gap: clamp(16px, 4cqh, 34px) 40px; }
@@ -406,7 +406,7 @@
     h2 { font-size: clamp(32px, 9vw, 48px); margin-bottom: 26px; }
     .lede { font-size: 19px; }
     p { font-size: 16px; }
-    .opening, .split, .studio-layout, .versus, .prim-layout, .built-layout, .credits { display: flex; flex-direction: column; align-items: stretch; gap: 28px; }
+    .opening, .split, .studio-layout, .race-layout, .versus, .prim-layout, .built-layout, .credits { display: flex; flex-direction: column; align-items: stretch; gap: 28px; }
     .opening-art { transform: none; padding: 0; }
     .opening-art svg { max-width: 300px; }
     .cards6, .life-grid, .limits, .prims, .opinions, .opinions.four { grid-template-columns: 1fr; gap: 22px; }
@@ -423,6 +423,9 @@
     .st-side, .st-chat { display: none !important; }
     .studio > .st-stage { min-height: 240px; }
     .studio-note { position: static; display: block; margin-top: 14px; }
+    .race { grid-template-columns: 1fr; transform: none; }
+    .lane, .lane:nth-child(2) { height: auto; transform: none; }
+    .race-note { position: static; display: block; margin-top: 14px; }
     .versus .us { margin-top: 10px; }
     .arch { aspect-ratio: auto; width: 100%; display: flex; flex-direction: column; gap: 0; }
     .arch > svg, .ann { display: none; }
@@ -563,7 +566,7 @@
   <p class="footnote">No fake progress bars were harmed. None were created either.</p>
 </section>
 
-<!-- 03b -->
+<!-- 04 -->
 <section id="race" class="slide" aria-labelledby="t-race">
   <span class="small">side by side</span>
   <h2 id="t-race">Same prompt. Two agents.<br />Keep the better one.</h2>
@@ -598,7 +601,7 @@
   <p class="footnote">Fastest isn't always best. Sometimes the slow one wrote tests. Pick with your eyes.</p>
 </section>
 
-<!-- 04 -->
+<!-- 05 -->
 <section id="lovable" class="slide" aria-labelledby="t-lovable">
   <span class="small">the honest scorecard</span>
   <h2 id="t-lovable">Lovable is better.<br />At some things.</h2>
@@ -625,7 +628,7 @@
   <p class="footnote">We checked. They really do have a database. We have two agents arguing.</p>
 </section>
 
-<!-- 05 -->
+<!-- 06 -->
 <section id="architecture" class="slide arch-slide" aria-labelledby="t-arch">
   <span class="small">architecture / AWS us-west-2</span>
   <h2 id="t-arch">Eight boxes. Zero servers to patch.</h2>
@@ -668,7 +671,7 @@
   <p class="footnote">Previews live on their own subdomain. A generated app can try to read Doable’s cookies. It can keep trying.</p>
 </section>
 
-<!-- 06 -->
+<!-- 07 -->
 <section id="tooling" class="slide" aria-labelledby="t-tool">
   <span class="small">tooling, as hard opinions</span>
   <h2 id="t-tool">Opinions, compiled.</h2>
