@@ -10,13 +10,14 @@ import { VoiceModeView } from "@/features/voice/components/voice-mode-view";
 import { latestExposedApp } from "@/features/voice/voice-mode";
 import { useVoicePreference, VOICE_MODE_KEY } from "@/features/voice/voice-session";
 import {
-  ChatActionError,
+  owedOpening,
+  sandboxBusy,
   useProjectChat,
   type ComposerSubmission,
 } from "@/features/workspace/chat";
 import { AppHeader } from "@/features/workspace/components/app-header";
-import type { Delivery } from "@/features/workspace/components/transcript";
 import { WorkspaceView } from "@/features/workspace/components/workspace-view";
+import { useMessageDeliveries, type KeyedDelivery } from "@/features/workspace/deliveries";
 import type { ProjectStatus, ProjectView } from "@/features/workspace/model";
 import { projectQueryOptions } from "@/features/workspace/queries";
 import { laneStatus } from "@/features/workspace/race";
@@ -101,46 +102,16 @@ function ProjectPage() {
 
 type Chat = ReturnType<typeof useProjectChat>;
 
-/**
- * The owner's newest send on its own bubble: pending until the journal echoes it as a turn (or
- * queues it), failed with Retry and Discard. A first message whose delivery failed is
- * unconfirmed, with Retry.
- */
-function messageDelivery(
-  first: ReturnType<typeof useOpeningMessage>,
-  chat: Pick<Chat, "action" | "turns" | "queued" | "connection">,
-): Delivery | undefined {
-  const { action } = chat;
-  const input = action.variables;
-  if (input?.action === "send") {
-    const { action: _send, ...submission } = input;
-    if (action.isError)
-      return {
-        ...submission,
-        state: "failed",
-        error: action.error.message,
-        refused: action.error instanceof ChatActionError && action.error.refused,
-        retry: chat.connection === "connected" ? () => action.mutate(input) : undefined,
-        discard: () => action.reset(),
-      };
-    const echoed = (chat.turns?.length ?? 0) > (action.context?.turns ?? 0) || chat.queued !== null;
-    if (action.isPending || (action.isSuccess && !echoed))
-      return { ...submission, state: "sending" };
-  }
-  if (!first) return undefined;
-  return first.error
-    ? { ...first.submission, state: "unconfirmed", error: first.error, retry: first.retry }
-    : { ...first.submission, state: "sending" };
-}
-
 function refreshInterval(status: ProjectStatus | undefined) {
   if (status === "starting") return 1500;
   return status === "limited" ? 3000 : false;
 }
 
-function chatError(connection: string | undefined, action: Chat["action"]) {
+function chatError(connection: string | undefined, action: Chat["action"], busy = false) {
   if (connection === "unavailable") return "This conversation is unavailable.";
-  return action.variables?.action === "stop" ? action.error?.message : undefined;
+  if (action.variables?.action === "stop" && action.error) return action.error.message;
+  // Every sandbox slot is busy and no message carries it: say so until a start succeeds.
+  return busy ? sandboxBusy : undefined;
 }
 
 /** What the owner can do in the thread right now; each is absent while it cannot run. */
@@ -186,19 +157,20 @@ function ProjectVoice({
   project,
   chat,
   first,
+  deliveries,
   canAct,
   starting,
 }: {
   project: ProjectView;
   chat: Chat;
   first: ReturnType<typeof useOpeningMessage>;
+  deliveries: readonly KeyedDelivery[];
   canAct: boolean;
   starting: boolean;
 }) {
   const navigate = Route.useNavigate();
   const [, setVoiceMode] = useVoicePreference(VOICE_MODE_KEY);
   const turns = chat.turns ?? [];
-  const delivery = messageDelivery(first, chat);
   const exposed = latestExposedApp(turns);
   const actions = chatActions(chat, canAct);
   const leave = () => void navigate({ search: (search) => ({ ...search, voice: undefined }) });
@@ -211,11 +183,21 @@ function ProjectVoice({
       <VoiceModeView
         agent={project.agent}
         lanes={[{ agent: project.agent, turns, queued: chat.queued ?? null }]}
-        deliveries={delivery ? [{ delivery }] : []}
+        deliveries={deliveries}
         connected={chat.connection === "connected"}
         starting={starting}
+        error={chatError(chat.connection, chat.action, chat.busy && !first?.error)}
         previews={
-          exposed ? [{ projectId: project.id, title: exposed.title, agent: project.agent }] : []
+          exposed
+            ? [
+                {
+                  projectId: project.id,
+                  title: exposed.title,
+                  agent: project.agent,
+                  exposedAt: exposed.exposedAt,
+                },
+              ]
+            : []
         }
         stopping={actions.stopping}
         onSend={
@@ -244,10 +226,10 @@ function ProjectChat({ projectId, voice }: { projectId: string; voice: boolean }
     refetchInterval: (query) => refreshInterval(query.state.data?.status),
   });
   const chat = useProjectChat(projectId, project?.status === "starting");
-  const opening = useOpeningMessage(projectId);
+  const first = owedOpening(useOpeningMessage(projectId), chat.turns ?? []);
+  const deliveries = useMessageDeliveries(projectId, chat, first);
   if (!project) throw notFound();
   const { turns, connection } = chat;
-  const first = turns?.length ? undefined : opening;
   // A stopped sandbox starts again when the thread reopens; its journal is readable only then.
   const starting = project.status === "starting" || connection === "starting";
   const canAct = connection === "connected" && !chat.action.isPending && (!first || !!first.error);
@@ -257,6 +239,7 @@ function ProjectChat({ projectId, voice }: { projectId: string; voice: boolean }
         project={project}
         chat={chat}
         first={first}
+        deliveries={deliveries}
         canAct={canAct}
         starting={starting && !first?.error}
       />
@@ -269,11 +252,12 @@ function ProjectChat({ projectId, voice }: { projectId: string; voice: boolean }
       loading={connection === "loading"}
       starting={starting && !first?.error}
       sandboxStarting={starting}
-      composerFrom={first?.from}
+      // The composer flies in only while the first message is being delivered.
+      composerFrom={first?.status === "pending" ? first.from : undefined}
       queued={chat.queued}
       previewError={chat.previewError}
-      delivery={messageDelivery(first, chat)}
-      error={chatError(connection, chat.action)}
+      deliveries={deliveries}
+      error={chatError(connection, chat.action, chat.busy && !first?.error)}
       {...chatActions(chat, canAct)}
     />
   );

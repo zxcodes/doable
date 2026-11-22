@@ -13,6 +13,7 @@ import { useEffect } from "react";
 import { z } from "zod";
 
 import { projectQueryOptions } from "./queries";
+import { workbenchQueries } from "./workbench.queries";
 
 const base = { index: z.int().positive(), at: z.iso.datetime() };
 const choice = z.object({
@@ -91,28 +92,57 @@ const chatUrl = (projectId: string) => `/api/projects/${projectId}/chat`;
 /** The thread's chat actions (send, stop, queue edits); their state is the mutation's own. */
 export const chatActionKey = (projectId: string) => ["project-chat-action", projectId];
 
+/** A new thread's first message, delivered once its sandbox answers (send.ts). */
+export const openingKey = ["opening-message"];
+
+const chatKey = (projectId: string) => ["project-chat", projectId];
+
+/** The thread's latest journal snapshot in the cache, read outside a render. */
+export function readChatSnapshot(client: QueryClient, projectId: string) {
+  return client.getQueryData<ChatSnapshot>(chatKey(projectId));
+}
+
 /**
  * The relay answers 503 with `x-doable-sandbox: busy` when every sandbox slot holds another
  * app's turn. HEAD answers carry no body, so the browser keeps the copy.
  */
-const sandboxBusy = "Every sandbox is busy with another app. Try again when one finishes.";
+export const sandboxBusy = "Every sandbox is busy with another app. Try again when one finishes.";
 const isBusy = (response: Response | null) =>
   response?.status === 503 && response.headers.get("x-doable-sandbox") === "busy";
 
-export async function waitForChat(projectId: string) {
-  const signal = AbortSignal.timeout(180_000);
+/** The readiness probe found every sandbox slot busy; it backs off and starts again. */
+class SandboxBusyError extends Error {
+  constructor() {
+    super(sandboxBusy);
+    this.name = "SandboxBusyError";
+  }
+}
+
+/**
+ * `cancel` aborts the wait, as when Keep this one drops this side of a race. `retry`: the owner
+ * asked again, so the first probe (`x-doable-retry: 1`) starts the sandbox even inside the
+ * window that reports an earlier busy start.
+ */
+export async function waitForChat(projectId: string, cancel?: AbortSignal, retry = false) {
+  const signal = AbortSignal.any([AbortSignal.timeout(180_000), ...(cancel ? [cancel] : [])]);
+  let headers: Record<string, string> = retry ? { "x-doable-retry": "1" } : {};
   while (!signal.aborted) {
     const response = await fetch(chatUrl(projectId), {
       method: "HEAD",
       cache: "no-store",
+      headers,
       signal,
     }).catch(() => null);
+    headers = {};
     if (response?.status === 204) return;
+    if (response?.status === 410)
+      throw new Error("This app was archived. Your message was not sent.");
     // Every slot is busy: stop waiting now rather than at the timeout.
     if (isBusy(response)) throw new Error(`${sandboxBusy} Your message was not sent.`);
     if (response?.status !== 202) break;
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
+  if (cancel?.aborted) throw new Error("Your message was not sent.");
   throw new Error("The workspace did not become ready. Your message was not sent.");
 }
 
@@ -122,10 +152,13 @@ export async function waitForChat(projectId: string) {
  */
 export class ChatActionError extends Error {
   readonly refused: boolean;
-  constructor(message: string, refused: boolean) {
+  /** The agent's connection needs the owner (Codex without a usable ChatGPT sign-in). */
+  readonly connect: boolean;
+  constructor(message: string, refused: boolean, connect = false) {
     super(message);
     this.name = "ChatActionError";
     this.refused = refused;
+    this.connect = connect;
   }
 }
 
@@ -137,7 +170,7 @@ function safeJson(text: string) {
   }
 }
 
-export async function postChatAction(projectId: string, action: ChatAction) {
+export async function postChatAction(projectId: string, action: ChatAction, signal?: AbortSignal) {
   const body = JSON.stringify(action);
   if (new TextEncoder().encode(body).byteLength > 16_000)
     throw new ChatActionError("Message is too long.", true);
@@ -145,17 +178,23 @@ export async function postChatAction(projectId: string, action: ChatAction) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body,
+    signal,
   }).catch(() => {
     throw new ChatActionError("The sandbox did not confirm this action.", false);
   });
   if (response.status === 204) return;
   // Not sent, and worth retrying once a sandbox frees up.
   if (isBusy(response)) throw new ChatActionError(sandboxBusy, false);
-  if (response.status === 409)
+  if (response.status === 409) {
+    // The relay names a refusal of its own (Codex needs ChatGPT connected again, an archived
+    // app); the runtime's bare 409 is a conversation that moved on.
+    const text = (await response.text().catch(() => "")).trim();
+    if (text) throw new ChatActionError(text, true, /\b(?:Codex|ChatGPT)\b/u.test(text));
     throw new ChatActionError(
       "The conversation changed. Check the latest state and try again.",
       true,
     );
+  }
   if (response.status === 400) {
     const text = await response.text().catch(() => "");
     // Upload problems answer `{ error }`; other refusals are one plain sentence.
@@ -171,12 +210,76 @@ export async function postChatAction(projectId: string, action: ChatAction) {
     const message = await response.text().catch(() => "");
     if (
       message === "Could not connect GitHub to the sandbox" ||
-      message === "Could not reach the local sandbox"
+      message === "Could not reach the sandbox"
     ) {
       throw new ChatActionError(message, false);
     }
   }
   throw new ChatActionError("The sandbox did not confirm this action.", false);
+}
+
+const sentAction = composerSubmission.extend({ action: z.literal("send") });
+const openingAction = z.object({ projectId: z.string(), submission: composerSubmission });
+const startedAt = z.object({ turns: z.int().nonnegative() });
+
+type ActionState = { status: string; variables: unknown; context: unknown };
+
+/**
+ * Whether the journal has answered a settled chat action, so nothing about it is still owed: a
+ * send once it shows as a turn (or the queue), a failed send whose message the journal recorded
+ * anyway, and every finished stop or queue edit (their error is the observer's own).
+ */
+export function chatActionAnswered(
+  { status, variables, context }: ActionState,
+  { turns, queued }: Pick<ChatSnapshot, "turns" | "queued">,
+) {
+  if (status === "pending" || status === "idle") return false;
+  const input = sentAction.safeParse(variables).data;
+  if (!input) return true;
+  const later = turns.slice(startedAt.safeParse(context).data?.turns ?? 0);
+  return status === "success"
+    ? later.length > 0 || queued !== null
+    : later.some((turn) => turn.prompt === input.prompt);
+}
+
+/**
+ * The thread's first message while it is still owed a bubble: being delivered, failed, or
+ * delivered and not yet a turn. One delivered before `since` (when an earlier page for the app
+ * was left) is a replay of an old success, returning to the app, and gets none.
+ */
+export function owedOpening<
+  Opening extends Omit<ActionState, "context"> & { deliveredAt?: number; since: number },
+>(opening: Opening | undefined, turns: readonly ChatTurn[]) {
+  if (!opening || opening.status === "idle" || openingAnswered(opening, turns)) return undefined;
+  if (opening.status === "success" && (opening.deliveredAt ?? 0) < opening.since) return undefined;
+  return opening;
+}
+
+/** Whether the thread's journal has answered its first message: it holds a turn, or that one. */
+export function openingAnswered(
+  { status, variables }: Omit<ActionState, "context">,
+  turns: readonly ChatTurn[],
+) {
+  const input = openingAction.safeParse(variables).data;
+  if (!input || status === "pending" || !turns.length) return false;
+  return status === "success" || turns.some((turn) => turn.prompt === input.submission.prompt);
+}
+
+/**
+ * Forgets the chat actions and first message the journal has answered. A send's mutation is
+ * kept (gcTime Infinity) until then, so a failed message stays on its bubble until it is
+ * retried, discarded or recorded, whatever ran after it.
+ */
+function forgetAnswered(client: QueryClient, projectId: string, snapshot: ChatSnapshot) {
+  const cache = client.getMutationCache();
+  for (const mutation of cache.findAll({ mutationKey: chatActionKey(projectId), exact: true }))
+    if (chatActionAnswered(mutation.state, snapshot)) cache.remove(mutation);
+  for (const mutation of cache.findAll({ mutationKey: openingKey, exact: true }))
+    if (
+      openingAction.safeParse(mutation.state.variables).data?.projectId === projectId &&
+      openingAnswered(mutation.state, snapshot.turns)
+    )
+      cache.remove(mutation);
 }
 
 const initial: ChatSnapshot = {
@@ -186,7 +289,7 @@ const initial: ChatSnapshot = {
   previewError: null,
 };
 
-const chatReadyKey = (projectId: string) => ["project-chat-ready", projectId];
+export const chatReadyKey = (projectId: string) => ["project-chat-ready", projectId];
 
 /** The sandbox start phases, in order, that the HEAD probe names in `x-doable-phase`. */
 export const chatStartPhases = ["reserving", "loading", "starting"] as const;
@@ -229,10 +332,11 @@ async function probeChat(
       seen: phase && seen[phase] === undefined ? { ...seen, [phase]: now } : seen,
     };
   }
-  if ([401, 403, 404].includes(response.status))
+  // 410: an archived race side, which never starts again.
+  if ([401, 403, 404, 410].includes(response.status))
     return { state: "unavailable", phase: null, seen: {} };
   // The probe retries with backoff, and starts the sandbox again once a slot frees up.
-  if (isBusy(response)) throw new Error(sandboxBusy);
+  if (isBusy(response)) throw new SandboxBusyError();
   throw new Error("The sandbox did not answer.");
 }
 
@@ -265,7 +369,7 @@ const STREAM_LOST_AFTER_MS = 5_000;
 const HIDDEN_PAUSE_MS = 60_000;
 
 function subscribeChat(client: QueryClient, projectId: string) {
-  const key = ["project-chat", projectId];
+  const key = chatKey(projectId);
   let cursor = 0;
   let current = initial;
   let turn: ChatTurn | undefined;
@@ -285,7 +389,16 @@ function subscribeChat(client: QueryClient, projectId: string) {
     publishFrame = requestAnimationFrame(() => {
       publishFrame = 0;
       client.setQueryData(key, current);
+      forgetAnswered(client, projectId, current);
     });
+  }
+
+  // The header's running dot and the transcript's app cards read the cached preview while the
+  // stage (its only poller) is closed; journal records that can change it refresh it once.
+  function refreshPreview() {
+    void client
+      .fetchQuery({ ...workbenchQueries.preview(projectId), staleTime: 0 })
+      .catch(() => undefined);
   }
 
   function setConnection(connection: ChatSnapshot["connection"]) {
@@ -297,6 +410,11 @@ function subscribeChat(client: QueryClient, projectId: string) {
   function apply(event: z.infer<typeof record>) {
     if (event.index <= cursor) return;
     cursor = event.index;
+    if (
+      current.connection === "connected" &&
+      ["exposed-app", "preview-error", "preview-error-cleared", "end"].includes(event.kind)
+    )
+      refreshPreview();
     if (event.kind === "queue") {
       current = { ...current, queued: event.data, queuedChoice: event.choice };
     } else if (event.kind === "preview-error") {
@@ -375,6 +493,9 @@ function subscribeChat(client: QueryClient, projectId: string) {
       if (current.connection === "reconnecting") {
         void client.invalidateQueries({ queryKey: projectQueryOptions(projectId).queryKey });
       }
+      // Records replayed before this one may have started or stopped the app.
+      if (current.previewError || current.turns.some((entry) => entry.exposedApps?.length))
+        refreshPreview();
       current = { ...current, connection: "connected" };
       publish();
     });
@@ -444,7 +565,7 @@ function subscribeChat(client: QueryClient, projectId: string) {
 export function useProjectChat(projectId: string, starting: boolean) {
   const client = useQueryClient();
   const { data: snapshot } = useQuery({
-    queryKey: ["project-chat", projectId],
+    queryKey: chatKey(projectId),
     queryFn: skipToken,
     initialData: initial,
   });
@@ -454,8 +575,11 @@ export function useProjectChat(projectId: string, starting: boolean) {
     // The transcript's turn count when the action started: a send stays pending on its bubble
     // until the journal echoes it as a new turn.
     onMutate: () => ({
-      turns: client.getQueryData<ChatSnapshot>(["project-chat", projectId])?.turns.length ?? 0,
+      turns: client.getQueryData<ChatSnapshot>(chatKey(projectId))?.turns.length ?? 0,
     }),
+    // Kept until the journal answers it (forgetAnswered), retried or discarded: a failed send
+    // stays on its bubble whatever runs after it.
+    gcTime: Infinity,
     retry: false,
   });
 
@@ -469,7 +593,9 @@ export function useProjectChat(projectId: string, starting: boolean) {
           ? 1500
           : false,
   });
-  const state = ready.data?.state;
+  // A busy answer ends this start: the page stops showing it until a probe starts it again.
+  const busy = ready.error instanceof SandboxBusyError;
+  const state = busy ? undefined : ready.data?.state;
   const open = !starting && state === "ready";
   useEffect(() => {
     if (open) return subscribeChat(client, projectId);
@@ -483,5 +609,5 @@ export function useProjectChat(projectId: string, starting: boolean) {
           ? "reconnecting"
           : "loading";
   const startup = ready.data && state !== "unavailable" ? startupOf(ready.data) : undefined;
-  return { ...snapshot, connection, startup, action };
+  return { ...snapshot, connection, startup, busy, action };
 }

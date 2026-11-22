@@ -40,6 +40,7 @@ import {
   appListEntries,
   entryTitle,
   entryUpdatedAt,
+  raceSides,
   type AppListEntry,
 } from "@/features/workspace/race";
 
@@ -200,7 +201,15 @@ function ThreadDayGroup({
           <SidebarMenu aria-label={label} className="gap-0.5">
             {threads.map((entry) =>
               entry.kind === "race" ? (
-                <RaceRow key={entry.id} race={entry} active={entry.id === currentId} />
+                <RaceRow
+                  key={entry.id}
+                  race={entry}
+                  // The race page, or either side opened as a normal app page.
+                  active={
+                    entry.id === currentId ||
+                    raceSides.some((side) => entry.sides[side].id === currentId)
+                  }
+                />
               ) : (
                 <ThreadRow
                   key={entry.thread.id}

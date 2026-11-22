@@ -7,7 +7,13 @@ import {
   StopIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { Link, notFound, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -40,13 +46,15 @@ import { latestExposedApp } from "@/features/voice/voice-mode";
 import { cn } from "@/lib/utils";
 
 import {
-  ChatActionError,
   chatStartPhases,
+  owedOpening,
   previewFixPrompt,
+  readChatSnapshot,
   useProjectChat,
   type ChatTurn,
   type ComposerSubmission,
 } from "../chat";
+import { useMessageDeliveries } from "../deliveries";
 import type { ProjectStatus, ProjectView, RaceView } from "../model";
 import { modelCatalogQueryOptions, modelDisplayName } from "../model-catalog";
 import { projectQueryOptions, projectsQueryOptions, raceQueryOptions } from "../queries";
@@ -58,9 +66,9 @@ import {
   raceSides,
   turnEditedFiles,
 } from "../race";
-import { useOpeningMessage } from "../send";
+import { cancelOpening, useOpeningMessage } from "../send";
 import { formatDuration } from "../turn-steps";
-import { workbenchQueries } from "../workbench.queries";
+import { workbenchKey, workbenchQueries } from "../workbench.queries";
 import { AppHeader } from "./app-header";
 import { Composer } from "./composer";
 import { HarnessMark } from "./harness-mark";
@@ -87,9 +95,9 @@ function useRaceLane(projectId: string) {
     refetchInterval: (query) => refreshInterval(query.state.data?.status),
   });
   const chat = useProjectChat(projectId, project?.status === "starting");
-  const opening = useOpeningMessage(projectId);
+  const first = owedOpening(useOpeningMessage(projectId), chat.turns ?? []);
+  const deliveries = useMessageDeliveries(projectId, chat, first);
   const turns = chat.turns ?? [];
-  const first = turns.length ? undefined : opening;
   const latest = turns.at(-1);
   const starting = project?.status === "starting" || chat.connection === "starting";
   return {
@@ -98,6 +106,7 @@ function useRaceLane(projectId: string) {
     chat,
     turns,
     first,
+    deliveries,
     latest,
     starting,
     running: !!latest && !latest.outcome,
@@ -113,31 +122,19 @@ function useRaceLane(projectId: string) {
 
 type Lane = ReturnType<typeof useRaceLane> & { project: ProjectView };
 
-/** The side's newest send on its own message, as the app page shows it (p.$projectId). */
+/** The delivery the lane's step line names: one that failed first, else the newest on its way. */
 function laneDelivery(lane: Lane): Delivery | undefined {
-  const { action } = lane.chat;
-  const input = action.variables;
-  if (input?.action === "send") {
-    const { action: _send, ...submission } = input;
-    if (action.isError)
-      return {
-        ...submission,
-        state: "failed",
-        error: action.error.message,
-        refused: action.error instanceof ChatActionError && action.error.refused,
-        retry: lane.chat.connection === "connected" ? () => action.mutate(input) : undefined,
-        discard: () => action.reset(),
-      };
-    const echoed = lane.turns.length > (action.context?.turns ?? 0) || lane.chat.queued !== null;
-    if (action.isPending || (action.isSuccess && !echoed))
-      return { ...submission, state: "sending" };
-  }
-  const { first } = lane;
-  if (!first) return undefined;
-  return first.error
-    ? { ...first.submission, state: "unconfirmed", error: first.error, retry: first.retry }
-    : { ...first.submission, state: "sending" };
+  const { deliveries } = lane;
+  return (deliveries.find(({ delivery }) => delivery.state !== "sending") ?? deliveries.at(-1))
+    ?.delivery;
 }
+
+/** A message this side is still delivering, optionally only the one with this prompt. */
+const laneSending = (lane: Lane, prompt?: string) =>
+  lane.deliveries.some(
+    ({ delivery }) =>
+      delivery.state === "sending" && (prompt === undefined || delivery.prompt === prompt),
+  );
 
 function elapsed(turn: { startedAt: string; endedAt?: string }) {
   if (!turn.endedAt) return null;
@@ -288,7 +285,8 @@ function usePreviewUrl(lane: Lane) {
 /** The lane's preview: the live app, or why there is none yet. */
 function LanePreview({ lane, delivery }: { lane: Lane; delivery: Delivery | undefined }) {
   const preview = usePreviewUrl(lane);
-  if (lane.starting) return <LaneStarting lane={lane} />;
+  // A first message that could not be delivered ends the wait; its step line says why.
+  if (lane.starting && !lane.first?.error) return <LaneStarting lane={lane} />;
   const url = preview.data?.url;
   if (url) {
     const address = new URL(url);
@@ -338,7 +336,8 @@ function LaneModel({ agent, model }: { agent: Side; model: string | undefined })
 
 /** One side's own send (Fix it), when it can take a message now. */
 function laneSend(lane: Lane, prompt: string) {
-  if (!lane.canAct || lane.running || lane.chat.queued !== null) return undefined;
+  if (!lane.canAct || lane.running || lane.chat.queued !== null || laneSending(lane))
+    return undefined;
   return () => lane.chat.action.mutate({ action: "send", prompt, ...lane.choice });
 }
 
@@ -350,13 +349,15 @@ function laneStopping(lane: Lane) {
 function LaneAppError({ lane }: { lane: Lane }) {
   const error = lane.chat.previewError;
   if (!error || lane.starting) return null;
+  const prompt = previewFixPrompt(error);
   return (
     <AppErrorNotice
       error={{
         summary: error.summary,
-        fixing: (lane.chat.action.isPending && !laneStopping(lane)) || lane.running,
+        // Only this error's own Fix it send, or a running turn, reads "Fixing".
+        fixing: laneSending(lane, prompt) || lane.running,
         reason: lane.chat.queued !== null ? "Available when the queue is empty" : undefined,
-        onFix: laneSend(lane, previewFixPrompt(error)),
+        onFix: laneSend(lane, prompt),
       }}
     />
   );
@@ -474,7 +475,7 @@ function RaceLane({
           >
             <Transcript
               turns={lane.turns}
-              delivery={delivery}
+              deliveries={lane.deliveries}
               starting={lane.starting && !lane.first?.error}
             />
           </div>
@@ -526,19 +527,41 @@ function useSettleRace(race: RaceView) {
   const navigate = useNavigate();
   return useMutation({
     retry: false,
-    mutationFn: async ({ keep }: { keep: string; open: string }) => {
+    mutationFn: async ({
+      keep,
+      quiesce,
+    }: {
+      keep: string;
+      open: string;
+      /** Settles the side let go first, so nothing more runs on the archived app. */
+      quiesce?: () => Promise<void>;
+    }) => {
+      await quiesce?.();
       const result = await settleWorkspaceRace({ data: { raceId: race.id, keep } });
       if ("error" in result) throw new Error(result.error);
       return result;
     },
-    onSuccess: async (_, { open }) => {
+    onSuccess: async (_, { keep, open }) => {
       await navigate({ to: "/p/$projectId", params: { projectId: open } });
       queryClient.removeQueries({ queryKey: raceQueryOptions(race.id).queryKey });
-      for (const side of raceSides)
-        void queryClient.invalidateQueries({
-          queryKey: projectQueryOptions(race[side]).queryKey,
-          exact: true,
-        });
+      for (const side of raceSides) {
+        const projectId = race[side];
+        if (keep === "both" || keep === projectId) {
+          void queryClient.invalidateQueries({
+            queryKey: projectQueryOptions(projectId).queryKey,
+            exact: true,
+          });
+          continue;
+        }
+        // The archived side is gone from every list; drop what this page read of it.
+        for (const queryKey of [
+          projectQueryOptions(projectId).queryKey,
+          ["project-chat", projectId],
+          ["project-chat-ready", projectId],
+          workbenchKey(projectId),
+        ])
+          queryClient.removeQueries({ queryKey });
+      }
       void queryClient.invalidateQueries({
         queryKey: projectsQueryOptions().queryKey,
         exact: true,
@@ -546,6 +569,39 @@ function useSettleRace(race: RaceView) {
     },
     onError: (error) => toast.error(error.message),
   });
+}
+
+/**
+ * Lets go of a race side before the settle archives it: calls off a first message still on its
+ * way (one already at the relay settles first), then, from the journal as it is now rather than
+ * the render's, removes its queued prompt and stops its turn, so nothing more runs on the
+ * archived app. A side with nothing running gets no request, which would start its sandbox.
+ * Best effort: a refusal leaves the runtime to idle out, as the settle's retire does.
+ */
+async function quiesceLane(queryClient: QueryClient, lane: Lane) {
+  const delivered = await cancelOpening(queryClient, lane.projectId);
+  const snapshot = readChatSnapshot(queryClient, lane.projectId);
+  const latest = snapshot?.turns.at(-1);
+  const { action } = lane.chat;
+  // The cached journal speaks only for a live stream: a paused or reconnecting side's sandbox
+  // may have stopped, and a request would start it right before it is archived.
+  const live = lane.chat.connection === "connected" && snapshot?.connection === "connected";
+  if (live && snapshot?.queued != null)
+    await action.mutateAsync({ action: "remove" }).catch(() => undefined);
+  // A first message just delivered starts a turn the journal may not show yet.
+  if (delivered || (live && latest && !latest.outcome))
+    await action.mutateAsync({ action: "stop" }).catch(() => undefined);
+}
+
+/** A side whose queue edit or removal failed, named, for the shared composer's queue tray. */
+function raceQueueError(lanes: readonly Lane[]) {
+  for (const lane of lanes) {
+    const { action } = lane.chat;
+    const kind = action.variables?.action;
+    if ((kind === "edit" || kind === "remove") && action.error)
+      return `${raceAgentNames[lane.project.agent]}: ${action.error.message}`;
+  }
+  return undefined;
 }
 
 /**
@@ -557,6 +613,7 @@ export function RaceView({ race }: { race: RaceView }) {
   const claude = useRaceLane(race.claude);
   const codex = useRaceLane(race.codex);
   const [shown, setShown] = useState<Side>("claude");
+  const queryClient = useQueryClient();
   const settle = useSettleRace(race);
   const { project: claudeProject } = claude;
   const { project: codexProject } = codex;
@@ -571,11 +628,15 @@ export function RaceView({ race }: { race: RaceView }) {
   const canSend = lanes.every((lane) => lane.canAct);
   const queued = lanes.find((lane) => lane.chat.queued !== null)?.chat.queued ?? null;
   const keep = (lane: Lane) => {
-    // The side let go stops first, so its sandbox can retire.
-    for (const other of lanes)
-      if (other !== lane && other.running && other.chat.connection === "connected")
-        other.chat.action.mutate({ action: "stop" });
-    settle.mutate({ keep: lane.projectId, open: lane.projectId });
+    // The side let go goes quiet first, so its sandbox can retire.
+    const dropped = lanes.filter((other) => other !== lane);
+    settle.mutate({
+      keep: lane.projectId,
+      open: lane.projectId,
+      quiesce: async () => {
+        await Promise.all(dropped.map((other) => quiesceLane(queryClient, other)));
+      },
+    });
   };
   const sendBoth = (input: ComposerSubmission) => {
     const { prompt: text, attachments } = input;
@@ -653,6 +714,7 @@ export function RaceView({ race }: { race: RaceView }) {
           </span>
         }
         queued={queued}
+        queueError={raceQueueError(lanes)}
         onSend={
           canSend
             ? (input, clear) => {
@@ -673,10 +735,15 @@ export function RaceView({ race }: { race: RaceView }) {
         onEdit={
           queued !== null && canSend
             ? (text, onSuccess) => {
-                for (const lane of lanes)
-                  if (lane.chat.queued !== null)
-                    lane.chat.action.mutate({ action: "edit", prompt: text, ...lane.choice });
-                onSuccess();
+                const edits = lanes
+                  .filter((lane) => lane.chat.queued !== null)
+                  .map((lane) =>
+                    lane.chat.action.mutateAsync({ action: "edit", prompt: text, ...lane.choice }),
+                  );
+                // The editor closes only once both sides took the edit; a failure is the tray's.
+                void Promise.allSettled(edits).then((results) => {
+                  if (results.every((result) => result.status === "fulfilled")) onSuccess();
+                });
               }
             : undefined
         }
@@ -691,6 +758,18 @@ export function RaceView({ race }: { race: RaceView }) {
       />
     </section>
   );
+}
+
+/** A side whose conversation is unavailable, or whose Stop failed, named for the headline. */
+function raceVoiceError(lanes: readonly Lane[]) {
+  for (const lane of lanes) {
+    const name = raceAgentNames[lane.project.agent];
+    if (lane.chat.connection === "unavailable") return `${name}'s conversation is unavailable.`;
+    const { action } = lane.chat;
+    if (action.variables?.action === "stop" && action.error)
+      return `${name}: ${action.error.message}`;
+  }
+  return undefined;
 }
 
 /**
@@ -718,14 +797,20 @@ export function RaceVoiceView({
     lane.starting ? "starting" : laneStatus(lane.latest, lane.project);
   const running = lanes.filter((lane) => lane.running);
   const connected = lanes.every((lane) => lane.chat.connection === "connected");
-  const deliveries = lanes.flatMap((lane) => {
-    const delivery = laneDelivery(lane);
-    return delivery ? [{ agent: lane.project.agent, delivery }] : [];
-  });
+  const deliveries = lanes.flatMap((lane) =>
+    lane.deliveries.map(({ delivery }) => ({ agent: lane.project.agent, delivery })),
+  );
   const previews = lanes.flatMap((lane) => {
     const exposed = latestExposedApp(lane.turns);
     return exposed
-      ? [{ projectId: lane.projectId, title: exposed.title, agent: lane.project.agent }]
+      ? [
+          {
+            projectId: lane.projectId,
+            title: exposed.title,
+            agent: lane.project.agent,
+            exposedAt: exposed.exposedAt,
+          },
+        ]
       : [];
   });
   return (
@@ -746,6 +831,7 @@ export function RaceVoiceView({
         }))}
         deliveries={deliveries}
         connected={connected}
+        error={raceVoiceError(lanes)}
         starting={lanes.some((lane) => lane.starting && !lane.first?.error)}
         previews={previews}
         stopping={lanes.some(laneStopping)}

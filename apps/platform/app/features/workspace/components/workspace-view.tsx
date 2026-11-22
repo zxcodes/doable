@@ -23,6 +23,7 @@ import {
   type PreviewError,
 } from "../chat";
 import { useOnline } from "../connection-state";
+import type { KeyedDelivery } from "../deliveries";
 import type { ProjectStatus, ProjectView } from "../model";
 import { initialStageView, useWorkspaceShell } from "../shell-context";
 import { workbenchQueries, workbenchVersion } from "../workbench.queries";
@@ -44,6 +45,19 @@ function journalPhase(
   return status === "limited" ? (project?.status === "limited" ? "limited" : "ready") : status;
 }
 
+/** The messages the transcript owes a state: the app page's list, or the new-app page's one. */
+function viewDeliveries(props: WorkspaceViewProps): readonly KeyedDelivery[] {
+  if (props.deliveries) return props.deliveries;
+  return props.delivery ? [{ key: "delivery", delivery: props.delivery }] : [];
+}
+
+/** A message on its way: sent, and not yet a turn (or the queue) in the journal. */
+const sendingPrompt = (props: WorkspaceViewProps, prompt?: string) =>
+  viewDeliveries(props).some(
+    ({ delivery }) =>
+      delivery.state === "sending" && (prompt === undefined || delivery.prompt === prompt),
+  );
+
 /** A one-click message (Ship, Fix it): it waits for the same things a message does. */
 function messageAction(
   props: WorkspaceViewProps,
@@ -54,7 +68,7 @@ function messageAction(
   const reason =
     phase === "limited"
       ? "Available when the provider limit resets"
-      : latest && !latest.outcome
+      : (latest && !latest.outcome) || sendingPrompt(props)
         ? "Available when the agent finishes this turn"
         : props.queued != null
           ? "Available when the queue is empty"
@@ -77,11 +91,13 @@ function previewAppError(
   const error = props.previewError;
   if (!error) return undefined;
   const send = action.send;
+  const prompt = previewFixPrompt(error);
   return {
     summary: error.summary,
-    fixing: !!props.submitting || (!!latest && !latest.outcome),
+    // Only this error's own Fix it send, or a running turn, reads "Fixing".
+    fixing: sendingPrompt(props, prompt) || (!!latest && !latest.outcome),
     reason: action.reason,
-    onFix: send && (() => send(previewFixPrompt(error), () => {})),
+    onFix: send && (() => send(prompt, () => {})),
   };
 }
 
@@ -107,7 +123,9 @@ type WorkspaceViewProps = {
   composerFrom?: { left: number; top: number };
   onLaunch?: (input: ComposerSubmission, from?: { left: number; top: number }) => void;
   onDraftChange?: (draft: string) => void;
+  /** The new-app page's one message; the app page passes `deliveries`. */
   delivery?: Delivery;
+  deliveries?: readonly KeyedDelivery[];
   queued?: string | null;
   queueError?: string;
   /** The dev-server error the journal shows, until it clears. */
@@ -128,19 +146,14 @@ type WorkspaceViewProps = {
 };
 
 function ThreadTranscript({
-  project,
-  turns = [],
-  loading,
-  starting,
-  delivery,
-  error,
-  queued,
-  onSend,
   onEditMessage,
   onPreview,
+  ...props
 }: WorkspaceViewProps & { onEditMessage: (prompt: string) => void; onPreview?: () => void }) {
-  if (loading && !starting && !delivery) return <TranscriptSkeleton />;
-  if (!turns.length && !delivery && !error && !starting) return <TranscriptStart />;
+  const { project, turns = [], loading, starting, error, queued, onSend } = props;
+  const deliveries = viewDeliveries(props);
+  if (loading && !starting && !deliveries.length) return <TranscriptSkeleton />;
+  if (!turns.length && !deliveries.length && !error && !starting) return <TranscriptStart />;
   return (
     <Transcript
       turns={turns}
@@ -148,7 +161,7 @@ function ThreadTranscript({
       repository={project?.repository}
       repositorySha={project?.repositorySha}
       limit={journalPhase(turns.at(-1), project) === "limited" ? project?.limit : undefined}
-      delivery={delivery}
+      deliveries={deliveries}
       starting={starting}
       error={error}
       onRetry={onSend && queued == null ? (input) => onSend(input, () => {}) : undefined}
@@ -188,34 +201,39 @@ function WorkspaceComposer({
   props: WorkspaceViewProps;
   /** Where the composer sits, so a starter prompt can focus it. */
   placement: ReturnType<typeof useComposerPlacement>;
-  /** A message that was not sent, put back by Edit message. */
-  restoredDraft: { text: string; key: number } | null;
+  /** A message that was not sent, put back by Edit message, until it is sent. */
+  restoredDraft: RestoredDraft;
   latest: ChatTurn | undefined;
 }) {
   const { project, onLaunch } = props;
+  const first = viewDeliveries(props)[0]?.delivery;
   return (
     <div ref={placement} className="shrink-0">
       <Composer
-        key={restoredDraft?.key ?? 0}
-        initialDraft={restoredDraft?.text ?? ""}
+        key={restoredDraft.draft?.key ?? 0}
+        initialDraft={restoredDraft.draft?.text ?? ""}
         agent={project?.agent}
         stopping={props.stopping}
         submitting={props.submitting}
         placeholder={project ? "Ask for a change." : "Describe the app you want."}
         busy={!!latest && !latest.outcome}
-        currentModel={latest?.model ?? props.delivery?.model}
-        currentEffort={latest?.effort ?? props.delivery?.effort}
+        currentModel={latest?.model ?? first?.model}
+        currentEffort={latest?.effort ?? first?.effort}
         queued={props.queued}
         queueError={props.queueError}
         onDraftChange={props.onDraftChange}
         onSend={
           onLaunch
-            ? (input) => onLaunch(input, placement.current?.getBoundingClientRect())
+            ? (input) => {
+                restoredDraft.consume();
+                onLaunch(input, placement.current?.getBoundingClientRect());
+              }
             : props.onSend &&
               ((input, clear) => {
                 // The message leaves the composer at once; a failed send keeps it on its own
                 // bubble with Retry, Edit message and Discard.
                 props.onSend?.(input, () => {});
+                restoredDraft.consume();
                 clear();
               })
         }
@@ -227,12 +245,17 @@ function WorkspaceComposer({
   );
 }
 
-/** A draft put into the composer from outside it: Edit message or a starter prompt. */
+type RestoredDraft = ReturnType<typeof useRestoredDraft>[0];
+
+/**
+ * A draft put into the composer from outside it: Edit message or a starter prompt. It fills the
+ * composer once: sending it clears the text (keeping the key), so a later mount starts empty.
+ */
 function useRestoredDraft() {
-  const [restoredDraft, setRestoredDraft] = useState<{ text: string; key: number } | null>(null);
-  const restore = (text: string) =>
-    setRestoredDraft((current) => ({ text, key: (current?.key ?? 0) + 1 }));
-  return [restoredDraft, restore] as const;
+  const [draft, setDraft] = useState<{ text: string; key: number } | null>(null);
+  const restore = (text: string) => setDraft((current) => ({ text, key: (current?.key ?? 0) + 1 }));
+  const consume = () => setDraft((current) => (current?.text ? { ...current, text: "" } : current));
+  return [{ draft, consume }, restore] as const;
 }
 
 const starters = [
@@ -297,7 +320,7 @@ function NewAppView(props: WorkspaceViewProps) {
           <h1 className="sr-only">New app</h1>
           {props.voice}
         </>
-      ) : props.delivery ? (
+      ) : viewDeliveries(props).length ? (
         <>
           <ThreadTranscript {...props} onEditMessage={restoreDraft} />
           {composer}
@@ -507,16 +530,23 @@ function AppStudio({ project, ...props }: WorkspaceViewProps & { project: Projec
       />
     </aside>
   ) : null;
-  if (desktop && stage)
+  // One tree whether or not the stage shows, so opening or closing it never remounts the chat
+  // (its draft, attachments, dictation and open dialogs live there). The split registers the
+  // stage panel when it mounts; only crossing the desktop breakpoint changes the root.
+  if (desktop)
     return (
       <ResizablePanelGroup orientation="horizontal">
         <ResizablePanel id="chat" minSize={360} className="flex h-full">
           {chat}
         </ResizablePanel>
-        <ResizableHandle aria-label="Resize the preview" />
-        <ResizablePanel id="stage" defaultSize="45%" minSize={360} className="flex h-full">
-          {stage}
-        </ResizablePanel>
+        {stage ? (
+          <>
+            <ResizableHandle aria-label="Resize the preview" />
+            <ResizablePanel id="stage" defaultSize="45%" minSize={360} className="flex h-full">
+              {stage}
+            </ResizablePanel>
+          </>
+        ) : null}
       </ResizablePanelGroup>
     );
   return (

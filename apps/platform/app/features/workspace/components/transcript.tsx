@@ -42,6 +42,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusMark } from "@/components/ui/status-mark";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ConnectionsDialog } from "@/features/connections/connections-dialog";
 import { cn } from "@/lib/utils";
 
 import {
@@ -529,11 +530,13 @@ export type Delivery = ComposerSubmission &
         error: string;
         /** The sandbox refused it, so it never ran; otherwise it may have arrived. */
         refused?: boolean;
+        /** Refused until the owner connects the agent again (Codex without ChatGPT). */
+        connect?: boolean;
         retry?: () => void;
         /** Absent where nothing local holds the message (the new-thread page). */
         discard?: () => void;
       }
-    | { state: "unconfirmed"; error: string; retry?: () => void }
+    | { state: "unconfirmed"; error: string; retry?: () => void; discard?: () => void }
   );
 
 /**
@@ -549,7 +552,8 @@ function FailedSendState({
   onEditMessage?: (prompt: string) => void;
 }) {
   const [discarding, setDiscarding] = useState(false);
-  const { refused = false, discard } = delivery;
+  const [connecting, setConnecting] = useState(false);
+  const { refused = false, connect = false, discard } = delivery;
   const discardButton = discard ? (
     <Button size="xs" variant="ghost" onClick={() => setDiscarding(true)}>
       Discard
@@ -559,6 +563,16 @@ function FailedSendState({
     <>
       {refused ? (
         <MessageDeliveryNote label="Not sent" detail={delivery.error}>
+          {connect ? (
+            <Button size="xs" variant="ghost" onClick={() => setConnecting(true)}>
+              Connections
+            </Button>
+          ) : null}
+          {connect && delivery.retry ? (
+            <Button size="xs" variant="ghost" onClick={delivery.retry}>
+              Retry
+            </Button>
+          ) : null}
           {onEditMessage ? (
             <Button
               size="xs"
@@ -586,30 +600,86 @@ function FailedSendState({
           {discardButton}
         </MessageDeliveryNote>
       )}
-      <AlertDialog open={discarding} onOpenChange={setDiscarding}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Discard this saved message?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {refused
-                ? "This removes the message that was not sent, with its attachments. Your current draft stays."
-                : "This removes only the local recovery copy, not your current draft. If the server already accepted the message, it will still run and appear in the thread."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep message</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                setDiscarding(false);
-                discard?.();
-              }}
-            >
-              Discard
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {connect ? <ConnectionsDialog open={connecting} onOpenChange={setConnecting} /> : null}
+      <DiscardDialog
+        open={discarding}
+        onOpenChange={setDiscarding}
+        description={
+          refused
+            ? "This removes the message that was not sent, with its attachments. Your current draft stays."
+            : "This removes only the local recovery copy, not your current draft. If the server already accepted the message, it will still run and appear in the thread."
+        }
+        onDiscard={() => discard?.()}
+      />
+    </>
+  );
+}
+
+function DiscardDialog({
+  open,
+  onOpenChange,
+  description,
+  onDiscard,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  description: string;
+  onDiscard: () => void;
+}) {
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Discard this saved message?</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep message</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            onClick={() => {
+              onOpenChange(false);
+              onDiscard();
+            }}
+          >
+            Discard
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** A first message whose creation is unconfirmed: Retry, and Discard once the app went on. */
+function UnconfirmedCreationState({
+  delivery,
+}: {
+  delivery: Extract<Delivery, { state: "unconfirmed" }>;
+}) {
+  const [discarding, setDiscarding] = useState(false);
+  const { retry, discard } = delivery;
+  return (
+    <>
+      <MessageDeliveryNote label="Creation unconfirmed" detail={delivery.error}>
+        {retry ? (
+          <Button size="xs" variant="ghost" onClick={retry}>
+            Retry
+          </Button>
+        ) : null}
+        {discard ? (
+          <Button size="xs" variant="ghost" onClick={() => setDiscarding(true)}>
+            Discard
+          </Button>
+        ) : null}
+      </MessageDeliveryNote>
+      {discard ? (
+        <DiscardDialog
+          open={discarding}
+          onOpenChange={setDiscarding}
+          description="This removes only the local recovery copy, not your current draft. If the server already accepted the message, it will still run and appear in the thread."
+          onDiscard={discard}
+        />
+      ) : null}
     </>
   );
 }
@@ -623,16 +693,7 @@ export function DeliveryState({
 }) {
   if (delivery.state === "failed")
     return <FailedSendState delivery={delivery} onEditMessage={onEditMessage} />;
-  if (delivery.state === "unconfirmed")
-    return (
-      <MessageDeliveryNote label="Creation unconfirmed" detail={delivery.error}>
-        {delivery.retry ? (
-          <Button size="xs" variant="ghost" onClick={delivery.retry}>
-            Retry
-          </Button>
-        ) : null}
-      </MessageDeliveryNote>
-    );
+  if (delivery.state === "unconfirmed") return <UnconfirmedCreationState delivery={delivery} />;
   return null;
 }
 
@@ -806,7 +867,7 @@ export function Transcript({
   repository,
   repositorySha,
   limit,
-  delivery,
+  deliveries = [],
   starting,
   onRetry,
   onAnswer,
@@ -818,7 +879,8 @@ export function Transcript({
   repository?: string;
   repositorySha?: string;
   limit?: ProjectView["limit"];
-  delivery?: Delivery;
+  /** Messages still owed a state, oldest first, each on its own bubble after the turns. */
+  deliveries?: readonly { key: string; delivery: Delivery }[];
   starting?: boolean;
   onRetry?: (input: ComposerSubmission) => void;
   onAnswer?: (input: ComposerSubmission) => void;
@@ -834,7 +896,12 @@ export function Transcript({
   const previewUrl = preview ? previewLink.data?.url : null;
   const previewOrigin = previewUrl ? new URL(previewUrl).origin : undefined;
   const latest = turns.at(-1);
-  const waiting = !!delivery && delivery.state === "sending" && (!latest || !!latest.outcome);
+  const lastSending = deliveries.reduce(
+    (found, { delivery }, index) => (delivery.state === "sending" ? index : found),
+    -1,
+  );
+  const sending = lastSending >= 0;
+  const waiting = sending && (!latest || !!latest.outcome);
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <MessageScroller>
@@ -847,7 +914,7 @@ export function Transcript({
                   <MessageScrollerItem
                     key={turn.id}
                     messageId={turn.id}
-                    scrollAnchor={last && !delivery}
+                    scrollAnchor={last && !deliveries.length}
                   >
                     <div className={gutter}>
                       {/* Turns sit farther apart than the rows within them. */}
@@ -885,30 +952,37 @@ export function Transcript({
                   </MessageScrollerItem>
                 );
               })}
-              {delivery ? (
-                <MessageScrollerItem messageId="delivery" scrollAnchor>
-                  <div className={gutter}>
-                    <article
-                      className={cn(column, turns.length > 0 && "pt-4.5", "flex flex-col gap-3")}
-                    >
-                      <OwnerMessage
-                        {...delivery}
-                        deliveryState={
-                          <DeliveryState delivery={delivery} onEditMessage={onEditMessage} />
-                        }
-                      />
-                      {waiting && !starting ? (
-                        <div className="flex h-6 w-full items-center justify-start gap-2.5">
-                          <Spinner variant="dot" aria-label="Agent working" />
-                        </div>
-                      ) : null}
-                    </article>
-                  </div>
-                </MessageScrollerItem>
-              ) : null}
+              {deliveries.map(({ key, delivery }, index) => {
+                const last = index === deliveries.length - 1;
+                return (
+                  <MessageScrollerItem key={key} messageId={`delivery:${key}`} scrollAnchor={last}>
+                    <div className={gutter}>
+                      <article
+                        className={cn(
+                          column,
+                          (turns.length > 0 || index > 0) && "pt-4.5",
+                          "flex flex-col gap-3",
+                        )}
+                      >
+                        <OwnerMessage
+                          {...delivery}
+                          deliveryState={
+                            <DeliveryState delivery={delivery} onEditMessage={onEditMessage} />
+                          }
+                        />
+                        {index === lastSending && waiting && !starting ? (
+                          <div className="flex h-6 w-full items-center justify-start gap-2.5">
+                            <Spinner variant="dot" aria-label="Agent working" />
+                          </div>
+                        ) : null}
+                      </article>
+                    </div>
+                  </MessageScrollerItem>
+                );
+              })}
               {starting ? (
                 <div className={gutter}>
-                  <WorkspaceStarting sending={!!delivery} />
+                  <WorkspaceStarting sending={sending} />
                 </div>
               ) : null}
               {error ? (
