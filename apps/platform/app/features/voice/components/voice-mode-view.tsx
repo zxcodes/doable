@@ -9,7 +9,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 
 import {
   AlertDialog,
@@ -24,10 +24,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Shimmer } from "@/components/ui/shimmer";
-import { Switch } from "@/components/ui/switch";
 import { ToolStepTitle } from "@/components/ui/trace";
 import { MessageDeliveryNote } from "@/features/workspace/components/message-delivery-note";
 import { DeliveryState, type Delivery } from "@/features/workspace/components/transcript";
@@ -70,6 +68,7 @@ import {
   useVoiceSupport,
 } from "../voice-session";
 import { VoiceOrb } from "./voice-orb";
+import { VoiceControls, VoiceStage } from "./voice-stage";
 
 type Agent = VoiceLane["agent"];
 
@@ -126,7 +125,7 @@ function StepLine({ caption }: { caption: Extract<VoiceCaption, { kind: "step" }
 /** The reply, word by word: each word fades in once, as it arrives. */
 function ReplyLine({ caption }: { caption: Extract<VoiceCaption, { kind: "reply" }> }) {
   return (
-    <span className="text-lg font-medium text-balance text-foreground">
+    <span className="max-w-130 text-base leading-relaxed text-balance text-foreground">
       {caption.agent ? (
         <>
           <AgentLabel agent={caption.agent} />{" "}
@@ -145,7 +144,11 @@ function ReplyLine({ caption }: { caption: Extract<VoiceCaption, { kind: "reply"
 function CaptionLine({ caption }: { caption: VoiceCaption }) {
   switch (caption.kind) {
     case "user":
-      return <span className="text-sm text-balance">{caption.text}</span>;
+      return (
+        <span className="max-w-130 text-base leading-relaxed font-medium text-balance text-muted-foreground">
+          {caption.text}
+        </span>
+      );
     case "reply":
       return <ReplyLine caption={caption} />;
     case "step":
@@ -162,7 +165,7 @@ function CaptionLine({ caption }: { caption: VoiceCaption }) {
     }
     case "question":
       return (
-        <span className="inline-flex max-w-full min-w-0 items-center justify-center gap-2 text-sm text-balance text-foreground">
+        <span className="inline-flex max-w-130 min-w-0 items-center justify-center gap-2 text-base leading-relaxed text-balance text-foreground">
           <AgentLabel agent={caption.agent} />
           <HugeiconsIcon
             icon={HelpCircleIcon}
@@ -229,7 +232,7 @@ function CaptionStream({
   });
   const failed = deliveries.filter(({ delivery }) => delivery.state !== "sending");
   return (
-    <div className="flex h-42 w-full max-w-150 shrink-0 flex-col max-md:h-38">
+    <div className="flex min-h-0 w-full flex-1 flex-col">
       <div
         ref={stream}
         role="log"
@@ -246,7 +249,7 @@ function CaptionStream({
             data-age={Math.min(3, captions.length - 1 - index)}
             className="flex max-w-full min-w-0 flex-col items-center"
           >
-            <div className="flex max-w-full min-w-0 flex-col items-center gap-1 overflow-hidden py-1">
+            <div className="flex max-w-full min-w-0 flex-col items-center gap-1 overflow-hidden py-1.5">
               <CaptionLine caption={caption} />
               {caption.key === "delivery"
                 ? failed.map(({ agent, delivery }) => (
@@ -446,66 +449,6 @@ function streamCaptions(
   return [...voiceCaptions(lanes), ...extra].slice(-6);
 }
 
-/** Try again or Stop when they apply, End voice mode, then Read replies aloud and Type instead. */
-function VoiceControls({
-  retry,
-  working,
-  stopping,
-  picker,
-  onRetry,
-  onStop,
-  onEnd,
-  onTypeInstead,
-}: {
-  /** Try again applies (a failure, or a held sentence). */
-  retry: boolean;
-  working: boolean;
-  stopping: boolean;
-  picker?: ReactNode;
-  onRetry: () => void;
-  onStop?: () => void;
-  onEnd: () => void;
-  onTypeInstead: () => void;
-}) {
-  const [readAloud, setReadAloud] = useVoicePreference(READ_ALOUD_KEY);
-  const readAloudId = useId();
-  return (
-    <>
-      <div className="mt-4 flex h-9 items-center justify-center gap-2">
-        {retry ? (
-          <Button onClick={onRetry}>Try again</Button>
-        ) : working && onStop ? (
-          <Button variant="outline" disabled={stopping} onClick={onStop}>
-            <HugeiconsIcon icon={StopIcon} strokeWidth={1.75} data-icon="inline-start" />
-            Stop
-          </Button>
-        ) : null}
-        <Button variant="outline" onClick={onEnd}>
-          End voice mode
-        </Button>
-      </div>
-      <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4.5 gap-y-2">
-        {picker}
-        <Label htmlFor={readAloudId}>
-          <Switch
-            id={readAloudId}
-            size="sm"
-            checked={readAloud}
-            onCheckedChange={(checked) => {
-              if (!checked) hushReplies();
-              setReadAloud(checked);
-            }}
-          />
-          Read replies aloud
-        </Label>
-        <Button variant="link" size="inline" onClick={onTypeInstead}>
-          Type instead
-        </Button>
-      </div>
-    </>
-  );
-}
-
 /** The headline under the orb, and a polite announcement of each finished reply. */
 function VoiceHeadline({
   loop,
@@ -526,7 +469,7 @@ function VoiceHeadline({
       <p
         aria-live="polite"
         data-alert={alert ? "" : undefined}
-        className="mt-1 min-h-4.5 max-w-120 text-center text-xs text-muted-foreground data-alert:text-foreground"
+        className="text-center text-xs text-balance text-muted-foreground data-alert:text-foreground"
       >
         {headlineWaiting(loop, world) ? <Shimmer>{headline}</Shimmer> : headline}
       </p>
@@ -559,13 +502,14 @@ function useVoiceLoop({
 }) {
   const [loop, dispatch] = useReducer(voiceLoop, initialVoiceLoop);
   const [readAloud] = useVoicePreference(READ_ALOUD_KEY);
-  const reader = useReadAloud(readAloud, lanes, lanes.length > 1);
+  const reader = useReadAloud(readAloud, lanes, page.connected);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const world = conversationWorld(lanes, deliveries, {
     ...page,
     supported: useVoiceSupport(),
     activated: useUserActivation(),
     speaking: reader.speaking,
+    notice: reader.notice,
     overlay: previewId !== null,
   });
 
@@ -681,27 +625,27 @@ export function VoiceModeView({
   };
 
   return (
-    <div
-      className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-5 pt-2 pb-7 data-previews:max-md:pb-28"
-      data-previews={previews.length ? "" : undefined}
-    >
-      <div className="relative flex shrink-0 justify-center">
-        <div data-voice-orb>
-          <VoiceOrb
-            state={voiceOrbState(loop, state)}
-            agent={agent}
-            meter={voice.meter}
-            label={voiceOrbLabel(loop, state)}
-            disabled={state.supported === false}
-            onClick={voice.toggle}
-          />
-        </div>
-        {mobile ? null : (
-          <PreviewCards previews={previews} layout="float" onOpen={voice.setPreviewId} />
-        )}
-      </div>
-      <VoiceHeadline loop={loop} world={state} agent={agent} lanes={lanes} />
-      <div className="mt-2.5 flex w-full justify-center">
+    <VoiceStage
+      previews={previews.length > 0}
+      orb={
+        <>
+          <div data-voice-orb className="flex">
+            <VoiceOrb
+              state={voiceOrbState(loop, state)}
+              agent={agent}
+              meter={voice.meter}
+              label={voiceOrbLabel(loop, state)}
+              disabled={state.supported === false}
+              onClick={voice.toggle}
+            />
+          </div>
+          {mobile ? null : (
+            <PreviewCards previews={previews} layout="float" onOpen={voice.setPreviewId} />
+          )}
+        </>
+      }
+      headline={<VoiceHeadline loop={loop} world={state} agent={agent} lanes={lanes} />}
+      captions={
         <CaptionStream
           captions={streamCaptions(
             lanes,
@@ -711,23 +655,26 @@ export function VoiceModeView({
           deliveries={deliveries}
           onDiscardHeld={voice.discardHeld}
         />
-      </div>
-      <VoiceControls
-        retry={canRetry(loop, state)}
-        working={state.working}
-        stopping={stopping}
-        picker={lanes.length || deliveries.length ? undefined : picker}
-        onRetry={voice.toggle}
-        onStop={
-          onStop &&
-          (() => {
-            voice.stop();
-            onStop();
-          })
-        }
-        onEnd={() => leave(onEnd)}
-        onTypeInstead={() => leave(onTypeInstead)}
-      />
+      }
+      controls={
+        <VoiceControls
+          retry={canRetry(loop, state)}
+          working={state.working}
+          stopping={stopping}
+          picker={lanes.length || deliveries.length ? undefined : picker}
+          onRetry={voice.toggle}
+          onStop={
+            onStop &&
+            (() => {
+              voice.stop();
+              onStop();
+            })
+          }
+          onEnd={() => leave(onEnd)}
+          onTypeInstead={() => leave(onTypeInstead)}
+        />
+      }
+    >
       {mobile ? (
         <PreviewCards previews={previews} layout="sheet" onOpen={voice.setPreviewId} />
       ) : null}
@@ -761,6 +708,6 @@ export function VoiceModeView({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </VoiceStage>
   );
 }

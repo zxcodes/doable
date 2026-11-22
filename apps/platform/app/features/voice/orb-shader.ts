@@ -1,6 +1,6 @@
 // The voice orb's fragment shader, ported from the approved mock (.amp/mocks/doable-orb.html).
-// A ray-marched flame volume inside a sphere with no shell, a glow bleeding into the page, and an
-// optional progress ring. Dark pages get additive-looking light (alpha is its brightest channel); light pages get the flames laid
+// A ray-marched flame volume inside a sphere with no shell and a glow bleeding into the page. Dark
+// pages get additive-looking light (alpha is its brightest channel); light pages get the flames laid
 // over a soft glow in the page's ink.
 export const ORB_VERTEX = "attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }";
 
@@ -17,9 +17,7 @@ uniform float uEnergy;
 uniform float uExtent;
 uniform float uSwell;
 uniform float uLight;
-uniform float uRing;
-uniform float uProg;
-uniform vec3  uC0, uC1, uC2, uGlow, uRingCol, uBands;
+uniform vec3  uC0, uC1, uC2, uGlow, uBands;
 uniform vec3  uGlowTail; // the halo's outer tail, leaning toward the palette's accent
 uniform vec3  uInk;      // the page's foreground: the light page's soft dark glow
 uniform float uInkA;
@@ -175,22 +173,6 @@ void main() {
   vec3 dC = clamp(dRgb, 0.0, 1.0);
   float dA = max(dC.r, max(dC.g, dC.b));
   float oA = mix(dA, lA, uLight);
-
-  if (uRing > 0.002) {
-    float rr = R + 0.055;
-    float w = 0.0048;
-    float band = 1.0 - smoothstep(w, w + px, abs(r - rr));
-    float ang = atan(uv.x, uv.y);
-    float a01 = (ang < 0.0 ? ang + TAU : ang) / TAU;
-    float lit = (1.0 - smoothstep(uProg - 0.004, uProg + 0.004, a01)) * step(0.0005, uProg);
-    float ha2 = uProg * TAU;
-    vec2 head = rr * vec2(sin(ha2), cos(ha2));
-    float cap = (1.0 - smoothstep(w, w + px, length(uv - head))) * step(0.0005, uProg);
-    float ra = clamp(band * (0.14 + 0.86 * lit) + cap, 0.0, 1.0) * uRing;
-    float hg = exp(-length(uv - head) * 30.0) * 0.5 * uRing * step(0.0005, uProg) * (1.0 - uLight);
-    oRgb = oRgb * (1.0 - ra) + uRingCol * ra + uGlow * hg;
-    oA = oA * (1.0 - ra) + ra;
-  }
 
   gl_FragColor = vec4(clamp(oRgb, 0.0, 1.0), clamp(oA, 0.0, 1.0));
 }

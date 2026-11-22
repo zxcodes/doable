@@ -20,6 +20,7 @@ import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
 import { Route as ApiComposerTranscriptionRouteImport } from './routes/api.composer.transcription'
 import { Route as ApiComposerUploadsRouteImport } from './routes/api.composer.uploads'
 import { Route as ApiProjectsWarmRouteImport } from './routes/api.projects.warm'
+import { Route as ApiVoiceSpeechRouteImport } from './routes/api.voice.speech'
 import { Route as AuthenticatedWorkspacePProjectIdRouteImport } from './routes/_authenticated/_workspace/p.$projectId'
 import { Route as AuthenticatedWorkspaceRaceRaceIdRouteImport } from './routes/_authenticated/_workspace/race.$raceId'
 import { Route as ApiComposerUploadsUploadIdRouteImport } from './routes/api.composer.uploads.$uploadId'
@@ -81,6 +82,11 @@ const ApiProjectsWarmRoute = ApiProjectsWarmRouteImport.update({
   path: '/api/projects/warm',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiVoiceSpeechRoute = ApiVoiceSpeechRouteImport.update({
+  id: '/api/voice/speech',
+  path: '/api/voice/speech',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthenticatedWorkspacePProjectIdRoute =
   AuthenticatedWorkspacePProjectIdRouteImport.update({
     id: '/p/$projectId',
@@ -122,6 +128,7 @@ export interface FileRoutesByFullPath {
   '/api/composer/transcription': typeof ApiComposerTranscriptionRoute
   '/api/composer/uploads': typeof ApiComposerUploadsRouteWithChildren
   '/api/projects/warm': typeof ApiProjectsWarmRoute
+  '/api/voice/speech': typeof ApiVoiceSpeechRoute
   '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
   '/race/$raceId': typeof AuthenticatedWorkspaceRaceRaceIdRoute
   '/api/composer/uploads/$uploadId': typeof ApiComposerUploadsUploadIdRoute
@@ -138,6 +145,7 @@ export interface FileRoutesByTo {
   '/api/composer/transcription': typeof ApiComposerTranscriptionRoute
   '/api/composer/uploads': typeof ApiComposerUploadsRouteWithChildren
   '/api/projects/warm': typeof ApiProjectsWarmRoute
+  '/api/voice/speech': typeof ApiVoiceSpeechRoute
   '/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
   '/race/$raceId': typeof AuthenticatedWorkspaceRaceRaceIdRoute
   '/api/composer/uploads/$uploadId': typeof ApiComposerUploadsUploadIdRoute
@@ -156,6 +164,7 @@ export interface FileRoutesById {
   '/api/composer/transcription': typeof ApiComposerTranscriptionRoute
   '/api/composer/uploads': typeof ApiComposerUploadsRouteWithChildren
   '/api/projects/warm': typeof ApiProjectsWarmRoute
+  '/api/voice/speech': typeof ApiVoiceSpeechRoute
   '/_authenticated/_workspace/': typeof AuthenticatedWorkspaceIndexRoute
   '/_authenticated/_workspace/p/$projectId': typeof AuthenticatedWorkspacePProjectIdRoute
   '/_authenticated/_workspace/race/$raceId': typeof AuthenticatedWorkspaceRaceRaceIdRoute
@@ -175,6 +184,7 @@ export interface FileRouteTypes {
     | '/api/composer/transcription'
     | '/api/composer/uploads'
     | '/api/projects/warm'
+    | '/api/voice/speech'
     | '/p/$projectId'
     | '/race/$raceId'
     | '/api/composer/uploads/$uploadId'
@@ -191,6 +201,7 @@ export interface FileRouteTypes {
     | '/api/composer/transcription'
     | '/api/composer/uploads'
     | '/api/projects/warm'
+    | '/api/voice/speech'
     | '/p/$projectId'
     | '/race/$raceId'
     | '/api/composer/uploads/$uploadId'
@@ -208,6 +219,7 @@ export interface FileRouteTypes {
     | '/api/composer/transcription'
     | '/api/composer/uploads'
     | '/api/projects/warm'
+    | '/api/voice/speech'
     | '/_authenticated/_workspace/'
     | '/_authenticated/_workspace/p/$projectId'
     | '/_authenticated/_workspace/race/$raceId'
@@ -226,6 +238,7 @@ export interface RootRouteChildren {
   ApiComposerTranscriptionRoute: typeof ApiComposerTranscriptionRoute
   ApiComposerUploadsRoute: typeof ApiComposerUploadsRouteWithChildren
   ApiProjectsWarmRoute: typeof ApiProjectsWarmRoute
+  ApiVoiceSpeechRoute: typeof ApiVoiceSpeechRoute
   ApiProjectsProjectIdChatRoute: typeof ApiProjectsProjectIdChatRoute
   ApiProjectsProjectIdWorkbenchRoute: typeof ApiProjectsProjectIdWorkbenchRoute
 }
@@ -307,6 +320,13 @@ declare module '@tanstack/react-router' {
       path: '/api/projects/warm'
       fullPath: '/api/projects/warm'
       preLoaderRoute: typeof ApiProjectsWarmRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/voice/speech': {
+      id: '/api/voice/speech'
+      path: '/api/voice/speech'
+      fullPath: '/api/voice/speech'
+      preLoaderRoute: typeof ApiVoiceSpeechRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/_workspace/p/$projectId': {
@@ -400,6 +420,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiComposerTranscriptionRoute: ApiComposerTranscriptionRoute,
   ApiComposerUploadsRoute: ApiComposerUploadsRouteWithChildren,
   ApiProjectsWarmRoute: ApiProjectsWarmRoute,
+  ApiVoiceSpeechRoute: ApiVoiceSpeechRoute,
   ApiProjectsProjectIdChatRoute: ApiProjectsProjectIdChatRoute,
   ApiProjectsProjectIdWorkbenchRoute: ApiProjectsProjectIdWorkbenchRoute,
 }

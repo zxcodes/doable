@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
 
@@ -10,6 +10,7 @@ import {
   type OrbSurface,
   type Rgb,
 } from "../orb-motion";
+import { OrbPool } from "../orb-pool";
 import { FrameRateGuard, OrbRenderer, type OrbGeometry } from "../orb-renderer";
 import type { VoiceMeter } from "../voice-meter";
 
@@ -18,9 +19,11 @@ import type { VoiceMeter } from "../voice-meter";
  * styles.css sizes it at 1 / radius of the button (DESIGN.md "Voice").
  */
 const GEOMETRY = {
-  hero: { radius: 320 / 540, scale: 1, steps: 30, swell: 1, ring: 1 },
-  compact: { radius: 36 / 52, scale: 0.72, steps: 16, swell: 0.6, ring: 0 },
+  hero: { radius: 320 / 540, scale: 1, steps: 30, swell: 1 },
+  compact: { radius: 36 / 52, scale: 0.72, steps: 16, swell: 0.6 },
 } satisfies Record<string, OrbGeometry>;
+
+type OrbSize = keyof typeof GEOMETRY;
 
 const LABELS: Record<OrbState, string> = {
   idle: "Talk to Doable",
@@ -30,6 +33,59 @@ const LABELS: Record<OrbState, string> = {
   building: "Building",
   error: "Talk to Doable",
 };
+
+/**
+ * One orb's canvas, GL context and motion. It outlives its component for a moment, so the next
+ * orb of the same size (the pending screen, then the app, when the first sentence opens it) takes
+ * it over mid-motion instead of starting a new context with a blank frame.
+ */
+type OrbStage = {
+  size: OrbSize;
+  canvas: HTMLCanvasElement;
+  renderer: OrbRenderer;
+  motion: OrbMotion;
+  guard: FrameRateGuard;
+  /** What it last showed, for a pending screen that holds it. */
+  last: { state: OrbState; agent: OrbAgent } | null;
+  /** It was sending a sentence when released: the page that sentence opens continues it. */
+  carries: boolean;
+  /** It had focus when released: the next live orb takes it. */
+  focused: boolean;
+  /** Its context was lost; a restored context has none of its program, so it never draws again. */
+  dead: boolean;
+};
+
+function disposeStage(stage: OrbStage) {
+  stage.canvas.remove();
+  stage.renderer.dispose();
+}
+
+const pool = new OrbPool<OrbStage>({
+  dispose: disposeStage,
+  alive: (stage) => !stage.dead && !stage.renderer.lost(),
+  keepMs: 2000,
+});
+
+/** A new orb of this size; null without WebGL. */
+function createStage(size: OrbSize): OrbStage | null {
+  const canvas = document.createElement("canvas");
+  canvas.dataset.slot = "voice-orb-canvas";
+  canvas.dataset.size = size;
+  canvas.setAttribute("aria-hidden", "true");
+  const renderer = OrbRenderer.create(canvas, GEOMETRY[size]);
+  if (!renderer) return null;
+  return {
+    size,
+    canvas,
+    renderer,
+    motion: new OrbMotion(),
+    guard: new FrameRateGuard(),
+    last: null,
+    carries: false,
+    focused: false,
+    dead: false,
+  };
+}
 
 let colorProbe: CanvasRenderingContext2D | null | undefined;
 
@@ -58,8 +114,9 @@ function readSurface(element: Element): OrbSurface {
 
 /**
  * Doable's voice orb: a WebGL flame sphere that breathes when idle, follows the live voice while
- * listening, spins up while transcribing, runs a ring while sending and takes the agent's colours
- * while building. It is a button: the caller owns what pressing it does.
+ * listening, spins up while transcribing, turns to the agent's colours while sending and pulses in
+ * them while building. It is a button: the caller owns what pressing it does. The canvas fades in
+ * on its first drawn frame, and the next orb of the same size continues it (see `OrbStage`).
  */
 export function VoiceOrb({
   size = "hero",
@@ -68,10 +125,11 @@ export function VoiceOrb({
   meter,
   label = LABELS[state],
   disabled,
+  hold = false,
   onClick,
 }: {
   /** `hero` 176px (224px from `md`); `compact` the 32px icon-button footprint. */
-  size?: "hero" | "compact";
+  size?: OrbSize;
   state: OrbState;
   /** Whose colours Sending and Building take; Both intertwines Claude's and Codex's. */
   agent?: OrbAgent;
@@ -80,50 +138,76 @@ export function VoiceOrb({
   /** The accessible name; defaults to the state's ("Talk to Doable", "Stop listening"). */
   label?: string;
   disabled?: boolean;
+  /** Keeps showing what the orb it continues showed (a pending screen between two voice views). */
+  hold?: boolean;
   onClick?: () => void;
 }) {
   const button = useRef<HTMLButtonElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const live = useRef({ state, agent, meter });
+  const slot = useRef<HTMLSpanElement>(null);
+  const live = useRef({ state, agent, meter, hold });
   useLayoutEffect(() => {
-    live.current = { state, agent, meter };
+    live.current = { state, agent, meter, hold };
   });
 
-  // The render loop is an external system: WebGL, animation frames, visibility and theme.
-  useEffect(() => {
-    const element = canvas.current;
+  // The render loop is an external system: WebGL, animation frames, visibility and theme. A layout
+  // effect, so a continued orb is back on the page, drawn, before the browser paints.
+  useLayoutEffect(() => {
     const host = button.current;
-    if (!element || !host) return;
-    const renderer = OrbRenderer.create(element, GEOMETRY[size]);
-    if (!renderer) {
+    const place = slot.current;
+    if (!host || !place) return;
+    const stage = pool.take(size) ?? createStage(size);
+    if (!stage) {
       host.dataset.fallback = "";
       return () => delete host.dataset.fallback;
     }
-    const motion = new OrbMotion();
-    const guard = new FrameRateGuard();
+    const { canvas, renderer, motion, guard } = stage;
+    place.append(canvas);
+    // A pending screen holds only a sentence on its way to the page it opens; anything else (an
+    // orb from another app or state) would be stale there, so it shows its own idle state.
+    if (live.current.hold && !stage.carries) stage.last = null;
+    // The orb had focus on the page before (the owner tapped or pressed Space on it): keep it.
+    if (!live.current.hold && stage.focused) {
+      stage.focused = false;
+      const active = document.activeElement;
+      if (!host.disabled && (!active || active === document.body))
+        host.focus({ preventScroll: true });
+    }
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let surface = readSurface(host);
     let frame = 0;
     let last = 0;
     let onScreen = true;
-    let lost = false;
+    let ready = "ready" in canvas.dataset;
+    const paint = (dt: number) => {
+      const current = live.current;
+      if (!current.hold) {
+        if (!stage.last) stage.last = { state: current.state, agent: current.agent };
+        stage.last.state = current.state;
+        stage.last.agent = current.agent;
+      }
+      const shown = (current.hold && stage.last) || current;
+      const uniforms = motion.step(dt, {
+        state: shown.state,
+        agent: shown.agent,
+        voice: shown.state === "listening" ? (current.meter?.read() ?? silentVoice) : silentVoice,
+        reducedMotion: reducedMotion.matches,
+        surface,
+      });
+      renderer.draw(uniforms);
+    };
     const draw = (timestamp: number) => {
       frame = requestAnimationFrame(draw);
       const dt = Math.min(0.05, last ? (timestamp - last) / 1000 : 0.016);
       last = timestamp;
-      const current = live.current;
-      const uniforms = motion.step(dt, {
-        state: current.state,
-        agent: current.agent,
-        voice: current.state === "listening" ? (current.meter?.read() ?? silentVoice) : silentVoice,
-        reducedMotion: reducedMotion.matches,
-        surface,
-      });
       if (guard.tick(timestamp, renderer)) renderer.resize();
-      renderer.draw(uniforms);
+      paint(dt);
+      // Shown only once it has drawn: a new canvas fades in instead of flashing blank.
+      if (ready) return;
+      ready = true;
+      canvas.dataset.ready = "";
     };
     const run = () => {
-      const visible = !document.hidden && onScreen && !lost;
+      const visible = !document.hidden && onScreen && !stage.dead;
       if (visible && !frame) {
         last = 0;
         guard.reset();
@@ -134,7 +218,7 @@ export function VoiceOrb({
       }
     };
     const sized = new ResizeObserver(() => renderer.resize());
-    sized.observe(element);
+    sized.observe(canvas);
     const seen = new IntersectionObserver(([entry]) => {
       onScreen = entry?.isIntersecting ?? true;
       run();
@@ -148,24 +232,31 @@ export function VoiceOrb({
       attributes: true,
       attributeFilter: ["class", "data-theme", "style"],
     });
-    const onLost = (event: Event) => {
-      event.preventDefault();
-      lost = true;
+    // A lost context is not restored (no preventDefault): the orb shows its still fallback, and
+    // the pool frees it instead of handing an empty canvas to the next page.
+    const onLost = () => {
+      stage.dead = true;
       host.dataset.fallback = "";
       run();
     };
-    element.addEventListener("webglcontextlost", onLost);
+    canvas.addEventListener("webglcontextlost", onLost);
     document.addEventListener("visibilitychange", run);
     renderer.resize();
+    // A continued orb draws its next frame now, so the page never paints it empty.
+    if (ready) paint(0.016);
     run();
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener("visibilitychange", run);
-      element.removeEventListener("webglcontextlost", onLost);
+      canvas.removeEventListener("webglcontextlost", onLost);
       sized.disconnect();
       seen.disconnect();
       themed.disconnect();
-      renderer.dispose();
+      if (!live.current.hold) {
+        stage.carries = live.current.state === "sending";
+        stage.focused = document.activeElement === host;
+      }
+      pool.park(stage);
       delete host.dataset.fallback;
     };
   }, [size]);
@@ -182,7 +273,7 @@ export function VoiceOrb({
       disabled={disabled}
       onClick={onClick}
     >
-      <canvas ref={canvas} data-slot="voice-orb-canvas" data-size={size} aria-hidden />
+      <span ref={slot} data-slot="voice-orb-stage" aria-hidden />
       <span data-slot="voice-orb-fallback" aria-hidden />
     </Button>
   );

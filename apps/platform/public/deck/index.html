@@ -5,7 +5,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="theme-color" content="#151518" />
-<title>Doable: a hackathon project, in nine slides</title>
+<title>Doable: a hackathon project, in ten slides</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -148,6 +148,17 @@
   .keep.go { border-color: var(--sage); color: var(--sage); }
   .race-prompt { grid-column: 1 / -1; justify-self: center; border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; background: #26262b; color: var(--lead); font-family: var(--body-font); font-size: 12px; margin-bottom: 2px; }
   .race-note { position: absolute; right: -4px; bottom: -40px; transform: rotate(-3deg); }
+
+
+  /* hindsight */
+  .hindsight { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; margin-top: 8px; }
+  .hindsight > div { border-top: 1px solid #393939; padding-top: 16px; display: grid; gap: 8px; align-content: start; }
+  .hindsight svg { width: 40px; height: 34px; }
+  .hindsight h3 { margin: 0; }
+  .hindsight p { font-size: 14.5px; line-height: 1.5; color: var(--text); }
+  .hindsight .now { font: 11px var(--mono); color: var(--rose); }
+  .hindsight .next { font: 11px var(--mono); color: var(--sage); }
+  .hindsight-note { margin-top: 34px; transform: rotate(-2deg); display: inline-block; }
 
   /* 5 differentiators */
   .cards6 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px 40px; }
@@ -406,6 +417,8 @@
     h2 { font-size: clamp(32px, 9vw, 48px); margin-bottom: 26px; }
     .lede { font-size: 19px; }
     p { font-size: 16px; }
+    .hindsight { grid-template-columns: 1fr; gap: 22px; }
+    .hindsight-note { margin-top: 18px; }
     .opening, .split, .studio-layout, .race-layout, .versus, .prim-layout, .built-layout, .credits { display: flex; flex-direction: column; align-items: stretch; gap: 28px; }
     .opening-art { transform: none; padding: 0; }
     .opening-art svg { max-width: 300px; }
@@ -464,7 +477,7 @@
 <header>
   <a href="#hello" class="identity" aria-label="Doable, first slide">
     <svg viewBox="0 0 32 32" aria-hidden="true"><mask id="dm0"><rect width="32" height="32" fill="white"/><circle cx="15" cy="18.6" r="5.1" fill="none" stroke="black" stroke-width="3.4"/><rect x="20.4" y="6.6" width="3.4" height="18.6" rx="1.7" fill="black"/></mask><path fill="currentColor" d="M16 0C26.8 0 32 5.2 32 16S26.8 32 16 32 0 26.8 0 16 5.2 0 16 0Z" mask="url(#dm0)"/></svg>doable</a>
-  <span class="header-note">a hackathon project, in nine slides</span>
+  <span class="header-note">a hackathon project, in ten slides</span>
   <a class="link" href="https://doable.farmaan.dev">doable.farmaan.dev</a>
 </header>
 
@@ -510,7 +523,7 @@
     <div>
       <span class="small">you already pay for Claude. so:</span>
       <h2 id="t-machines">Pay for machines.<br />Not tokens.</h2>
-      <p class="lede">Your Claude or ChatGPT plan already codes. We rent the box.</p>
+      <p class="lede">Your Claude or ChatGPT plan already codes. I rent the box.</p>
       <div class="comparison">
         <div><span class="small">what builders usually bill</span><strong class="big old">tokens</strong><p>sold back to you as credits.</p></div>
         <span class="big-arrow" aria-hidden="true">→</span>
@@ -609,7 +622,7 @@
     <div class="them">
       <div class="col-head"><img src="/deck/assets/lovable/lovable-favicon.svg" alt="" /><b>Where Lovable is better</b></div>
       <ul>
-        <li><span><b>Polish.</b> Years of it. We have a weekend.</span></li>
+        <li><span><b>Polish.</b> Years of it. I have a weekend.</span></li>
         <li><span><b>Publish and database.</b> One click, Supabase built in.</span></li>
         <li><span><b>Visual edits and multiplayer.</b> Click it, with your team.</span></li>
         <li><span><b>Open sign-up.</b> Doable is single-owner for now.</span></li>
@@ -625,7 +638,7 @@
       </ul>
     </div>
   </div>
-  <p class="footnote">We checked. They really do have a database. We have two agents arguing.</p>
+  <p class="footnote">I checked. They really do have a database. I have two agents arguing.</p>
 </section>
 
 <!-- 06 -->
@@ -712,7 +725,7 @@
       <div class="row"><span class="k">cap</span><span>5 sandboxes</span></div>
       <div class="row"><span class="k">occupants</span><span>5 idle, kept up by hidden tabs</span></div>
       <div class="row"><span class="k">fix</span><span class="sage">retire idle, drop hidden tabs</span></div>
-      <div class="row"><span class="k">root cause</span><span class="rose">us.</span></div>
+      <div class="row"><span class="k">root cause</span><span class="rose">me.</span></div>
       <span class="stamp">found in production. by the demo.</span>
     </div>
     <div class="limits-col">
@@ -726,7 +739,45 @@
       <span class="small">next: per-user isolation, then open sign-up.</span>
     </div>
   </div>
-  <p class="footnote">We built a careful limit on sandboxes. It worked perfectly. On us.</p>
+  <p class="footnote">I built a careful limit on sandboxes. It worked perfectly. On me.</p>
+</section>
+
+<!-- hindsight -->
+<section id="hindsight" class="slide" aria-labelledby="t-hindsight">
+  <span class="small">what I'd do better</span>
+  <h2 id="t-hindsight">Things I know.<br />Now.</h2>
+  <div class="hindsight">
+    <div>
+      <svg class="sketch" viewBox="0 0 54 46" fill="none" aria-hidden="true"><circle cx="17" cy="23" r="11" stroke="#d9b97a" stroke-width="2"/><path d="M33 15 Q39 23 33 31 M39 10 Q48 23 39 36" stroke="#f0ece4" stroke-width="2" stroke-linecap="round"/></svg>
+      <h3>Full-duplex voice</h3>
+      <p>Talk over it, interrupt it, mid-sentence.</p>
+      <span class="now">now: speak, pause, it answers</span>
+      <span class="next">next: a live voice model up front, the agent behind it</span>
+    </div>
+    <div>
+      <svg class="sketch" viewBox="0 0 54 46" fill="none" aria-hidden="true"><path d="M6 12 L48 11 M6 22 L40 22 M6 32 L30 33" stroke="#f0ece4" stroke-width="2" stroke-linecap="round"/><path d="M36 30 L40 34 L48 25" stroke="#a9c8ad" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <h3>Captions as you talk</h3>
+      <p>Your words should appear while you say them.</p>
+      <span class="now">now: they land after you stop</span>
+      <span class="next">next: streaming speech-to-text</span>
+    </div>
+    <div>
+      <svg class="sketch" viewBox="0 0 54 46" fill="none" aria-hidden="true"><path d="M5 10 L22 9 L23 36 L6 37 Z M31 10 L49 11 L48 37 L30 36 Z" stroke="#f0ece4" stroke-width="2" stroke-linejoin="round"/><path d="M24 23 L29 23" stroke="#d49c9c" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 3"/></svg>
+      <h3>One harness, not two</h3>
+      <p>Codex and Claude were wired separately. Codex's preview died after each turn until I caught it.</p>
+      <span class="now">now: mapped by hand, audited late</span>
+      <span class="next">next: one shared driver for both</span>
+    </div>
+    <div>
+      <svg class="sketch" viewBox="0 0 54 46" fill="none" aria-hidden="true"><path d="M8 34 L18 12 L28 30 L36 18 L46 34" stroke="#f0ece4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18" cy="12" r="3" stroke="#d9b97a" stroke-width="2"/></svg>
+      <h3>Real turns, earlier</h3>
+      <p>Most fixes were proven with fakes. The real model is the last mile.</p>
+      <span class="now">now: offline replays and recorded frames</span>
+      <span class="next">next: a nightly real-turn canary</span>
+    </div>
+  </div>
+  <span class="scribble hindsight-note">the deadline was also a limit. a firm one.</span>
+  <p class="footnote">I'd also clean up after myself: warm workspaces leave a little EFS behind. Sorry, EFS.</p>
 </section>
 
 <!-- fin -->
@@ -740,7 +791,7 @@
     <path d="M139 58 Q141 100 140 140" stroke="#a9c8ad" stroke-width="7" stroke-linecap="round"/>
     <path d="M139 118 C137 98 122 92 110 97 C96 103 95 128 108 136 C121 143 137 134 139 118 Z" stroke="#a9c8ad" stroke-width="7" stroke-linejoin="round"/>
     <path d="M206 30 L210 41 L222 43 L211 48 L208 60 L204 48 L193 44 L205 40 Z" stroke="#d9b97a" stroke-width="2" stroke-linejoin="round"/>
-    <text x="22" y="214" fill="#d9b97a" font-size="13" font-family="JetBrains Mono, monospace" transform="rotate(-4 70 214)">it's a d. for doable. we checked.</text>
+    <text x="22" y="214" fill="#d9b97a" font-size="13" font-family="JetBrains Mono, monospace" transform="rotate(-4 70 214)">it's a d. for doable. I checked.</text>
   </svg>
   <p class="refs"><span class="small">built on</span> <b>Doable</b> · benchmarked against <b>Lovable</b> · agents by <b>Claude Code</b> and <b>Codex</b></p>
   <p class="footnote">No credits were consumed in the making of this deck. Several sandboxes were retired.</p>

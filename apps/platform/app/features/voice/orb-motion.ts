@@ -20,13 +20,13 @@ export const silentVoice: VoiceFrame = { loud: 0, pitch: 0.5, bands: [0, 0, 0], 
 /** The page the orb sits on, read from the active palette's tokens. */
 export type OrbSurface = {
   light: boolean;
-  /** `--foreground`: the ring, and the light page's soft dark glow. */
+  /** `--foreground`: the light page's soft dark glow. */
   foreground: Rgb;
   /** `--brand`: the halo's outer tail leans toward it so the glow belongs to the palette. */
   accent: Rgb;
 };
 
-/** How long Sending runs its ring before the send goes out. */
+/** How long Sending takes to turn the flames from the listening colours to the agent's. */
 export const ORB_SENDING_MS = 2000;
 
 type Palette = readonly [Rgb, Rgb, Rgb];
@@ -122,8 +122,6 @@ export type OrbUniforms = {
   extent: number;
   swell: number;
   light: number;
-  ring: number;
-  progress: number;
   c0: Rgb;
   c1: Rgb;
   c2: Rgb;
@@ -131,7 +129,6 @@ export type OrbUniforms = {
   glowTail: Rgb;
   ink: Rgb;
   inkAlpha: number;
-  ringColor: Rgb;
   bands: Rgb;
 };
 
@@ -204,8 +201,6 @@ export class OrbMotion {
     let extent = 0.72;
     let swell = 0;
     let hue = 0;
-    let ring = 0;
-    let progress = 0;
     let palette: Palette = PALETTES.idle;
     const agentPalette = PALETTES[input.agent];
     switch (input.state) {
@@ -236,14 +231,15 @@ export class OrbMotion {
         break;
       }
       case "sending": {
+        // Calm, like Transcribing once it settles, while the flames turn to the agent's colours.
         const p = Math.min(1, (st * 1000) / ORB_SENDING_MS);
         palette = mixPalette(PALETTES.listening, agentPalette, p * p * (3 - 2 * p));
-        energy = 0.5;
+        energy = 0.48;
         flowSpeed = 0.26;
         spinSpeed = 0.3;
+        twist = 0.8;
         extent = 0.92;
-        ring = 1;
-        progress = p;
+        swell = 0.12;
         break;
       }
       case "building": {
@@ -281,7 +277,6 @@ export class OrbMotion {
     this.flow += dt * this.ease("flowSpeed", flowSpeed, dt, 0.2, 0.6) * slow;
     this.spin += dt * this.ease("spinSpeed", spinSpeed, dt, 0.3, 0.75) * slow;
     const light = this.ease("light", input.surface.light ? 1 : 0, dt, 0.18);
-    const uRing = this.ease("ring", ring, dt, 0.12, 0.3);
     const h = this.ease("hue", hue, dt, 0.35);
     const paletteTau = flash ? 0.07 : 0.42;
     const c0 = this.easeRgb("c0", hueRotate(palette[0], h), dt, paletteTau);
@@ -306,8 +301,6 @@ export class OrbMotion {
       extent: uExtent,
       swell: uSwell,
       light,
-      ring: uRing,
-      progress,
       c0,
       c1,
       c2,
@@ -315,7 +308,6 @@ export class OrbMotion {
       glowTail,
       ink: foreground,
       inkAlpha: INK_GLOW * light,
-      ringColor: foreground,
       bands,
     };
   }

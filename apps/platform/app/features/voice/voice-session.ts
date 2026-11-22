@@ -6,15 +6,24 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { z } from "zod";
 
 import {
   useComposerDictation,
   useDictationSupport,
   type DictationFailure,
 } from "../workspace/composer-dictation";
+import {
+  BROWSER_VOICE_NOTICE,
+  PlaybackBlockedError,
+  ReplyReader,
+  SpeechQueue,
+  SpeechUnavailableError,
+  type SpeechVoice,
+} from "./read-aloud";
 import { createVoiceActivity } from "./voice-activity";
 import { VoiceMeter } from "./voice-meter";
-import { ReplyWatcher, type VoiceLane, type VoiceRecorder } from "./voice-mode";
+import type { VoiceLane, VoiceRecorder } from "./voice-mode";
 
 /** Voice mode itself (the new-app switch), and reading replies aloud. Both start off. */
 export const VOICE_MODE_KEY = "doable-voice-mode";
@@ -247,85 +256,208 @@ export function useVoiceListener({
 
 const synthesisAvailable = () => "speechSynthesis" in globalThis;
 
-/**
- * The browser's speech output as a store, so a reply that starts speaking blocks the microphone
- * in the same commit that ended its turn (the listener reads it before it opens the mic).
- */
-type SpeechState = {
-  busy: boolean;
-  listeners: Set<() => void>;
-  safety: ReturnType<typeof setTimeout> | undefined;
-};
-const speech: SpeechState = { busy: false, listeners: new Set(), safety: undefined };
-
-function setSpeechBusy(busy: boolean) {
-  if (!busy) clearTimeout(speech.safety);
-  if (speech.busy === busy) return;
-  speech.busy = busy;
-  for (const notify of speech.listeners) notify();
-}
-
-function subscribeSpeech(notify: () => void) {
-  speech.listeners.add(notify);
-  return () => speech.listeners.delete(notify);
-}
-
-/** Stops reading aloud now (Stop, pause, End, or the switch turned off). */
-export function hushReplies() {
-  if (synthesisAvailable()) speechSynthesis.cancel();
-  setSpeechBusy(false);
-}
-
-function speakReplies(texts: readonly string[]) {
-  if (!synthesisAvailable() || !texts.length) return;
-  const settle = () => {
-    if (!speechSynthesis.speaking && !speechSynthesis.pending) setSpeechBusy(false);
-  };
-  let words = 0;
-  for (const text of texts) {
-    words += text.split(" ").length;
-    const utterance = new SpeechSynthesisUtterance(text);
-    // Speak in English like the transcription, not in whatever the system voice defaults to.
-    utterance.lang = "en-US";
-    utterance.rate = 1.05;
-    utterance.addEventListener("end", settle);
-    utterance.addEventListener("error", settle);
-    speechSynthesis.speak(utterance);
+/** The most natural English voice the browser has: neural ones first, then US English. */
+function browserVoice() {
+  let best: SpeechSynthesisVoice | undefined;
+  let bestScore = 0;
+  for (const voice of speechSynthesis.getVoices()) {
+    if (!/^en(?:[-_]|$)/iu.test(voice.lang)) continue;
+    const score =
+      1 +
+      (/natural|premium|enhanced|neural/iu.test(voice.name) ? 8 : 0) +
+      (/google/iu.test(voice.name) ? 4 : 0) +
+      (/^en[-_]US$/iu.test(voice.lang) ? 2 : 0);
+    if (score > bestScore) [best, bestScore] = [voice, score];
   }
-  setSpeechBusy(true);
-  // Some engines never fire `end`; give up after a generous estimate so listening resumes.
-  clearTimeout(speech.safety);
-  speech.safety = setTimeout(() => setSpeechBusy(false), 8000 + words * 600);
+  return best;
+}
+
+let player: HTMLAudioElement | undefined;
+
+/** Why the endpoint will not speak for this page (any other refusal is worth a retry). */
+const SpeechRefusalSchema = z.union([
+  z.object({ configured: z.literal(false) }),
+  z.object({ limit: z.literal("daily") }),
+]);
+const DAILY_LIMIT_NOTICE =
+  "Today's read-aloud allowance is used up. Reading with the browser's voice";
+
+/** 0.01s of silence: played inside a gesture so the browser lets this element play later. */
+const SILENCE =
+  "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
+let primed = false;
+
+/** Inside a gesture: unlock the shared audio element once, and again after the browser blocked it. */
+function primePlayback() {
+  if (primed && !speech.needsGesture) return;
+  const audio = (player ??= new Audio());
+  // A sentence is playing: it already plays, nothing to unlock.
+  if (!audio.paused) return;
+  audio.src = SILENCE;
+  audio.play().then(
+    () => {
+      primed = true;
+      speech.unblock();
+    },
+    () => {},
+  );
+}
+
+const gestureEvents = ["pointerdown", "pointerup", "keydown", "touchend"] as const;
+
+/** The browser side of the read-aloud queue: the speech endpoint, one audio element, its voice. */
+const browserSpeech: SpeechVoice<Blob> = {
+  async synthesize(text, signal) {
+    const response = await fetch("/api/voice/speech", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+      signal,
+    });
+    if (response.status === 503 || response.status === 429) {
+      const refusal = SpeechRefusalSchema.safeParse(await response.json().catch(() => null));
+      if (refusal.success)
+        throw new SpeechUnavailableError(
+          "limit" in refusal.data ? DAILY_LIMIT_NOTICE : BROWSER_VOICE_NOTICE,
+        );
+    }
+    if (!response.ok) throw new Error(`Speech failed with ${response.status}`);
+    const audio = await response.blob();
+    if (!audio.size) throw new Error("Speech was empty");
+    return audio;
+  },
+  async play(clip, signal) {
+    const audio = (player ??= new Audio());
+    const url = URL.createObjectURL(clip);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const settle = (error?: Error) => {
+          audio.removeEventListener("ended", ended);
+          audio.removeEventListener("error", failed);
+          signal.removeEventListener("abort", aborted);
+          if (error) reject(error);
+          else resolve();
+        };
+        const ended = () => settle();
+        const failed = () => settle(new Error("Speech could not play"));
+        const aborted = () => {
+          audio.pause();
+          settle();
+        };
+        audio.addEventListener("ended", ended);
+        audio.addEventListener("error", failed);
+        signal.addEventListener("abort", aborted);
+        audio.src = url;
+        // play() rejects with a DOMException: NotAllowedError is the autoplay policy.
+        audio.play().catch((error: DOMException) => {
+          settle(
+            error.name === "NotAllowedError"
+              ? new PlaybackBlockedError()
+              : new Error("Speech could not play"),
+          );
+        });
+      });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  },
+  hasFallback: synthesisAvailable,
+  speakFallback(text, signal) {
+    return new Promise<void>((resolve) => {
+      const utterance = new SpeechSynthesisUtterance(text);
+      // English like the transcription, not whatever the system voice defaults to.
+      utterance.lang = "en-US";
+      const voice = browserVoice();
+      if (voice) utterance.voice = voice;
+      const done = () => {
+        signal.removeEventListener("abort", stop);
+        resolve();
+      };
+      const stop = () => {
+        speechSynthesis.cancel();
+        done();
+      };
+      utterance.addEventListener("end", done);
+      utterance.addEventListener("error", done);
+      signal.addEventListener("abort", stop);
+      speechSynthesis.speak(utterance);
+    });
+  },
+};
+
+/**
+ * Reading aloud as a store, so a reply that starts speaking blocks the microphone in the same
+ * commit (the listener reads it before it opens the mic). Busy covers fetching and playing.
+ */
+const speech = new SpeechQueue(browserSpeech);
+/** Each mounted reader's mute: the turns running now say nothing more. */
+const readers = new Set<() => void>();
+
+/**
+ * Stops reading aloud now (Stop, pause, End, or the switch turned off), including the rest of the
+ * turns that are still running.
+ */
+export function hushReplies() {
+  for (const mute of readers) mute();
+  speech.cancel();
 }
 
 /**
- * Reads each finished reply aloud with the browser's own voice, only while enabled. While it
- * speaks the loop does not listen, so the microphone never hears the speaker.
+ * Reads replies aloud sentence by sentence as they stream, with OpenRouter's speech through
+ * `/api/voice/speech` (the browser's own voice when that is unavailable), only while enabled.
+ * While it speaks the loop does not listen, so the microphone never hears the speaker.
  */
-export function useReadAloud(enabled: boolean, lanes: readonly VoiceLane[], labelled: boolean) {
+export function useReadAloud(enabled: boolean, lanes: readonly VoiceLane[], connected: boolean) {
   const speaking = useSyncExternalStore(
-    subscribeSpeech,
+    speech.subscribe,
     () => speech.busy,
     () => false,
   );
-  const [watcher] = useState(() => new ReplyWatcher());
+  const notice = useSyncExternalStore(
+    speech.subscribe,
+    () => speech.notice,
+    () => undefined,
+  );
+  const [reader] = useState(() => new ReplyReader());
+  const latest = useRef(lanes);
+  useLayoutEffect(() => {
+    latest.current = lanes;
+  });
 
-  // speechSynthesis is an external system: speak the replies the journal just finished.
+  const wasConnected = useRef(connected);
+
+  // Audio is an external system: queue the sentences the journal just finished. Sentences that
+  // finish while the switch is off are passed over, never read later, and so is what a stream
+  // that came back replays.
   useEffect(() => {
-    const due = watcher.take(lanes);
+    if (connected && !wasConnected.current) reader.catchUp();
+    wasConnected.current = connected;
+    const due = reader.take(lanes);
+    if (enabled) speech.enqueue(due.map((line) => line.text));
+  }, [enabled, lanes, connected, reader]);
+
+  // Browser autoplay: each gesture on the page may unlock the audio element for later sentences.
+  useEffect(() => {
     if (!enabled) return;
-    const names = { claude: "Claude", codex: "Codex" } as const;
-    speakReplies(
-      due.map((reply) => (labelled ? `${names[reply.agent]}. ${reply.text}` : reply.text)),
-    );
-  }, [enabled, labelled, lanes, watcher]);
+    for (const type of gestureEvents) window.addEventListener(type, primePlayback, true);
+    return () => {
+      for (const type of gestureEvents) window.removeEventListener(type, primePlayback, true);
+    };
+  }, [enabled]);
 
   useEffect(() => {
-    if (!enabled) hushReplies();
+    if (!enabled) speech.cancel();
   }, [enabled]);
-  useEffect(() => hushReplies, []);
+  useEffect(() => {
+    const mute = () => reader.hush(latest.current);
+    readers.add(mute);
+    return () => {
+      readers.delete(mute);
+      speech.cancel();
+    };
+  }, [reader]);
 
-  return { speaking: enabled && speaking };
+  return { speaking: enabled && speaking, notice: enabled ? notice : undefined };
 }
 
 /** Space pauses or resumes, except while typing or on another control. */

@@ -1036,6 +1036,19 @@ diffs-container {
   translate: -50% -50%;
   pointer-events: none;
 }
+/* A new canvas shows only once it has drawn a frame, so mounting never flashes it blank; an orb
+   that continues the previous one is already drawn. */
+[data-slot="voice-orb-canvas"]:not([data-ready]) {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="voice-orb-canvas"] {
+    transition: opacity 320ms var(--ease-out);
+  }
+}
+[data-slot="voice-orb-stage"] {
+  display: contents;
+}
 [data-slot="voice-orb-canvas"][data-size="compact"] {
   width: 144.4%;
   height: 144.4%;
@@ -1054,7 +1067,7 @@ diffs-container {
   );
   pointer-events: none;
 }
-[data-fallback] > [data-slot="voice-orb-canvas"] {
+[data-fallback] [data-slot="voice-orb-canvas"] {
   display: none;
 }
 [data-fallback] > [data-slot="voice-orb-fallback"] {
@@ -1125,9 +1138,6 @@ diffs-container {
 }
 [data-slot="voice-caption"][data-age="3"] {
   opacity: 0.12;
-}
-[data-slot="voice-caption"][data-kind="user"]:not([data-age="0"]) {
-  color: var(--muted-foreground);
 }
 [data-slot="voice-caption"][data-kind="user"][data-age="1"] {
   opacity: 1;

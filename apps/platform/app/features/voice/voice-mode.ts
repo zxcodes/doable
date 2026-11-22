@@ -122,13 +122,15 @@ export type VoiceWorld = {
   replying: boolean;
   /** A reply is being read aloud. */
   speaking: boolean;
+  /** Read aloud with the browser's own voice (the natural one was unavailable or blocked). */
+  notice?: string;
   /** The preview overlay is open: listening pauses behind it. */
   overlay: boolean;
 };
 
 type PageWorld = Pick<
   VoiceWorld,
-  "supported" | "activated" | "connected" | "error" | "starting" | "speaking" | "overlay"
+  "supported" | "activated" | "connected" | "error" | "starting" | "speaking" | "notice" | "overlay"
 >;
 
 /** The conversation side of the world from the lanes' journals and the page's sends. */
@@ -252,6 +254,8 @@ export function voiceHeadline(loop: VoiceLoop, world: VoiceWorld, agent: OrbAgen
   if (world.starting) return "Starting workspace";
   if (world.undelivered) return "Message not sent";
   if (world.sending) return "Sending";
+  // Never silent about it: the reply is read, just not in the natural voice.
+  if (world.speaking && world.notice) return world.notice;
   if (world.working) {
     if (world.replying) return name;
     return agent === "both" ? `${name} are working` : `${name} is working`;
@@ -300,19 +304,30 @@ export function requestedPreview<Preview extends { agent: VoiceLane["agent"]; ex
   );
 }
 
+/**
+ * Reply Markdown as plain words, keeping its line breaks: no code blocks (fenced or indented; each
+ * leaves a break), images, link targets, inline code marks, headings, quotes, list bullets,
+ * emphasis or tables.
+ */
+export function plainMarkdown(markdown: string) {
+  return (
+    markdown
+      .replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/g, "\n\n")
+      // Indented code: lines of four spaces or a tab after a blank line, unless they are list items.
+      .replace(/(^|\n[ \t]*\n)(?:(?: {4,}|\t)(?![-*+]\s|\d+[.)]\s)[^\n]*(?:\n|$))+/g, "$1\n")
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/`([^`]*)`/g, "$1")
+      .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ x]\]\s+)?|\d+[.)]\s+)/gm, "")
+      .replace(/(\*\*|__)(.+?)\1/g, "$2")
+      .replace(/\*(\S(?:.*?\S)?)\*/g, "$1")
+      .replace(/\|/g, " ")
+  );
+}
+
 /** Reply Markdown as a spoken-style caption: no code, marks, links or list bullets. */
 export function captionText(markdown: string) {
-  return markdown
-    .replace(/```[\s\S]*?(?:```|$)/g, " ")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ x]\]\s+)?|\d+[.)]\s+)/gm, "")
-    .replace(/(\*\*|__)(.+?)\1/g, "$2")
-    .replace(/\*(\S(?:.*?\S)?)\*/g, "$1")
-    .replace(/\|/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return plainMarkdown(markdown).replace(/\s+/g, " ").trim();
 }
 
 /**
@@ -500,31 +515,4 @@ export function replyAnnouncement(lanes: readonly VoiceLane[]) {
       return [labelled ? `${lane.agent === "claude" ? "Claude" : "Codex"}: ${text}` : text];
     })
     .join(" ");
-}
-
-/**
- * Which finished replies to read aloud: only turns this page watched run, each once, and only
- * when they finished cleanly. Replayed history is never read.
- */
-export class ReplyWatcher {
-  private readonly running = new Set<string>();
-  private readonly done = new Set<string>();
-
-  take(lanes: readonly VoiceLane[]) {
-    const due: { key: string; agent: VoiceLane["agent"]; text: string }[] = [];
-    for (const lane of lanes) {
-      const turn = lane.turns.at(-1);
-      if (!turn) continue;
-      const key = `${lane.agent}:${turn.id}`;
-      if (!turn.outcome) {
-        this.running.add(key);
-        continue;
-      }
-      if (!this.running.has(key) || this.done.has(key)) continue;
-      this.done.add(key);
-      const text = turn.outcome.status === "ready" ? finalReply(turn) : "";
-      if (text) due.push({ key, agent: lane.agent, text });
-    }
-    return due;
-  }
 }

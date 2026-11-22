@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { ORB_SENDING_MS, OrbMotion, silentVoice, type OrbFrameInput } from "./orb-motion";
+import { OrbPool } from "./orb-pool";
 import { createVoiceActivity, VOICE_ACTIVITY } from "./voice-activity";
 import { measureVoice } from "./voice-meter";
 
@@ -93,20 +94,21 @@ const frame = (input: Partial<OrbFrameInput>): OrbFrameInput => ({
   ...input,
 });
 
-test("sending runs its ring to full in two seconds and building takes the agent's colours", () => {
+test("sending turns to the agent's colours in two seconds and building keeps them", () => {
   const motion = new OrbMotion();
-  motion.step(0.016, frame({ state: "idle" }));
-  let u = motion.step(0.016, frame({ state: "sending" }));
-  expect(u.progress).toBe(0);
-  for (let t = 0; t < ORB_SENDING_MS / 1000; t += 0.05)
-    u = motion.step(0.05, frame({ state: "sending" }));
-  expect(u.progress).toBe(1);
-  expect(u.ring).toBeGreaterThan(0.9);
+  for (let t = 0; t < 3; t += 0.05) motion.step(0.05, frame({ state: "listening" }));
+  let u = motion.step(0.016, frame({ state: "sending", agent: "claude" }));
+  // Listening is cool: blue over red.
+  expect(u.c0[2]).toBeGreaterThan(u.c0[0]);
+  // Held long past the blend (a send that waits on a starting workspace), it stays calm and warm.
+  for (let t = 0; t < (ORB_SENDING_MS / 1000) * 4; t += 0.05)
+    u = motion.step(0.05, frame({ state: "sending", agent: "claude" }));
+  expect(u.c0[0]).toBeGreaterThan(u.c0[2]);
+  expect(u.energy).toBeLessThan(0.6);
   for (let t = 0; t < 3; t += 0.05)
     u = motion.step(0.05, frame({ state: "building", agent: "claude" }));
   // Claude is warm: red over blue.
   expect(u.c0[0]).toBeGreaterThan(u.c0[2]);
-  expect(u.ring).toBeLessThan(0.05);
   for (let t = 0; t < 3; t += 0.05)
     u = motion.step(0.05, frame({ state: "building", agent: "codex" }));
   // Codex is silver: blue over red.
@@ -141,7 +143,7 @@ test("a light page fades in the soft dark glow; a dark page has none", () => {
   } as const;
   for (let t = 0; t < 2; t += 0.05) u = motion.step(0.05, frame({ surface: light }));
   expect(u.inkAlpha).toBeGreaterThan(0.3);
-  expect(u.ringColor[0]).toBeLessThan(0.15);
+  expect(u.ink[0]).toBeLessThan(0.15);
 });
 
 test("one frame after a long gap (a throttled tab) is not counted as speech", () => {
@@ -150,4 +152,38 @@ test("one frame after a long gap (a throttled tab) is not counted as speech", ()
   // A single loud frame two seconds later counts at most one clamped step, not 2 s of speech.
   expect(activity.update(voice(0.6), 2000)).toBe("waiting");
   expect(activity.heard()).toBe(false);
+});
+
+test("a released orb is handed to the next one of its size, never when its context was lost", async () => {
+  type Orb = { size: "hero" | "compact"; dead: boolean };
+  const disposed: Orb[] = [];
+  const pool = new OrbPool<Orb>({
+    dispose: (orb) => disposed.push(orb),
+    alive: (orb) => !orb.dead,
+    keepMs: 20,
+  });
+  const first: Orb = { size: "hero", dead: false };
+  pool.park(first);
+  expect(pool.take("compact")).toBeNull();
+  expect(pool.take("hero")).toBe(first);
+  expect(pool.take("hero")).toBeNull();
+
+  // Lost while parked (even if the browser restores an empty context): freed, never handed over.
+  pool.park(first);
+  first.dead = true;
+  expect(pool.take("hero")).toBeNull();
+  expect(disposed).toEqual([first]);
+
+  // Lost while showing: freed on release, not kept.
+  const lost: Orb = { size: "hero", dead: true };
+  pool.park(lost);
+  expect(disposed).toContain(lost);
+  expect(pool.take("hero")).toBeNull();
+
+  // Nobody takes it: freed once the wait is over.
+  const unclaimed: Orb = { size: "hero", dead: false };
+  pool.park(unclaimed);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(disposed).toContain(unclaimed);
+  expect(pool.take("hero")).toBeNull();
 });

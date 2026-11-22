@@ -9,7 +9,6 @@ export type OrbGeometry = {
   scale: number;
   steps: number;
   swell: number;
-  ring: number;
 };
 
 const UNIFORMS = [
@@ -24,8 +23,6 @@ const UNIFORMS = [
   "uExtent",
   "uSwell",
   "uLight",
-  "uRing",
-  "uProg",
   "uC0",
   "uC1",
   "uC2",
@@ -33,7 +30,6 @@ const UNIFORMS = [
   "uGlowTail",
   "uInk",
   "uInkA",
-  "uRingCol",
   "uBands",
 ] as const;
 
@@ -86,6 +82,8 @@ export class OrbRenderer {
       if (fragment) gl.deleteShader(fragment);
       gl.deleteProgram(program);
       gl.deleteBuffer(buffer);
+      // The context itself too: a canvas that cannot draw should not hold one of the few slots.
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
     };
     if (!vertex || !fragment || !program || !buffer) {
       release();
@@ -134,8 +132,6 @@ export class OrbRenderer {
     gl.uniform1f(at("uExtent"), u.extent);
     gl.uniform1f(at("uSwell"), u.swell * g.swell);
     gl.uniform1f(at("uLight"), u.light);
-    gl.uniform1f(at("uRing"), u.ring * g.ring);
-    gl.uniform1f(at("uProg"), u.progress);
     gl.uniform3fv(at("uC0"), u.c0);
     gl.uniform3fv(at("uC1"), u.c1);
     gl.uniform3fv(at("uC2"), u.c2);
@@ -143,9 +139,13 @@ export class OrbRenderer {
     gl.uniform3fv(at("uGlowTail"), u.glowTail);
     gl.uniform3fv(at("uInk"), u.ink);
     gl.uniform1f(at("uInkA"), u.inkAlpha);
-    gl.uniform3fv(at("uRingCol"), u.ringColor);
     gl.uniform3fv(at("uBands"), u.bands);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  /** The browser took the context away (or it was freed); nothing it draws shows. */
+  lost() {
+    return this.gl.isContextLost();
   }
 
   /** Frees the GPU objects and the context itself, so remounting never leaks contexts. */

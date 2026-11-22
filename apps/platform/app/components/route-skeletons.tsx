@@ -2,6 +2,8 @@ import { useParams } from "@tanstack/react-router";
 import { useContext } from "react";
 
 import { Skeleton } from "@/components/ui/skeleton";
+import { VoiceOrb } from "@/features/voice/components/voice-orb";
+import { VoiceControls, VoiceStage } from "@/features/voice/components/voice-stage";
 import { TranscriptSkeleton } from "@/features/workspace/components/transcript";
 import { ShellContext, stageTabs } from "@/features/workspace/shell-context";
 import { cn } from "@/lib/utils";
@@ -150,8 +152,10 @@ export function RaceSkeleton() {
 }
 
 /**
- * `?voice=true` on an app or a race — voice mode's one screen: the app bar, the orb's place, a
- * caption line and the two controls under it.
+ * `?voice=true` on an app or a race — voice mode's one screen: the app bar, then the live view's
+ * own stage and controls, inert. The orb continues the one the page before showed (the new-app
+ * page's, when the first sentence opens the app), in the same place and state, so the switch
+ * shows no blank frame; the headline and captions are empty until the page has its data.
  */
 export function VoiceSkeleton() {
   return (
@@ -163,20 +167,7 @@ export function VoiceSkeleton() {
           <Skeleton className="h-4 w-40" />
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-5 pt-2 pb-7">
-        <Skeleton className="size-44 rounded-full md:size-56" />
-        <Skeleton className="mt-1 h-3 w-20" />
-        <div className="mt-2.5 flex h-42 w-full max-w-150 flex-col items-center justify-start gap-2 max-md:h-38">
-          <Skeleton className="h-4 w-64 max-w-full" />
-        </div>
-        <div className="mt-4 flex h-9 items-center gap-2">
-          <Skeleton className="h-9 w-36 rounded-lg" />
-        </div>
-        <div className="mt-3 flex items-center gap-4.5">
-          <Skeleton className="h-4 w-36" />
-          <Skeleton className="h-4 w-20" />
-        </div>
-      </div>
+      <VoiceStage inert orb={<VoiceOrb state="idle" hold />} controls={<VoiceControls />} />
     </div>
   );
 }

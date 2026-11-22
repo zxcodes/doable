@@ -4,12 +4,12 @@ import type { TranscriptItem } from "@doable/protocol/transcript";
 
 import type { ChatTurn } from "../workspace/chat";
 import { planStates } from "../workspace/transcript-plan";
+import { ReplyReader } from "./read-aloud";
 import {
   captionText,
   handoffSettled,
   initialVoiceLoop,
   isPreviewRequest,
-  ReplyWatcher,
   planText,
   questionText,
   replyAnnouncement,
@@ -325,36 +325,6 @@ test("the caption stream shows the newest exchanges, both sides interleaved and 
   ]);
 });
 
-test("read aloud speaks each reply this page watched finish, once, and never replays history", () => {
-  const watcher = new ReplyWatcher();
-  const done = (text: string) =>
-    turn("1", {
-      items: [reply("r", text, "2026-11-22T10:00:01.000Z")],
-      outcome: { status: "ready" },
-    });
-  // A finished turn found on load is history.
-  expect(watcher.take([{ agent: "claude", queued: null, turns: [done("Old.")] }])).toEqual([]);
-  const live = turn("2", { items: [reply("r", "Working", "2026-11-22T10:00:01.000Z")] });
-  expect(watcher.take([{ agent: "claude", queued: null, turns: [live] }])).toEqual([]);
-  const finished = {
-    ...live,
-    items: [reply("r", "Your **page** is up.", "2026-11-22T10:00:05.000Z")],
-    outcome: { status: "ready" } as const,
-  };
-  expect(watcher.take([{ agent: "claude", queued: null, turns: [finished] }])).toEqual([
-    { key: "claude:2", agent: "claude", text: "Your page is up." },
-  ]);
-  expect(watcher.take([{ agent: "claude", queued: null, turns: [finished] }])).toEqual([]);
-  // A stopped turn is not read.
-  const stopped = turn("3");
-  watcher.take([{ agent: "claude", queued: null, turns: [stopped] }]);
-  expect(
-    watcher.take([
-      { agent: "claude", queued: null, turns: [{ ...stopped, outcome: { status: "stopped" } }] },
-    ]),
-  ).toEqual([]);
-});
-
 test("in a race, a spoken request opens the side it names, else the newest exposed app", () => {
   const previews = [
     { agent: "claude", exposedAt: "2026-11-22T10:05:00.000Z", projectId: "a" },
@@ -423,11 +393,17 @@ test("questions and plans read as sentences, in captions and aloud", () => {
   expect(replyAnnouncement([{ agent: "claude", queued: null, turns: [asked] }])).toBe(
     "A couple of choices first. Which style? Modern, Rustic or Minimal?",
   );
-  const watcher = new ReplyWatcher();
-  watcher.take([{ agent: "claude", queued: null, turns: [{ ...asked, outcome: undefined }] }]);
-  expect(watcher.take([{ agent: "claude", queued: null, turns: [asked] }])[0]?.text).toBe(
-    "A couple of choices first. Which style? Modern, Rustic or Minimal?",
-  );
+  const reader = new ReplyReader();
+  reader.take([]);
+  // Read as it streams: the reply, then the question with its options.
+  expect(
+    reader.take([{ agent: "claude", queued: null, turns: [{ ...asked, outcome: undefined }] }]),
+  ).toEqual([
+    { agent: "claude", text: "A couple of choices first." },
+    { agent: "claude", text: "Which style?" },
+    { agent: "claude", text: "Modern, Rustic or Minimal?" },
+  ]);
+  expect(reader.take([{ agent: "claude", queued: null, turns: [asked] }])).toEqual([]);
 });
 
 test("a hidden tab while the agent works pauses the loop; the turn ending does not resume it", () => {
@@ -453,4 +429,16 @@ test("a sentence that finishes after a pause (or a hidden tab) is sent, and the 
   expect(shouldListen(settled, idle)).toBe(false);
   // An ordinary handoff returns to hands-free.
   expect(voiceLoop(run({ type: "handoff" }), { type: "settled" }).phase).toBe("active");
+});
+
+test("a reply read in the browser's voice says so in the headline while it speaks", () => {
+  const notice = "Reading aloud with the browser's voice";
+  expect(voiceHeadline(initialVoiceLoop, { ...idle, speaking: true }, "claude")).toBe("Claude");
+  expect(voiceHeadline(initialVoiceLoop, { ...idle, speaking: true, notice }, "claude")).toBe(
+    notice,
+  );
+  expect(
+    voiceHeadline(initialVoiceLoop, { ...idle, working: true, speaking: true, notice }, "codex"),
+  ).toBe(notice);
+  expect(voiceHeadline(initialVoiceLoop, { ...idle, notice }, "claude")).toBe("Listening");
 });
