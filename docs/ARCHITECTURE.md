@@ -4,18 +4,14 @@ How Doable fits together today. `CONTRACT.md` is the wire contract between the w
 sandbox runtime and storage. `AGENTS.md` holds the rules, and `DESIGN.md` owns the UI. Update this
 file when a change moves a boundary, a credential or a data owner.
 
-Doable is a single-owner app builder: one owner chats with Claude Code or Codex about a React/Vite app, and each
-thread gets its own sandbox, preview and workbench. The same web app and runtime run in two
-places, chosen by `DOABLE_SANDBOX_DRIVER`:
+Doable is a single-owner app builder: one owner chats with Claude Code or Codex about a React/Vite app, and each thread gets its own sandbox, preview and workbench. There is no hosted instance. The sandbox driver is selected with `DOABLE_SANDBOX_DRIVER`:
 
-- **Production** (`fargate`): AWS `us-west-2` at `https://doable.farmaan.dev`, stacks in
-  `infra/demo`.
-- **Local** (`docker`, the default): the owner's Mac at `http://127.0.0.1:3000`, started by
-  `infra/local/run.sh`.
+- **Local self-hosting** (`docker`, the default): the [macOS launcher](../infra/local/README.md) serves the app at `http://127.0.0.1:3000`.
+- **AWS reference** (`fargate`): the former demo's CloudFormation stacks and deployment scripts are in [`infra/demo`](../infra/demo). The domains below describe that setup, not live endpoints.
 
 ## The shape
 
-Production:
+AWS reference deployment:
 
 ```text
 Browser ──HTTPS──▶ CloudFront doable.farmaan.dev ──http + origin key──▶ ALB ──▶ web task (ECS Fargate)
